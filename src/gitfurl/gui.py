@@ -935,7 +935,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         label(parent, text.upper(), T["caption"], True, w.MUTED
               ).pack(anchor="w", pady=(SP["lg"], SP["sm"] - 2), padx=SP["xs"])
 
-    def row(card, title, subtitle=None, widget=None, first=False):
+    def row(card, title, subtitle=None, widget=None, first=False, stacked=False):
         """One row of a boxed list: title and subtitle left, a control right."""
         surface = card.fill
         paper = surface in theme.PAPER_SURFACES
@@ -944,10 +944,13 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                      ).pack(fill="x", pady=SP["sm"] - 2)
         r = tk.Frame(card.body, bg=surface)
         r.pack(fill="x")
-        if widget:  # packed first so a narrow window clips the text, never the control
-            widget(r).pack(side="right", padx=(SP["md"], 0))
+        control = widget(r) if widget else None
+        if control and not stacked:
+            control.pack(side="right", padx=(SP["md"], 0))
         left = tk.Frame(r, bg=surface)
-        left.pack(side="left", fill="x", expand=True)
+        left.pack(side="top" if stacked else "left", fill="x", expand=True)
+        if control and stacked:
+            control.pack(anchor="w", pady=(SP["sm"], 0))
         row_title = label(left, title, T["body"], False, FG, surface, justify="left")
         row_title.pack(anchor="w")
         autowrap(row_title, left, minimum=80)
@@ -1325,9 +1328,8 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     autowrap(manual_label, manual_header)
     step_strip = tk.Frame(manual_header, bg=theme.PAPER)
     step_labels = []
-    for i, short in enumerate(("Installer", "Space", "Choices", "Review", "Build")):
-        chip = tk.Label(step_strip, text=f"{i+1}  {short}", bg=theme.PAPER,
-                        fg=theme.PAPER_TEXT, font=F(T["caption"], True), padx=4, pady=5)
+    for i in range(len(STEPS)):
+        chip = w.StepMarker(step_strip, i + 1, F(T["caption"], True))
         chip.grid(row=0, column=i, sticky="ew", padx=2)
         step_strip.grid_columnconfigure(i, weight=1, uniform="step")
         step_labels.append(chip)
@@ -1416,7 +1418,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         dest_widgets["browse"].pack(side="left", padx=(8, 0))
         return f
 
-    dest_row = row(c, DEST_TITLE, DEST_NOTE, dest_widget)
+    dest_row = row(c, DEST_TITLE, DEST_NOTE, dest_widget, stacked=True)
 
     def refresh_dest(native: bool, prefix_ok: bool) -> None:
         """The Destination row's Browse button and note for the current route and prefix."""
@@ -1455,7 +1457,8 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             "plain", F(T["caption"]), outer=theme.PAPER_SURFACE, pad=(10, 5)).pack(side="left", padx=(8, 0))
         return f
 
-    row(c, "Proton folder", "Only used with the proton runtime. Defaults to PROTONPATH.", proton_row)
+    row(c, "Proton folder", "Only used with the proton runtime. Defaults to PROTONPATH.",
+        proton_row, stacked=True)
 
     portable_switch = {}
 
@@ -1997,13 +2000,8 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             title, note = STEPS[manual.page]
             manual_text.set(f"{manual.page + 1} / {len(STEPS)} — {title}\n{note}")
             for i, chip in enumerate(step_labels):
-                current = i == manual.page
-                done_step = i < manual.page
-                chip.configure(bg=theme.SAND if current else
-                               theme.MINT_SAGE if done_step else theme.LINE,
-                               fg=theme.CHARCOAL if current or done_step else theme.CREAM,
-                               text=f"{'✓' if done_step else i+1}  "
-                               + ("Installer", "Space", "Choices", "Review", "Build")[i])
+                chip.set_phase("current" if i == manual.page else
+                               "complete" if i < manual.page else "upcoming")
             if manual.page < 4:
                 if not manual_art.winfo_manager():
                     visible = manual.groups[manual.page][0][0]
@@ -2015,6 +2013,11 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             allowed = can_advance(manual.page, not installer_problem(installer_var.get()),
                                   locked, space_ok=manual_space_ok())
             next_step.state(["!disabled"] if allowed else ["disabled"])
+            if manual.page < 3:
+                if not next_step.winfo_manager():
+                    next_step.pack(side="right")
+            else:
+                next_step.pack_forget()
         else:
             manual_art.pack_forget()
             manual_text.set("Installation workspace — all controls")
@@ -2047,7 +2050,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         if page_turn.running:
             return
         if manual.move(direction, installer_ok=not installer_problem(installer_var.get()),
-                       busy=busy["on"]):
+                       busy=busy["on"], space_ok=manual_space_ok()):
             page_turn.play(direction, view["prefs"].reduced_motion, refresh_plan)
             refresh_plan()
 
@@ -2398,7 +2401,17 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                 reason_var.set(reason)
         run_btn.state(["disabled"] if reason else ["!disabled"])
         refresh_manual()
-        create_btn.state(["disabled"] if c_reason else ["!disabled"])
+        if manual.guided:
+            show_create = manual.page == 1 and not busy["on"]
+            show_run = manual.page == 3 and not busy["on"]
+        else:
+            show_create = show_run = True
+        for control, visible in ((create_btn, show_create), (run_btn, show_run)):
+            if not visible:
+                control.pack_forget()
+            elif not control.winfo_manager():
+                control.pack(side="left", padx=(0, SP["sm"]))
+        create_btn.state(["disabled"] if c_reason or page_turn.running else ["!disabled"])
         timeline_preview()
 
     def start_busy(message, kind):
@@ -2581,7 +2594,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         pending["proton"] = runtime_var.get() == "proton"
         start_busy("Creating prefix (this can take a minute)...", "prefix")
         stop_btn.state(["!disabled"])
-        stop_btn.pack(side="left", padx=(0, SP["md"]), before=create_btn)
+        stop_btn.pack(side="left", padx=(0, SP["md"]))
         run_in_thread(lambda: create_prefix(name, tool, extra_env=extra_env,
                                             should_stop=lambda: control.cancelled), results)
         poll("prefix")
@@ -2761,7 +2774,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         pending["native"] = (plan, scan_plan, memory_on, detail)  # as approved
         pending["notes"] = []
         stop_btn.state(["!disabled"])
-        stop_btn.pack(side="left", padx=(0, SP["md"]), before=create_btn)
+        stop_btn.pack(side="left", padx=(0, SP["md"]))
         record = activity.Activity()
         live["text"] = lambda: activity.panel_text(record.snapshot())
         run_in_thread(lambda: perform_native(
@@ -2833,7 +2846,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         live["text"] = None
         activity_var.set("Waiting for the first look at the run's processes...")
         stop_btn.state(["!disabled"])  # a Stop from an earlier run must not leave it disabled
-        stop_btn.pack(side="left", padx=(0, SP["md"]), before=create_btn)
+        stop_btn.pack(side="left", padx=(0, SP["md"]))
         staging = ctx.get("staging")
 
         def staging_line(line):  # removal of the staging folder: kept for the end text
