@@ -189,6 +189,37 @@ class ScrubTests(Fixture):
         self.assertGreater(rep.removed["user and machine"], 0)
         self.assertGreater(rep.removed["software names"], 0)
 
+    def test_repeated_wine_messages_keep_earlier_context_and_scrub(self):
+        log = self.write_run()
+        repeated = f"015c:err:virtual:allocate_virtual_memory out of memory for allocation {USER}"
+        earlier = "015c:err:module:import_dll missing ZqEngine.dll"
+        raw = ("command: wine setup.exe\n---\n" + earlier + "\n"
+               + (repeated + "\n") * 1000 + "--- exit status 5\n")
+        # Keep the fixture's real command and paths, replace only its output.
+        raw = log.read_text().partition("\n---\n")[0] + "\n---\n" + raw.partition("\n---\n")[2]
+        log.write_text(raw)
+        rep = self.build()
+        self.assertIn("err:module:import_dll missing", rep.text)
+        self.assertEqual(rep.text.count("err:virtual:allocate_virtual_memory"), 1)
+        self.assertIn("[repeated 1000 times total]", rep.text)
+        self.assertIn("999 additional identical lines grouped", rep.text)
+        self.assertNotIn(USER, rep.text)
+        self.assertEqual(log.read_text(), raw)
+
+    def test_repetition_counts_respect_boundaries_and_eviction(self):
+        log = self.write_run()
+        header = log.read_text().partition("\n---\n")[0]
+        a, b, c = (f"015c:err:test:message {ch}\n" for ch in "abc")
+        log.write_text(header + "\n---\n" + a * 3 + b + a * 2 + c
+                       + "--- exit status 5\n" + a * 4 + "--- done\n")
+        with mock.patch.object(report, "WINE_LINES", 2):
+            text = self.build().text
+        self.assertIn("2 message lines kept, 4 other lines left out", text)
+        self.assertIn("[repeated 2 times total]", text)
+        self.assertIn("[repeated 4 times total]", text)
+        self.assertNotIn("[repeated 3 times total]", text)
+        self.assertIn("--- exit status 5", text)
+
     def test_placeholders_are_stable(self):
         text = self.build().text
         # the app's window title is the same quoted text in the timeline and the events
