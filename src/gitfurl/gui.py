@@ -1403,28 +1403,10 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         return memory_switch["w"]
 
     row(c, MEMORY_TITLE, MEMORY_NOTE, memory_widget)
-    row(c, WINE_ADDONS_TITLE, WINE_ADDONS_NOTE,
-        lambda p: w.Switch(p, addons_var, command=lambda: refresh_plan()))
     row(c, SETUP_INSTEAD_TITLE, SETUP_INSTEAD_NOTE,
         lambda p: w.Switch(p, setup_var, command=lambda: refresh_plan()))
-    row(c, LINK_NAMES_TITLE, LINK_NAMES_NOTE,
-        lambda p: w.Switch(p, link_var, command=lambda: refresh_plan()))
-    row(c, BAD_INDEX_CRC_TITLE, BAD_INDEX_CRC_NOTE,
-        lambda p: w.Switch(p, bad_index_crc_var, command=lambda: refresh_plan()))
-    row(c, KEEP_BAD_CRC_TITLE, KEEP_BAD_CRC_NOTE,
-        lambda p: w.Switch(p, keep_bad_crc_var, command=lambda: refresh_plan()))
-    row(c, SETUP_ENTRIES_TITLE, SETUP_ENTRIES_NOTE,
-        lambda p: w.Switch(p, entries_var, command=lambda: refresh_plan()))
     row(c, UNATTENDED_TITLE, UNATTENDED_NOTE,
         lambda p: w.Switch(p, unattended_var, command=lambda: refresh_plan()))
-    row(c, "Show what the installer changed on my system",
-        "Lists new files and registry keys in the prefix and in a few places outside it.",
-        lambda p: w.Switch(p, changes_var))
-    row(c, "Detailed log", "Also writes a JSON event log with progress samples next to the log.",
-        lambda p: w.Switch(p, detail_var))
-    row(c, "Find the installed program",
-        "Guesses which new program the installer added, from names and sizes. Local only; "
-        "nothing is run or added to any launcher.", lambda p: w.Switch(p, find_var))
     row(c, "Runtime", "wine (default), or proton through umu-run. gitfurl itself downloads nothing, "
         "but umu-run may download its runtime on first use.",
         segmented_for(runtime_var, RUNTIMES, lambda: refresh_plan()))
@@ -1481,9 +1463,80 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
 
     refresh_scan()
 
+    advanced_panel = w.RoundCard(det)
+    advanced_panel.pack(fill="x", pady=(SP["md"], 0))
+    advanced_open = {"on": not view["prefs"].guided}
+    advanced_summary = tk.StringVar()
+    advanced_button = w.PillButton(advanced_panel.body, "Advanced options",
+                                   lambda: toggle_advanced(), "plain", F(T["body"]),
+                                   outer=w.PANEL)
+    advanced_button.pack(anchor="w")
+    advanced_note = label(advanced_panel.body, "", T["caption"], False, w.MUTED, w.PANEL,
+                          textvariable=advanced_summary, justify="left", anchor="w")
+    advanced_note.pack(fill="x", pady=(SP["sm"], 0))
+    autowrap(advanced_note, advanced_panel.body)
+    c = advanced_card = w.RoundCard(advanced_panel.body, outer=w.PANEL)
+    c.pack(fill="x", pady=(SP["sm"], 0))
+    row(c, WINE_ADDONS_TITLE, WINE_ADDONS_NOTE,
+        lambda p: w.Switch(p, addons_var, command=lambda: refresh_plan()), first=True)
+
+    row(c, LINK_NAMES_TITLE, LINK_NAMES_NOTE,
+        lambda p: w.Switch(p, link_var, command=lambda: refresh_plan()))
+    row(c, BAD_INDEX_CRC_TITLE, BAD_INDEX_CRC_NOTE,
+        lambda p: w.Switch(p, bad_index_crc_var, command=lambda: refresh_plan()))
+    row(c, KEEP_BAD_CRC_TITLE, KEEP_BAD_CRC_NOTE,
+        lambda p: w.Switch(p, keep_bad_crc_var, command=lambda: refresh_plan()))
+    row(c, SETUP_ENTRIES_TITLE, SETUP_ENTRIES_NOTE,
+        lambda p: w.Switch(p, entries_var, command=lambda: refresh_plan()))
+    row(c, "Show what the installer changed on my system",
+        "Lists new files and registry keys in the prefix and in a few places outside it.",
+        lambda p: w.Switch(p, changes_var))
+    row(c, "Detailed log", "Also writes a JSON event log with progress samples next to the log.",
+        lambda p: w.Switch(p, detail_var))
+    row(c, "Find the installed program",
+        "Guesses which new program the installer added, from names and sizes. Local only; "
+        "nothing is run or added to any launcher.", lambda p: w.Switch(p, find_var))
     row(c, "Delete the original installer after a good run",
         "installer = the file, folder = everything beside it. Only when it exits with status 0.",
         segmented_for(cleanup_var, MODES))
+
+    advanced_flags = (
+        (addons_var, "Wine add-ons"), (link_var, "Archive name links"),
+        (bad_index_crc_var, "Accept bad index checksum"),
+        (keep_bad_crc_var, "Keep files with bad checksums"),
+        (entries_var, "Apply setup entries"), (changes_var, "Changes report"),
+        (detail_var, "Detailed log"), (find_var, "Find installed program"),
+    )
+
+    def refresh_advanced(*_):
+        active = [name for var, name in advanced_flags if var.get()]
+        if cleanup_var.get() != "none":
+            active.append("Cleanup: " + cleanup_var.get())
+        advanced_summary.set("Active advanced choices: " + ", ".join(active)
+                             if active else "No advanced overrides selected.")
+        advanced_button.text = ("Hide advanced options" if advanced_open["on"]
+                                else "Show advanced options")
+        advanced_button.refit()
+        if advanced_open["on"] or active:
+            if not advanced_card.winfo_manager():
+                advanced_card.pack(fill="x", pady=(SP["sm"], 0))
+            if active and not advanced_open["on"]:
+                advanced_open["on"] = True
+                advanced_button.text = "Hide advanced options"
+                advanced_button.refit()
+        else:
+            advanced_card.pack_forget()
+
+    def toggle_advanced():
+        if busy["on"]:
+            return
+        advanced_open["on"] = not advanced_open["on"]
+        refresh_advanced()
+
+    for var, _name in advanced_flags:
+        var.trace_add("write", refresh_advanced)
+    cleanup_var.trace_add("write", refresh_advanced)
+    refresh_advanced()
 
     options_group = det.pack_slaves()[section_start:]
     section_start = len(det.pack_slaves())
@@ -1902,10 +1955,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         else:
             manual_text.set("Installation instructions — show all controls or use guided pages")
 
-    def toggle_manual():
-        if busy["on"] or page_turn.running:
-            return
-        manual.guided = not manual.guided
+    def apply_manual_mode():
         manual.page = 0
         manual_toggle.text = "Show all controls" if manual.guided else "Guided pages"
         manual_toggle.refit()
@@ -1915,7 +1965,16 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         else:
             previous_step.pack_forget()
             next_step.pack_forget()
+        advanced_open["on"] = not manual.guided
+        refresh_advanced()
         manual.display()
+
+    def toggle_manual():
+        if busy["on"] or page_turn.running:
+            return
+        manual.guided = not manual.guided
+        apply_manual_mode()
+        set_view(guided=manual.guided)
         refresh_plan()
 
     def move_manual(direction):
@@ -2928,6 +2987,8 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     changes_var.trace_add("write", refresh_plan)  # a Setup-only option: it changes the route
     proton_var.trace_add("write", refresh_plan)
     dest_var.trace_add("write", lambda *_: None if dest_for["quiet"] else refresh_plan())
+    manual.guided = view["prefs"].guided
+    apply_manual_mode()
     refresh_env()
     show(start)
     failed = {"on": False}
@@ -2940,6 +3001,9 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                     "root": root,
                     "manual": manual,
                     "build_progress": build_progress,
+                    "advanced_card": advanced_card,
+                    "advanced_summary": advanced_summary,
+                    "toggle_advanced": toggle_advanced,
                     "toggle_manual": toggle_manual,
                     "move_manual": move_manual,
                     "show": show,
