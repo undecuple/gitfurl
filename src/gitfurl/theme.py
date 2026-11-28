@@ -3,13 +3,25 @@ so it can be tested without a display. gitfurl.widgets and gitfurl.gui draw with
 
 from __future__ import annotations
 
-# vim-tictoc colours (same as the assets)
-BG, PANEL, SIDE, LINE, FG = "#0C1021", "#1a1f36", "#10152a", "#465374", "#F8F8F8"
+# Warm instruction-manual palette. Existing widget names remain compatible.
+CHARCOAL = "#222B29"
+FOREST_SLATE = "#303C37"
+APRICOT = "#E9A66C"
+MINT_SAGE = "#A4D7C2"
+CREAM = "#FAF2E5"
+CORAL = "#F3A49A"
+PAPER = "#F5EBD9"
+PAPER_TEXT = "#37483F"
+PAPER_MUTED = "#646C60"
+PAPER_BORDER = "#D6CBB8"
+SAND = "#F2C58A"
+
+BG, PANEL, SIDE, LINE, FG = CHARCOAL, FOREST_SLATE, CHARCOAL, "#52645B", CREAM
 ORANGE, AMBER, YELLOW, CYAN, MUTED, RED = (
-    "#FF6400", "#FCB439", "#FBDE2D", "#00C1E4", "#AEAEAE", "#E06C5A")
-HOVER, ACCENTS = "#5a6a92", [ORANGE, AMBER, YELLOW, CYAN]
-DISABLED_FILL = "#2b3350"       # a disabled plain button
-DISABLED_ACCENT = "#5a3a22"     # a disabled accent button
+    APRICOT, SAND, SAND, MINT_SAGE, PAPER_BORDER, CORAL)
+HOVER, ACCENTS = "#596D62", [APRICOT, SAND, MINT_SAGE, CORAL]
+DISABLED_FILL = "#3F4B44"       # a disabled plain button
+DISABLED_ACCENT = "#594536"     # a disabled accent button
 
 # One spacing scale (pixels), one type scale (points), one corner radius (0: bricks are square).
 SPACE = {"xs": 4, "sm": 8, "md": 12, "lg": 16, "xl": 24}
@@ -35,11 +47,16 @@ TEXT_PAIRS = [
     ("notice on page", YELLOW, BG),
     ("error on card", RED, PANEL), ("error on page", RED, BG), ("error on footer", RED, SIDE),
     ("selected nav label", FG, LINE),
+    ("instruction text", PAPER_TEXT, PAPER),
+    ("instruction secondary text", PAPER_MUTED, PAPER),
+    ("instruction accent label", CHARCOAL, APRICOT),
+    ("instruction active label", CHARCOAL, SAND),
 ]
 # Non-text parts that must stay visible (3:1, WCAG 1.4.11): the focus ring on the surfaces
 # a control can sit on.
 FOCUS_RING = ORANGE
-FOCUS_RING_ON_ACCENT = FG
+FOCUS_RING_ON_ACCENT = CHARCOAL
+PAPER_FOCUS_RING = PAPER_TEXT
 FOCUS_SURFACES = [BG, PANEL, SIDE]
 
 
