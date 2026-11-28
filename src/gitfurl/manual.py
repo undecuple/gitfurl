@@ -21,13 +21,16 @@ def may_run(page, guided):
 class ManualPages:
     """Keep the existing controls alive; show one group at a time."""
 
-    def __init__(self, groups, canvas):
+    def __init__(self, groups, canvas, anchor):
         self.groups = [
             [(widget, {k: v for k, v in widget.pack_info().items() if k != "in"})
              for widget in group]
             for group in groups
         ]
         self.canvas = canvas
+        self.anchor = anchor
+        self.original = [item for widget in anchor.master.pack_slaves()
+                         for group in self.groups for item in group if item[0] is widget]
         self.guided = False
         self.page = 0
 
@@ -35,10 +38,9 @@ class ManualPages:
         for group in self.groups:
             for widget, _options in group:
                 widget.pack_forget()
-        for i, group in enumerate(self.groups):
-            if not self.guided or i == self.page:
-                for widget, options in group:
-                    widget.pack(**options)
+        visible = self.groups[self.page] if self.guided else self.original
+        for widget, options in visible:
+            widget.pack(before=self.anchor, **options)
         self.canvas.yview_moveto(0)
 
     def move(self, direction, *, installer_ok, busy):
