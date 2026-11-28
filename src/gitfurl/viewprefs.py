@@ -28,6 +28,7 @@ class ViewPrefs:
 
     language: str = "en"
     tutorial_seen: bool = False
+    guided: bool = False
 
     @property
     def scale(self) -> float:
@@ -47,7 +48,7 @@ def clean(raw) -> ViewPrefs:
     p = ViewPrefs()
     if isinstance(raw.get("text_size"), str) and raw["text_size"] in TEXT_SIZES:
         p = replace(p, text_size=raw["text_size"])
-    for key in ("reduced_motion", "remember_size", "tutorial_seen"):
+    for key in ("reduced_motion", "remember_size", "tutorial_seen", "guided"):
         if isinstance(raw.get(key), bool):
             p = replace(p, **{key: raw[key]})
     language = raw.get("language")
