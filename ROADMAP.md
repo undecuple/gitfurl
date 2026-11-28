@@ -1,30 +1,29 @@
 # Roadmap
 
-## Scope
-Gitfurl runs a Windows installer you already have, in a dedicated Wine prefix, with settings you can inspect, and keeps local logs. It is for Linux users. Compatibility with any given installer is unverified.
+Gitfurl handles local Windows installers on Linux. It previews a plan, uses a dedicated prefix, and keeps results local. See the [project scope](docs/scope.md) and [tested setups](docs/status.md).
 
-It does not search for, download or bundle installers or games, and it does not remove DRM, bypass activation or apply cracks. It does not claim that any use is lawful.
+## Available in v1.5.0
 
-## Done
-- M0: scaffolding and scope document.
-- M1: `doctor` and a side-effect-free dry run.
-- M2: explicit creation of dedicated prefixes (mock-tested only).
-- M3: installer execution with a local log and exit status (mock-tested only).
+- **Installation and extraction.** The CLI and Tk window preview plans and can use the native extraction route or run Setup with Wine or Proton. Runs keep a local log and record the result. The [test record](docs/testing.md) distinguishes completed synthetic runs from installer-start checks.
+- **Pre-install scan and sandbox.** The optional ClamAV scan runs before installation. Wine Setup can opt into the bubblewrap sandbox. Native extraction has its own file checks. See the [user guide](docs/user-guide.md).
+- **Linux x86-64 release.** The single-file build includes the native decoders for `cm` and `rolz`. The [release build checks](docs/testing.md#v150-release-build-2026-11-28-utc) cover the executable, bundled decoders and published checksums.
 
-## Decided, not started
-- **Launcher integration (Heroic, Faugus):** would write into another app's config files, whose format changes. If added: opt-in, shown before it is written, with a way to undo. The installed-program guess is the first half and exists already.
-- **Dependency step (for example `winetricks vcrun2022`):** only as an explicit, approved download that says what is fetched and from where. Not done.
-- **Cover art / IGDB:** not added. It needs a network call that sends the game's title to a third party, a client secret that cannot ship in a public repository, and attribution. It adds little for an installer-agnostic tool. If wanted later: off by default, the user's own key, a local cache, and the dialog says exactly what is sent.
-- **Flatpak:** fits the release plan, with narrow permissions: no `--filesystem=home` (use a portal or one chosen folder), no host-command access, no network. Not started.
+## Available from source
 
-## After the first release
-- A Docker image and a compose file. Started 2026-11-16: the image builds and starts under Podman; see [docs/docker.md](docs/docker.md). Not yet run with an installer, with Docker itself, or with Proton.
+- **Headless Compose.** A synthetic Wine install passed with Compose on rootless Docker Engine and Podman. A clean Debian 13 image passed the Wine smoke test. A separate Podman experiment completed with a staged Proton runtime. The stock image ships with Wine. See the [container notes](docs/docker.md).
+- **Terminal plan preview.** The [curses preview](docs/cli.md#terminal-plan-preview-from-source) switches existing prefixes and displays the shared dry-run plan. The CLI and graphical app handle installation.
+- **Window live log and text size.** The window follows the current run's local log and pauses updates when scrolled back. Text resizing was checked across all three pages and an open Help window. File, View and Help and the default window shortcuts were checked in nested niri. See the [window test record](docs/testing.md#roadmap-previews-2026-11-28-utc).
+- **Package previews.** The doctor and Environment card show Debian and Ubuntu package advice. The installer plan shows the Wine preview when its route needs Wine.
+- **Launcher handoff.** The [manual guide](docs/launcher-handoff.md) shows how to identify the executable, prefix and runtime for Heroic and Faugus. Launcher runs remain unverified.
 
-## Next
-- M4: test against authorised installers in a bubblewrap sandbox with the network off, and record what happens.
-- Graphical app: the default interface (done in a first form). Next: live log view, progress, and a dependency check with proposed commands.
-- A TUI on the same core, with optional dependencies.
-- Optional pre- and post-install malware scan with ClamAV.
-- Sandbox policies (bubblewrap) as a gitfurl option, not only a manual wrapper.
-- A runtime choice in the app: Wine by default, Proton through umu-launcher as an option. Both started the same test installer in a sandbox; nothing is known about install results.
-- Progress and logging: more detail where the installer allows it.
+## In progress
+
+- **Flatpak.** The [CLI prototype](packaging/flatpak/README.md) built and extracted a synthetic file in the Freedesktop 25.08 sandbox. Graphical folder selection and Wine inside Flatpak are the next checks.
+- **Post-install scan.** An offline probe verified that ClamAV reads an opened file even when its path is replaced. The next step is to preview regular files created or changed within the dedicated prefix. The preview should identify excluded paths, including links and removed files. The scan should leave files in place and report separately from the installer result.
+- **Desktop verification.** Menu, shortcut and text-size checks used virtual displays. Physical desktop checks and user-specific keybindings remain open.
+
+## Planned
+
+- **Installer dependencies.** The native route already lists local redistributables. The first prerequisite preview should list each file, its source and the intended prefix changes. Running a prerequisite would require a separate approval. A future Winetricks step would also show what it would download.
+- **Launcher configuration.** Start with disposable profiles. A prototype should show the executable, prefix, runtime and configuration changes before writing and offer a way to undo the write.
+- **Cover art.** Start with a user-selected local image. Remote lookup would send a title to a third party and needs a decision on network access. A future preview should show the title and recipient and explain credentials and attribution.
