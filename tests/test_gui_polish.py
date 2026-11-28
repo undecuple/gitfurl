@@ -208,7 +208,7 @@ PRELUDE = textwrap.dedent('''
         out = []
         for i in c.find_all():
             if c.type(i) == "polygon" and c.itemcget(i, "outline") in (w.FOCUS_RING,
-                    w.FOCUS_RING_ON_ACCENT) and float(c.itemcget(i, "width")) >= 2:
+                    w.FOCUS_RING_ON_ACCENT, w.theme.PAPER_FOCUS_RING) and float(c.itemcget(i, "width")) >= 2:
                 out.append(i)
         return out
 
@@ -492,6 +492,8 @@ class WindowPolishTests(unittest.TestCase):
     def test_manual_navigation_and_resize(self):
         r = run_window('''
             ui["set_view"](reduced_motion=True)
+            ui["wine_path"]["value"] = "/fake/wine"
+            ui["memory_var"].set(False)
             ui["toggle_manual"]()
             settle(root)
             manual = ui["manual"]
@@ -499,6 +501,8 @@ class WindowPolishTests(unittest.TestCase):
             ui["move_manual"](1)
             result["refuses_missing_installer"] = manual.page == 0
             result["cannot_run_on_first"] = ui["run_btn"]._state == "disabled"
+            result["paper"] = ui["canvases"]["details"].cget("bg") == "#F5EBD9"
+            result["run_hidden"] = not ui["run_btn"].winfo_manager()
             ui["installer_var"].set(os.environ["TEST_INSTALLER"])
             ui["move_manual"](1)
             result["space"] = manual.page == 1
@@ -525,7 +529,6 @@ class WindowPolishTests(unittest.TestCase):
 
     def test_translated_guide_scroll_and_dismissal(self):
         r = run_window('''
-            import tkinter as tk
             from gitfurl.tutorial import show_guide
             from gitfurl.i18n import tr
 
@@ -534,14 +537,14 @@ class WindowPolishTests(unittest.TestCase):
             guide.geometry("560x490")
             settle(root, 30)
             result["modal"] = guide.grab_current() is guide
-            buttons = [w for w in descendants(guide) if isinstance(w, tk.Button)]
-            next_btn = next(w for w in buttons if w.cget("text") == tr("ru", "next"))
+            buttons = [btn for btn in descendants(guide) if isinstance(btn, w.PillButton)]
+            next_btn = next(btn for btn in buttons if btn.text == tr("ru", "next"))
             result["controls_visible"] = next_btn.winfo_viewable()
-            next_btn.invoke()
+            next_btn._activate()
             settle(root)
             result["next_page"] = not selected and guide.winfo_exists()
-            skip = next(w for w in buttons if w.cget("text") == tr("ru", "skip"))
-            skip.invoke()
+            skip = next(btn for btn in buttons if btn.text == tr("ru", "skip"))
+            skip._activate()
             settle(root)
             result["dismissal"] = selected == ["ru"] and not guide.winfo_exists()
             finish(root)
