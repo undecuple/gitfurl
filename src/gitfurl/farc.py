@@ -524,14 +524,14 @@ class _Reader:
             raise FarcError("the archive's index is larger than gitfurl reads")
         raw = _pread(self.fd, self.size, pos, compsize)
         if method.lzma:
-            # Output is capped at origsize, so no match can reach further back than that:
-            # a dictionary larger than the output is never needed and is not allocated.
+            # Read at most one byte beyond the declared size to detect overlong output.
+            # A dictionary larger than that bound is not needed.
             opts = dict(method.lzma, dict_size=min(method.lzma["dict_size"],
-                                                   max(4096, origsize)))
+                                                   max(4096, origsize + 1)))
             try:
                 dec = lzma.LZMADecompressor(lzma.FORMAT_RAW,
                                             filters=[{"id": lzma.FILTER_LZMA1, **opts}])
-                data = dec.decompress(raw, max_length=origsize)
+                data = dec.decompress(raw, max_length=origsize + 1)
             except (lzma.LZMAError, ValueError, MemoryError) as exc:
                 raise FarcError("the archive's index could not be decompressed") from exc
         else:
@@ -539,7 +539,7 @@ class _Reader:
                 raise FarcError("archive structure damaged (index sizes do not agree)")
             data = raw
         if len(data) != origsize:
-            raise FarcError("archive structure damaged (index failed its CRC check)")
+            raise FarcError("archive structure damaged (decoded index size does not agree)")
         self.check_crc("index", crc, zlib.crc32(data))
         return _Buf(data)
 

@@ -35,12 +35,15 @@ except ImportError:
     )
 
 
-def repeated_dir_archive(copies: int, padding: int) -> bytes:
+def repeated_dir_archive(copies: int, padding: int, extra: bytes = b"",
+                         trim: int = 0) -> bytes:
     """One lzma directory block (no files) with `padding` bytes counted in its compsize,
-    listed `copies` times in the footer. Built for the tests only, in memory."""
+    listed `copies` times in the footer. `extra` is undeclared decoded output;
+    `trim` removes bytes from the compressed stream. Built only in memory."""
     dplain = b"\0\0"  # no data blocks, no folders
     f = [{"id": lzma.FILTER_LZMA1, "dict_size": 1 << 20, "lc": 3, "lp": 0, "pb": 2}]
-    dcomp = lzma.compress(dplain, format=lzma.FORMAT_RAW, filters=f) + b"\0" * padding
+    dcomp = lzma.compress(dplain + extra, format=lzma.FORMAT_RAW, filters=f)
+    dcomp = dcomp[:len(dcomp) - trim] + b"\0" * padding
     header = SIG + b"\0\0\0\0"
     out = bytearray(header)
     dir_pos = len(out)
@@ -288,9 +291,21 @@ class Refusals(FarcTestBase):
 
     def test_lzma_index_cannot_inflate_past_declared_size(self):
         blocks, folders = sample_blocks()
-        # The directory claims fewer bytes than its LZMA stream holds: output stops at the
-        # claim, so the CRC (of the full text) fails instead of reading more.
-        self.refused(make_archive(blocks, folders, dir_index="lzma:1mb", dir_orig=10), "CRC")
+        # The directory claims fewer bytes than its LZMA stream holds.
+        self.refused(make_archive(blocks, folders, dir_index="lzma:1mb", dir_orig=10),
+                     "decoded index size")
+
+    def test_lzma_index_rejects_extra_output_even_with_valid_prefix_crc(self):
+        path = self.write(repeated_dir_archive(1, 0, extra=b"extra bytes"))
+        for opt_in in (False, True):
+            with self.subTest(accept_bad_index_crc=opt_in):
+                with self.assertRaisesRegex(FarcError, "decoded index size"):
+                    farc.read_archive(path, accept_bad_index_crc=opt_in)
+
+    def test_lzma_index_does_not_require_an_end_marker(self):
+        # Raw LZMA1 can omit its end marker when the size is supplied separately.
+        # Removing the final byte of this stream leaves all declared output intact.
+        self.assertEqual(self.read(repeated_dir_archive(1, 0, trim=1)).entries, [])
 
     def test_huge_declared_file_size_is_only_reported(self):
         blocks = [("lzma:1mb", [F("big", b"tiny", size=4 << 30)])]
