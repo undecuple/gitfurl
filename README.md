@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/manual-banner.svg" alt="gitfurl" width="660">
+  <img src="assets/banner.svg" alt="gitfurl" width="660">
 </p>
 
 <h1 align="center">gitfurl</h1>
@@ -27,7 +27,7 @@ Gitfurl is a Linux app with a graphical window and a command line. You supply a 
 - **Share a report on request.** The timeline's **Copy support report** action and `gitfurl cli report PREFIX` produce a scrubbed report for you to review before sharing.
 
 <p align="center">
-  <img src="docs/manual-project-facts.svg" alt="Project Facts: what gitfurl does, its limits and how to use it" width="420">
+  <img src="docs/project-facts.svg" alt="Project Facts: what gitfurl does, its limits and how to use it" width="420">
 </p>
 
 > **Current release: [v1.5.0](https://github.com/undecuple/gitfurl/releases/tag/v1.5.0).** The Linux x86-64 build includes the native cm and rolz decoders. CI checked the bundled decoders and that the graphical process reached its six-second timeout under Xvfb. Compatibility with any particular installer is unverified. See [tested setups and known issues](docs/status.md).
