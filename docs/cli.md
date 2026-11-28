@@ -2,9 +2,9 @@
 
 The window is the default: `gitfurl` with no arguments opens it. The command line is opt-in, behind `gitfurl cli`, and uses the same code, the same plan and the same approval. This page lists every command and option, then recipes for common tasks. What happens inside a run is in [pipeline.md](pipeline.md); the longer explanations are in the [user guide](user-guide.md).
 
-Checked against `main` at 0a8237ce (2026-11-27; the source is the same as at 9142afa7): every option below was read from `cli.build_parser()` and from `PYTHONPATH=src python3 -m gitfurl cli <command> --help`. From a source checkout, use `python -m gitfurl` where this page says `gitfurl`.
+From the repository root, use `PYTHONPATH=src python3 -m gitfurl` where this page says `gitfurl`.
 
-To get the program, see `install.sh` in the [README](../README.md#get-it): `curl -fsSL https://raw.githubusercontent.com/undecuple/gitfurl/main/install.sh | sh` installs it, and `… | sh -s -- --run cli install setup.exe --dry-run` runs it once without installing.
+See [Getting started](../README.md#get-it) for release downloads and the install script. The script's `--run` option can preview a plan without installing Gitfurl.
 
 ## The commands
 
@@ -133,7 +133,7 @@ Deletes a prefix in gitfurl's prefixes folder and the menu entries gitfurl wrote
 
 ### `gitfurl cli doctor`
 
-No options. Read-only: versions of `wine`, `bwrap`, `umu-run`, `innoextract` and `clamscan` (with the ClamAV database date), tkinter, whether the memory limit can be used, memory and CPU threads.
+No options. Read-only: versions of `wine`, `bwrap`, `umu-run`, `innoextract` and `clamscan` (with the ClamAV database date), tkinter, whether the memory limit can be used, memory and CPU threads. On Debian and Ubuntu with APT on PATH, missing tools can get a package preview command. Review and run any preview yourself. `apt-get --simulate` uses current APT metadata and makes no package changes. Gitfurl never runs these commands.
 
 ### `gitfurl cli log [PREFIX]`
 
@@ -284,3 +284,8 @@ For an installer whose archives sit beside it under another name and carry wrong
 - `--apply-setup-entries`: after the unpack, the setup's registry values and menu entries that gitfurl can apply exactly are written.
 
 Tested: this combination was run end to end in the sandbox (`tools/sandbox.sh`, no network) on 2026-11-27 on one approved test installer, with `--no-memory-limit` added because the sandbox has no user systemd; the exit status was 0. It was not run outside the sandbox or with the memory limit on, and it says nothing about other installers.
+
+
+## Terminal plan preview from source
+
+`PYTHONPATH=src python -m gitfurl tui /path/to/setup.exe` opens a terminal preview for an existing prefix when Python's optional `curses` module and an interactive terminal are available. Use Left or Right to change prefixes, Up or Down to scroll, and Q to close. The preview uses the same plan as `gitfurl cli install --dry-run`. Use the regular CLI or window when you want to approve and run the plan.
