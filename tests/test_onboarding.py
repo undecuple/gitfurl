@@ -39,3 +39,11 @@ def test_preferences(tmp_path):
     assert viewprefs.load(path) == prefs
     assert viewprefs.clean({"language": [], "tutorial_seen": "yes"}) == viewprefs.ViewPrefs()
     assert viewprefs.clean({"language": "es"}).language == "es"
+
+
+def test_guided_view_preference(tmp_path):
+    path = tmp_path / "view.json"
+    prefs = viewprefs.ViewPrefs(guided=True)
+    assert viewprefs.save(prefs, path) is None
+    assert viewprefs.load(path).guided
+    assert not viewprefs.clean({"guided": "yes"}).guided
