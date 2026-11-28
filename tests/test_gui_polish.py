@@ -241,7 +241,8 @@ def run_window(body: str, start: str = "library", prefixes=("alpha", "beta")):
         installer = Path(home) / "setup.exe"
         installer.write_bytes(b"MZ not an installer, a test file")
         env = {**os.environ, "PYTHONPATH": SRC, "HOME": home, "XDG_DATA_HOME": home + "/d",
-               "XDG_STATE_HOME": home + "/s", "TEST_INSTALLER": str(installer)}
+               "XDG_STATE_HOME": home + "/s", "XDG_CONFIG_HOME": home + "/c",
+               "TEST_INSTALLER": str(installer)}
         proc = subprocess.run(["xvfb-run", "-a", "-s", "-screen 0 1400x900x24", sys.executable, "-c",
                                script], env=env, capture_output=True, text=True, check=False,
                               timeout=120)
@@ -487,6 +488,65 @@ class WindowPolishTests(unittest.TestCase):
         self.assertEqual(r["run_noprefix"], "disabled")
         self.assertIn("Prefix does not exist", r["reason_noprefix"])
         self.assertEqual(r["create_state"], "normal")
+
+    def test_manual_navigation_and_resize(self):
+        r = run_window('''
+            ui["set_view"](reduced_motion=True)
+            ui["toggle_manual"]()
+            settle(root)
+            manual = ui["manual"]
+            result["starts_at_first"] = manual.guided and manual.page == 0
+            ui["move_manual"](1)
+            result["refuses_missing_installer"] = manual.page == 0
+            result["cannot_run_on_first"] = ui["run_btn"]._state == "disabled"
+            ui["installer_var"].set(os.environ["TEST_INSTALLER"])
+            ui["move_manual"](1)
+            result["space"] = manual.page == 1
+            ui["move_manual"](1)
+            result["choices"] = manual.page == 2
+            ui["move_manual"](-1)
+            result["back"] = manual.page == 1
+            result["kept_installer"] = ui["installer_var"].get() == os.environ["TEST_INSTALLER"]
+            root.geometry("900x620")
+            settle(root, 40)
+            cv = ui["canvases"]["details"]
+            header, action = ui["manual_header"], ui["action"]
+            result["header_visible"] = header.winfo_viewable() and (
+                header.winfo_rooty() + header.winfo_height() <= cv.winfo_rooty())
+            result["action_visible"] = action.winfo_viewable() and (
+                cv.winfo_rooty() + cv.winfo_height() <= action.winfo_rooty())
+            result["no_animation"] = not ui["page_turn"].running
+            ui["toggle_manual"]()
+            settle(root)
+            result["compact"] = not manual.guided
+            finish(root)
+        ''', start="details")
+        self.assertTrue(all(r.values()), r)
+
+    def test_translated_guide_scroll_and_dismissal(self):
+        r = run_window('''
+            import tkinter as tk
+            from gitfurl.tutorial import show_guide
+            from gitfurl.i18n import tr
+
+            selected = []
+            guide = show_guide(root, "ru", selected.append, scale=1.2)
+            guide.geometry("560x490")
+            settle(root, 30)
+            result["modal"] = guide.grab_current() is guide
+            buttons = [w for w in descendants(guide) if isinstance(w, tk.Button)]
+            next_btn = next(w for w in buttons if w.cget("text") == tr("ru", "next"))
+            result["controls_visible"] = next_btn.winfo_viewable()
+            next_btn.invoke()
+            settle(root)
+            result["next_page"] = not selected and guide.winfo_exists()
+            skip = next(w for w in buttons if w.cget("text") == tr("ru", "skip"))
+            skip.invoke()
+            settle(root)
+            result["dismissal"] = selected == ["ru"] and not guide.winfo_exists()
+            finish(root)
+        ''')
+        self.assertTrue(all(r.values()), r)
 
     def test_resize_wheel_and_sticky_bar_at_minimum_size(self):
         r = run_window('''
