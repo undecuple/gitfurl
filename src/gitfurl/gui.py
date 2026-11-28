@@ -993,7 +993,8 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     side = tk.Frame(root, bg=SIDE, width=230)
     side.pack(side="left", fill="y")
     side.pack_propagate(False)
-    w.Wordmark(side, cell=5, outer=SIDE).pack(anchor="w", padx=18, pady=(20, 2))
+    label(side, "gitfurl", T["title"], True, FG, SIDE).pack(
+        anchor="w", padx=18, pady=(20, 2))
     label(side, f"v{__version__}", T["caption"], False, w.MUTED, SIDE
           ).pack(anchor="w", padx=20)
     nav = tk.Frame(side, bg=SIDE)
@@ -1596,7 +1597,8 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     heading(det, "Setup's choices  (Inno Setup; the script's defaults are set)")
     c = paper_card(det)
     c.pack(fill="x")
-    choices_panel = ChoicesPanel(c.body, bg=theme.PAPER_SURFACE, fg=theme.PAPER_TEXT, muted=theme.PAPER_MUTED, font=F(T["body"]),
+    choices_panel = ChoicesPanel(c.body, bg=theme.PAPER_SURFACE, fg=theme.PAPER_TEXT,
+                                 muted=theme.PAPER_MUTED, font=F(T["body"]),
                                  small=F(T["caption"]), on_change=lambda: refresh_plan())
     choices_panel.frame.pack(fill="x")
 
@@ -2828,7 +2830,8 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         build_progress.set("complete" if colour == "ok" else
                            "attention" if colour == "warn" else "failed")
         status_var.set(text)
-        status_label.configure(fg=theme.paper_ink({"ok": w.CYAN, "warn": w.AMBER}.get(colour, w.RED)))
+        status_label.configure(fg={"ok": theme.PAPER_OK, "warn": theme.PAPER_WARNING}.get(
+            colour, theme.PAPER_ERROR))
         refresh_list()
         refresh_plan()  # the checklist now shows the unpack as done, not as a problem
         return True
