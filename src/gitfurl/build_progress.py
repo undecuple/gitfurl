@@ -42,7 +42,10 @@ class BuildProgress:
 
     def set(self, state, done=0, total=0):
         self.state = state
-        self.count = brick_count(state, done, total)
+        if state not in ("attention", "failed"):
+            self.count = brick_count(state, done, total)
+        else:
+            self.count = min(self.count, BRICKS - 1)
         self.label.configure(text=LABELS[state])
         self.draw()
 
