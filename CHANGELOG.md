@@ -4,6 +4,8 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+- Make existing portable Wine execution easier to find as Offline Setup in the window and `--offline` on the command line. Explain that failed downloads are not skipped tasks and prefix creation runs outside the wrapper.
+
 ## [1.5.0] - 2026-11-28
 
 The native route gains more decoders, destination selection, setup choices, optional registry and menu entries, and explicit checksum exceptions. Runs show live activity, and support reports can be previewed, copied or saved on request. The release build includes the native decoder module and third-party notices. Compatibility with any particular installer remains unverified.

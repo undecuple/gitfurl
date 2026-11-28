@@ -64,8 +64,9 @@ WARNING = (
 
 
 PORTABLE_NOTE = (
-    "Runs the installer in bwrap with the network off, your environment cleared and Wine's "
-    "menu entries disabled. Reduces changes outside the prefix; not a guarantee.")
+    "Runs Setup in bwrap with the network off and reduced access to your files. "
+    "Downloads may fail rather than be skipped. Prefix creation runs outside bwrap. "
+    "Not a security boundary.")
 
 
 def short_path(path: Path) -> str:
@@ -1421,7 +1422,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         portable_switch["w"] = w.Switch(p, portable_var, command=lambda: refresh_plan())
         return portable_switch["w"]
 
-    portable_row = row(c, "Portable install (reduces changes outside this prefix)", PORTABLE_NOTE,
+    portable_row = row(c, "Offline Setup (portable install)", PORTABLE_NOTE,
                        portable_widget)
 
     def refresh_portable():
