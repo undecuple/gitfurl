@@ -1,7 +1,7 @@
 """Read-only first-run guide; no installer or execution imports."""
 from __future__ import annotations
 
-from gitfurl import theme, widgets
+from gitfurl import theme
 from gitfurl.brick_art import MODEL, draw_canvas
 from gitfurl.i18n import LANGUAGES, tr
 
@@ -16,6 +16,8 @@ def show_guide(root, language, on_finish, *, scale=1.0):
     """Open a modal guide. Only explicit Skip/Finish commits preferences."""
     import tkinter as tk
     from tkinter import font
+
+    from gitfurl import widgets
 
     win = tk.Toplevel(root)
     win.transient(root)
