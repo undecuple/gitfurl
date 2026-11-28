@@ -581,3 +581,52 @@ class WindowPolishTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_run_log_follows_pauses_and_resumes_under_xvfb():
+    result = run_window(r"""
+        import tkinter as tk
+        from pathlib import Path
+        from types import SimpleNamespace
+        import time
+        path = Path(os.environ["HOME"]) / "test.log"
+        path.write_text("line\n" * 150 + "first tail\n")
+        path.chmod(0o600)
+        timeline = SimpleNamespace(log_path=path, ended=False)
+        win = ui["open_log"](timeline=timeline)
+        settle(root)
+        box = next(w for w in descendants(win) if isinstance(w, tk.Text))
+        bar = next(w for w in descendants(win) if isinstance(w, tk.Scrollbar))
+        follow = next(w for w in descendants(win) if isinstance(w, tk.Checkbutton))
+        def wait(cond):
+            until = time.monotonic() + 4
+            while not cond() and time.monotonic() < until:
+                root.update()
+                time.sleep(.01)
+            assert cond()
+        assert bar.winfo_ismapped() and box.yview()[1] == 1.0
+        with path.open("a") as f:
+            f.write("second tail\n")
+        wait(lambda: "second tail" in box.get("1.0", "end"))
+        assert box.yview()[1] == 1.0
+        bar.tk.call(bar.cget("command"), "moveto", "0")
+        settle(root)
+        assert not root.getvar(follow.cget("variable"))
+        with path.open("a") as f:
+            f.write("final tail\n")
+        timeline.ended = True
+        until = time.monotonic() + 1.2
+        while time.monotonic() < until:
+            root.update()
+            time.sleep(.01)
+        assert "final tail" not in box.get("1.0", "end")
+        assert box.yview()[0] == 0.0
+        follow.invoke()
+        settle(root)
+        assert "final tail" in box.get("1.0", "end")
+        assert box.yview()[1] == 1.0
+        win.destroy()
+        result["ok"] = True
+        finish(root)
+    """)
+    assert result["ok"]

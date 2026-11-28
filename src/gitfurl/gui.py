@@ -1646,23 +1646,38 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         return win
 
     def open_log(path=None, timeline=None):
-        """Show one run's log on request. Scroll back to pause its live updates."""
+        """Show a private run log, following new output until the reader pauses it."""
         win = tk.Toplevel(root)
         win.title("Run log")
         win.configure(bg=w.BG)
+        win.geometry("860x520")
+        win.minsize(420, 260)
+        controls = tk.Frame(win, bg=w.BG)
+        controls.pack(fill="x", padx=12, pady=(12, 0))
+        following = tk.BooleanVar(win, True)
+        status = tk.StringVar(win, "Following latest output")
         note = label(win, "Local output may include your user name and paths. "
-                     "Scroll back to pause updates.", T["caption"], fg=w.MUTED)
-        note.pack(anchor="w", padx=12, pady=(12, 0))
-        frame, box = timeline_text(win, 22)
+                     "Scroll up to pause; turn Follow latest back on to resume.",
+                     T["caption"], fg=w.MUTED, justify="left", anchor="w")
+        note.pack(fill="x", padx=12, pady=(6, 0))
+        autowrap(note, win)
+        frame = tk.Frame(win, bg=w.BG)
         frame.pack(fill="both", expand=True, padx=12, pady=12)
+        box = text_box(frame, 22)
+        bar = tk.Scrollbar(frame, orient="vertical", bg=w.MUTED, troughcolor=w.PANEL,
+                           activebackground=FG, width=16, bd=1, highlightthickness=0)
+        bar.pack(side="right", fill="y")
+        box.pack(side="left", fill="both", expand=True)
+        box.configure(yscrollcommand=bar.set)
         shown = timer = None
 
         def refresh():
             nonlocal shown, timer
-            timer = None
-            following = shown is None or box.yview()[1] == 1.0
+            if timer is not None:
+                win.after_cancel(timer)
+                timer = None
             active = timeline is not None and not timeline.ended
-            if following:
+            if following.get():
                 log = timeline.log_path if timeline is not None else path
                 if log is None:
                     body = ("Waiting for this run to open its log…" if active else
@@ -1674,10 +1689,37 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                         body = f"The log could not be read ({exc.strerror or exc})."
                 if body != shown:
                     set_text(box, body)
-                    box.see("end")
                     shown = body
-            if active or (timeline is not None and not following):
+                box.see("end")
+                status.set("Following latest output" if active else "End of log")
+            else:
+                status.set("Paused — enable Follow latest to catch up")
+            if active:
                 timer = win.after(1000, refresh)
+
+        def pause_if_scrolled():
+            if following.get() and box.yview()[1] < 0.999:
+                following.set(False)
+                refresh()
+
+        def scroll(*args):
+            box.yview(*args)
+            pause_if_scrolled()
+
+        def wheel_or_key(_event):
+            # Tk's Text class binding runs after the widget binding.
+            box.after_idle(pause_if_scrolled)
+
+        bar.configure(command=scroll)
+        for seq in ("<Button-4>", "<Button-5>", "<MouseWheel>", "<Key-Prior>",
+                    "<Key-Next>", "<Control-Home>", "<Key-Up>", "<Key-Down>"):
+            box.bind(seq, wheel_or_key, add="+")
+        follow = tk.Checkbutton(controls, text="Follow latest", variable=following,
+                                command=refresh, bg=w.BG, fg=FG, selectcolor=w.PANEL,
+                                activebackground=w.BG, activeforeground=FG,
+                                font=F(T["body"]))
+        follow.pack(side="left")
+        label(controls, textvariable=status, size=T["caption"], fg=w.MUTED).pack(side="right")
 
         def cancel_refresh(event):
             if event.widget is win and timer is not None:
@@ -1685,6 +1727,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
 
         win.bind("<Destroy>", cancel_refresh)
         refresh()
+        return win
 
     def open_current_log():
         open_log(timeline=None if tl_state.get("preview") else tl_state["tl"])
@@ -2871,6 +2914,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                     "timeline_box": tl_box,
                     "timeline_show": timeline_show,
                     "open_last_run": open_last_run,
+                    "open_log": open_log,
                     "open_support_report": open_support_report,
                     "refresh_list": refresh_list,
                     "delete_clicked": delete_clicked,
