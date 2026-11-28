@@ -19,21 +19,18 @@
 
 <p align="center"><img src="docs/assets/divider-frame.svg" width="660" alt=""></p>
 
-gitfurl is a graphical app (with an optional command line) for running a Windows installer on Linux through Wine. **You supply the installer.** Gitfurl does not find, download or include any.
+Gitfurl is a Linux app with a graphical window and a command line. You supply a Windows installer. Gitfurl shows the plan and uses a dedicated prefix.
 
-When the installer's payload is FreeArc archives that gitfurl can read (storing, lzma, exe, x86, delta, rep, 4x4 with lzma inside, srep, and the cm stage with gitfurl's optional native module), gitfurl unpacks them itself and does not run Setup. Otherwise Setup runs under Wine, or under Proton through umu-run. The plan names the route and says why.
-
-Each run gets a timeline: one line per step, saying what it did and why. It shows in the window's Timeline card, under "Last run" in the library, and with `gitfurl cli log PREFIX`.
-
-Two options are off by default. One links your archives under the names the setup expects, when the match is clear (`--link-names`); your files are not renamed. The other adds the setup's registry entries and menu shortcuts to the prefix after a native unpack (`--apply-setup-entries`). Both are switches in the window's Options too. They are tested only with synthetic installers: whether Setup under Wine finds the linked files, and whether a real program reads the entries, is unverified.
-
-To remove a prefix, use **Delete...** in the library or `gitfurl cli prefix delete NAME` (`--dry-run` shows the plan only). It deletes only that prefix folder and the menu entries gitfurl marked for it, after an approval that lists them. This cannot be undone. It refuses while Wine or anything else still uses the prefix.
+- **Choose the route.** Gitfurl can unpack supported FreeArc archives on the native route. Otherwise it plans to run Setup through Wine or, if selected, Proton through umu-run. The plan explains its choice and lists the steps that apply.
+- **Follow the run.** The Activity card and `--progress` show work as it happens. The timeline is available during the run and afterwards in **Last run** or with `gitfurl cli log PREFIX`.
+- **Review optional steps.** You can scan before a run, choose the native destination, review archive name mappings, or ask the native route to apply supported registry entries and shortcuts. See the [user guide](docs/user-guide.md) for requirements and limits.
+- **Share a report on request.** The timeline's **Copy support report** action and `gitfurl cli report PREFIX` produce a scrubbed report for you to review before sharing.
 
 <p align="center">
   <img src="docs/project-facts.svg" alt="Project Facts: what gitfurl does, its limits and how to use it" width="420">
 </p>
 
-> **Version 1.5.0.** The app, the command line and the safety checks are complete for the scope in [docs/scope.md](docs/scope.md). That does **not** mean any particular installer works: compatibility is unverified, a complete install has been tested only with an installer built for the test, and the code has not been audited. Details: [docs/status.md](docs/status.md).
+> **Current release: [v1.5.0](https://github.com/undecuple/gitfurl/releases/tag/v1.5.0).** The Linux x86-64 build includes the native cm and rolz decoders. CI checked the bundled decoders and that the graphical process reached its six-second timeout under Xvfb. Compatibility with any particular installer is unverified. See [tested setups and known issues](docs/status.md).
 
 ![The Library page: a list of Wine prefixes](docs/screenshot.png)
 
@@ -44,36 +41,38 @@ To remove a prefix, use **Delete...** in the library or `gitfurl cli prefix dele
 ## Getting started
 
 ### Get it
-Install the latest release's program as `~/.local/bin/gitfurl` (Linux x86_64; checked against the release's `SHA256SUMS` first, no sudo). Both files come from the same release, so the check catches a damaged download, not a release someone changed:
 
-    curl -fsSL https://raw.githubusercontent.com/undecuple/gitfurl/main/install.sh | sh
+Download all four files from the [v1.5.0 release](https://github.com/undecuple/gitfurl/releases/tag/v1.5.0) into one folder: the Linux x86-64 program, `SHA256SUMS`, `THIRD_PARTY.md`, and `BUNDLED.txt`. In that folder:
 
-Or run it once without installing anything (downloaded and checked into a temporary folder, deleted afterwards):
+    sha256sum -c SHA256SUMS &&
+      chmod +x gitfurl-v1.5.0-linux-x86_64 &&
+      ./gitfurl-v1.5.0-linux-x86_64 cli doctor
 
-    curl -fsSL https://raw.githubusercontent.com/undecuple/gitfurl/main/install.sh | sh -s -- --run cli install ~/setup.exe --dry-run
+Continue only if the checksum command reports all three files as OK. The manifest and files come from the same release, so this checks download integrity. Run the program from that folder or put it on your PATH as `gitfurl`, as used below.
 
-Better, read the script before you run it:
+The [install script](docs/user-guide.md#install-script) can also fetch and check the program without sudo. To review the script first:
 
-    curl -fsSL https://raw.githubusercontent.com/undecuple/gitfurl/main/install.sh -o install.sh
-    less install.sh
-    sh install.sh            # --help lists --version, --dir, --desktop-entry, --uninstall, --run and --dry-run
+    curl -fsSL https://raw.githubusercontent.com/undecuple/gitfurl/v1.5.0/install.sh -o install.sh &&
+      less install.sh
 
-Or by hand: download the program and `SHA256SUMS` from the [latest release](https://github.com/undecuple/gitfurl/releases/latest), run `sha256sum -c SHA256SUMS` in that folder, then `chmod +x` the program and put it on your PATH. More in the [user guide](docs/user-guide.md#install-script).
+After a successful download and review:
+
+    sh install.sh --version v1.5.0
+
+With `--run` you can try a plan without installing gitfurl:
+
+    sh install.sh --version v1.5.0 --run cli install /path/to/setup.exe --dry-run
 
 ### Use it
-From the next release on, the release program includes gitfurl's native decoder module (the cm and rolz stages); from source the module is optional (see [docs/development.md](docs/development.md)). The release program is not proven on every desktop (see [docs/status.md](docs/status.md#known-issues)). You need Linux and Wine; to run from source, also Python 3.11 or newer and tkinter (`python3-tk` on Debian and Ubuntu). From source (with the installed program, type `gitfurl` where the steps say `python -m gitfurl`):
 
-1. `git clone https://github.com/undecuple/gitfurl.git && cd gitfurl`
-2. `python -m gitfurl cli doctor` reports Wine, tkinter, bubblewrap and umu-run.
-3. `python -m gitfurl`, press **+ New prefix** (or File > New prefix), name it, open it.
-4. Pick your installer, read the plan and its route, press **Run installer** and confirm.
-5. Gitfurl shows the result (Setup's exit status, or what was unpacked), the run's timeline and where the log is.
+1. Run `gitfurl cli doctor` to check the environment. Wine is the default for Setup and prefix creation. Proton and the other runtime tools have separate requirements in the [user guide](docs/user-guide.md).
+2. Open `gitfurl` with no arguments. Create or open a dedicated prefix in the library, then pick the installer.
+3. Read the plan and its route, select the run action, and confirm when ready.
+4. Check the result, timeline, and local log. You can preview the same plan from a terminal with `gitfurl cli install /path/to/setup.exe --dry-run`.
 
-The menu bar has File, View and Help. Text size, reduced motion and remembering the window size are in the View menu and in Settings > Window.
+If you run from a source checkout instead, use Python 3.11 or newer with tkinter for the window. From the repository directory, replace `gitfurl` in the examples with `PYTHONPATH=src python -m gitfurl`. The native module is optional from source. See the [development guide](docs/development.md) for the Nix shell and native build.
 
-Terminal instead: `python -m gitfurl cli --help` (same code, same approvals).
-
-Optional: `python -m gitfurl cli desktop-entry` (or `gitfurl cli desktop-entry` once installed; the release program is not yet checked for this) adds it to your application menu. It shows the plan and asks first; `--remove` takes it away.
+Text size, reduced motion, and remembering the window size are in **View** and **Settings > Window**. Optional desktop menu setup and permanent prefix deletion each show an approval plan. See the [user guide](docs/user-guide.md).
 
 <p align="center"><img src="docs/assets/divider-stripe.svg" width="660" alt=""></p>
 
@@ -96,6 +95,7 @@ Optional: `python -m gitfurl cli desktop-entry` (or `gitfurl cli desktop-entry` 
 | Building, tests, the sandbox wrapper, repository layout | [docs/development.md](docs/development.md), [docs/testing.md](docs/testing.md) |
 | Docker image and compose file (experimental) | [docs/docker.md](docs/docker.md) |
 | What is read from `/proc` and what is not | [SECURITY.md](SECURITY.md) |
+| Pick an executable and prefix in Heroic or Faugus | [docs/launcher-handoff.md](docs/launcher-handoff.md) |
 | Plans for later | [ROADMAP.md](ROADMAP.md) |
 
 <p align="center"><img src="docs/assets/divider-rule.svg" width="660" alt=""></p>
@@ -128,7 +128,7 @@ Copyright (C) 2026 undecuple. GPL-3.0-or-later; see [LICENSE](LICENSE). The imag
 <p align="center"><img src="docs/assets/divider-rule.svg" width="660" alt=""></p>
 
 ## AI use
-Gitfurl is written with AI coding agents. Much of its code, tests and documentation was written by Claude (Anthropic's model, used through Claude Code) under the maintainer's direction. A second Claude session reviews each change before it goes public, and the maintainer approves every merge, tag and release. The code has not been audited by a security professional (see [SECURITY.md](SECURITY.md)). Read the plan before you approve a run, and report problems through the issue forms.
+Gitfurl's code, tests and documentation were developed with AI assistance under the maintainer's direction. Changes are reviewed before publication, and the maintainer approves merges, tags and releases. The code has not been audited by a security professional. See [SECURITY.md](SECURITY.md) for the project’s security scope. Read the plan before you approve a run, and report problems through the issue forms.
 
 <p align="center"><img src="docs/assets/divider-stripe.svg" width="660" alt=""></p>
 
