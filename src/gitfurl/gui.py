@@ -1287,6 +1287,27 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
 
     status_var.trace_add("write", show_status)
 
+    from gitfurl.manual import STEPS, ManualPages, can_advance, may_run
+    from gitfurl import theme
+
+    manual_header = tk.Frame(det, bg=theme.PAPER, padx=12, pady=10)
+    manual_header.pack(fill="x", pady=(SP["md"], 0))
+    manual_text = tk.StringVar(value="Installation instructions")
+    manual_label = tk.Label(manual_header, textvariable=manual_text, bg=theme.PAPER,
+                            fg=theme.PAPER_TEXT, font=F(T["lead"], True), justify="left")
+    manual_label.pack(fill="x")
+    autowrap(manual_label, manual_header)
+    manual_controls = tk.Frame(manual_header, bg=theme.PAPER)
+    manual_controls.pack(fill="x", pady=(8, 0))
+    manual_toggle = w.PillButton(manual_controls, "Guided pages", lambda: toggle_manual(),
+                                 "plain", F(T["body"]), outer=theme.PAPER)
+    manual_toggle.pack(side="left")
+    previous_step = w.PillButton(manual_controls, "Previous", lambda: move_manual(-1),
+                                 "plain", F(T["body"]), outer=theme.PAPER)
+    next_step = w.PillButton(manual_controls, "Next", lambda: move_manual(1),
+                             "accent", F(T["body"]), outer=theme.PAPER)
+    manual_start = len(det.pack_slaves())
+
     heading(det, "Installer")
     c = w.RoundCard(det)
     c.pack(fill="x")
@@ -1330,6 +1351,8 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
 
         return build
 
+    installer_group = det.pack_slaves()[manual_start:]
+    section_start = len(det.pack_slaves())
     heading(det, "Options  (all off except creating the prefix and the memory limit)")
     c = w.RoundCard(det)
     c.pack(fill="x")
@@ -1461,6 +1484,8 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         "installer = the file, folder = everything beside it. Only when it exits with status 0.",
         segmented_for(cleanup_var, MODES))
 
+    options_group = det.pack_slaves()[section_start:]
+    section_start = len(det.pack_slaves())
     heading(det, "Plan  (nothing runs until you approve)")
     c = w.RoundCard(det)
     c.pack(fill="x")
@@ -1471,6 +1496,8 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     from gitfurl.choices_panel import ChoicesPanel
     from gitfurl.setup_choices import window_mode
 
+    plan_group = det.pack_slaves()[section_start:]
+    section_start = len(det.pack_slaves())
     heading(det, "Setup's choices  (Inno Setup; the script's defaults are set)")
     c = w.RoundCard(det)
     c.pack(fill="x")
@@ -1478,6 +1505,8 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                                  small=F(T["caption"]), on_change=lambda: refresh_plan())
     choices_panel.frame.pack(fill="x")
 
+    choices_group = det.pack_slaves()[section_start:]
+    section_start = len(det.pack_slaves())
     heading(det, "Progress")
     c = w.RoundCard(det)
     c.pack(fill="x")
@@ -1845,10 +1874,45 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                          F(T["caption"]), outer=w.PANEL, pad=(SP["md"], 4))
         b.pack(side="right", padx=(SP["sm"], 0))
         tl_state["buttons"][name] = b
+    progress_group = det.pack_slaves()[section_start:]
     warn_label = tk.Label(det, text=WARNING, bg=w.BG, fg=w.YELLOW, font=F(T["caption"]),
                           justify="left")
     warn_label.pack(anchor="w", pady=(SP["lg"], 0))
     autowrap(warn_label, det)
+    manual = ManualPages(
+        (installer_group, options_group, choices_group, plan_group, progress_group),
+        canvases["details"], warn_label)
+
+    def refresh_manual():
+        manual_toggle.state(["disabled"] if busy["on"] else ["!disabled"])
+        if manual.guided:
+            title, note = STEPS[manual.page]
+            manual_text.set(f"{manual.page + 1} / {len(STEPS)} — {title}\n{note}")
+            previous_step.state(["disabled"] if busy["on"] or not manual.page else ["!disabled"])
+            allowed = can_advance(manual.page, not installer_problem(installer_var.get()),
+                                  busy["on"])
+            next_step.state(["!disabled"] if allowed else ["disabled"])
+        else:
+            manual_text.set("Installation instructions — show all controls or use guided pages")
+
+    def toggle_manual():
+        if busy["on"]:
+            return
+        manual.guided = not manual.guided
+        manual.page = 0
+        if manual.guided:
+            previous_step.pack(side="left", padx=8)
+            next_step.pack(side="right")
+        else:
+            previous_step.pack_forget()
+            next_step.pack_forget()
+        manual.display()
+        refresh_plan()
+
+    def move_manual(direction):
+        if manual.move(direction, installer_ok=not installer_problem(installer_var.get()),
+                       busy=busy["on"]):
+            refresh_plan()
 
     # The action bar stays on screen whatever the scroll position. It is built last so that
     # Tab reaches it after the options, which is also where it is on screen.
@@ -2181,13 +2245,18 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             reason_var.set(DONE_REASON)
         else:
             reason_var.set("\n".join(r for r in (reason, c_reason) if r))
+        if not may_run(manual.page, manual.guided) and not busy["on"]:
+            reason = reason or "Review your instructions before running the installer."
         run_btn.state(["disabled"] if reason else ["!disabled"])
+        refresh_manual()
         create_btn.state(["disabled"] if c_reason else ["!disabled"])
         timeline_preview()
 
     def start_busy(message, kind):
         busy["on"] = True
         run["kind"], run["stopping"] = kind, False
+        if kind in ("native", "install", "prefix"):
+            manual.start()
         status_var.set(message)
         run["message"] = message
         create_btn.state(["disabled"])
@@ -2358,6 +2427,8 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         poll("prefix")
 
     def run_clicked():
+        if busy["on"] or not may_run(manual.page, manual.guided):
+            return
         if running_as_root():
             messagebox.showerror("Not as root", f"{ROOT_MESSAGE} Nothing was run.")
             return
@@ -2832,6 +2903,9 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             try:
                 ui = {
                     "root": root,
+                    "manual": manual,
+                    "toggle_manual": toggle_manual,
+                    "move_manual": move_manual,
                     "show": show,
                     "pages": pages,
                     "nav_items": nav_items,
