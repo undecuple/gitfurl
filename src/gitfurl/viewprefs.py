@@ -1,4 +1,4 @@
-"""The window's view settings: text size, reduced motion and the remembered window size.
+"""The window's view settings: text size, motion, window size and onboarding.
 
 They live in one small JSON file, $XDG_CONFIG_HOME/gitfurl/view.json (mode 0600), written only
 when the user changes a view setting or closes the window with "Remember window size" on.
@@ -12,6 +12,8 @@ import re
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
+from gitfurl.i18n import LANGUAGES
+
 TEXT_SIZES = {"smaller": 0.9, "normal": 1.0, "larger": 1.2}
 _GEOMETRY = re.compile(r"^\d{2,5}x\d{2,5}$")  # size only: the desktop decides the place
 MAX_BYTES = 4096
@@ -23,6 +25,9 @@ class ViewPrefs:
     reduced_motion: bool = False
     remember_size: bool = False
     size: str = ""  # "WIDTHxHEIGHT" when remember_size is on and the window was closed once
+
+    language: str = "en"
+    tutorial_seen: bool = False
 
     @property
     def scale(self) -> float:
@@ -40,11 +45,14 @@ def clean(raw) -> ViewPrefs:
     if not isinstance(raw, dict):
         return ViewPrefs()
     p = ViewPrefs()
-    if raw.get("text_size") in TEXT_SIZES:
+    if isinstance(raw.get("text_size"), str) and raw["text_size"] in TEXT_SIZES:
         p = replace(p, text_size=raw["text_size"])
-    for key in ("reduced_motion", "remember_size"):
+    for key in ("reduced_motion", "remember_size", "tutorial_seen"):
         if isinstance(raw.get(key), bool):
             p = replace(p, **{key: raw[key]})
+    language = raw.get("language")
+    if isinstance(language, str) and language in LANGUAGES:
+        p = replace(p, language=language)
     size = raw.get("size")
     if isinstance(size, str) and _GEOMETRY.match(size):
         p = replace(p, size=size)
