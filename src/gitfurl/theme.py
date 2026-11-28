@@ -16,6 +16,22 @@ PAPER_MUTED = "#646C60"
 PAPER_BORDER = "#D6CBB8"
 SAND = "#F2C58A"
 
+# Light-sheet semantic counterparts, chosen for legibility on cream/paper.
+PAPER_SURFACE = CREAM
+PAPER_OK = "#365F4D"
+PAPER_WARNING = "#754B25"
+PAPER_ERROR = "#8B3F36"
+PAPER_HOVER = "#E9DECB"
+PAPER_INPUT = "#FFFAF0"
+PAPER_SURFACES = (PAPER, PAPER_SURFACE, PAPER_INPUT)
+
+
+def paper_ink(colour):
+    """Translate dark-shell semantic ink to accessible ink on a light sheet."""
+    return {CREAM: PAPER_TEXT, PAPER_BORDER: PAPER_MUTED, MINT_SAGE: PAPER_OK,
+            SAND: PAPER_WARNING, CORAL: PAPER_ERROR}.get(colour, colour)
+
+
 BG, PANEL, SIDE, LINE, FG = CHARCOAL, FOREST_SLATE, CHARCOAL, "#52645B", CREAM
 ORANGE, AMBER, YELLOW, CYAN, MUTED, RED = (
     APRICOT, SAND, SAND, MINT_SAGE, PAPER_BORDER, CORAL)
@@ -51,6 +67,12 @@ TEXT_PAIRS = [
     ("instruction secondary text", PAPER_MUTED, PAPER),
     ("instruction accent label", CHARCOAL, APRICOT),
     ("instruction active label", CHARCOAL, SAND),
+    *[(f"paper {name} on {surface}", ink, surface)
+      for name, ink in (("body", PAPER_TEXT), ("muted", PAPER_MUTED),
+                        ("ok", PAPER_OK), ("warning", PAPER_WARNING), ("error", PAPER_ERROR))
+      for surface in PAPER_SURFACES],
+    ("finished step label", CHARCOAL, MINT_SAGE),
+    ("upcoming step label", FG, LINE),
 ]
 # Non-text parts that must stay visible (3:1, WCAG 1.4.11): the focus ring on the surfaces
 # a control can sit on.
