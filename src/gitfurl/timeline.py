@@ -413,6 +413,9 @@ def changes_entry(tl: Timeline, report) -> None:
             "nothing changed in the other places checked")
            + (f"; {len(report.executables)} possible program(s) found"
               if report.executables else ""))
+    if report.hosts_notice():
+        tl.add("changes", report.hosts_notice(),
+               "from before and after file metadata; no contents read")
 
 
 # ---- reading saved timelines back (the window's Last run and `gitfurl cli log`) ------------

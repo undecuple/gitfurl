@@ -4,6 +4,8 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+- Highlight Windows hosts-file metadata changes in the optional changes report and timeline.
+
 ## [1.5.0] - 2026-11-28
 
 The native route gains more decoders, destination selection, setup choices, optional registry and menu entries, and explicit checksum exceptions. Runs show live activity, and support reports can be previewed, copied or saved on request. The release build includes the native decoder module and third-party notices. Compatibility with any particular installer remains unverified.
