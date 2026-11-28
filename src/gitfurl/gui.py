@@ -1288,6 +1288,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     status_var.trace_add("write", show_status)
 
     from gitfurl.manual import STEPS, ManualPages, can_advance, may_run
+    from gitfurl.page_turn import PageTurn
     from gitfurl import theme
 
     manual_header = tk.Frame(det, bg=theme.PAPER, padx=12, pady=10)
@@ -1882,21 +1883,23 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     manual = ManualPages(
         (installer_group, options_group, choices_group, plan_group, progress_group),
         canvases["details"], warn_label)
+    page_turn = PageTurn(canvases["details"])
 
     def refresh_manual():
-        manual_toggle.state(["disabled"] if busy["on"] else ["!disabled"])
+        locked = busy["on"] or page_turn.running
+        manual_toggle.state(["disabled"] if locked else ["!disabled"])
         if manual.guided:
             title, note = STEPS[manual.page]
             manual_text.set(f"{manual.page + 1} / {len(STEPS)} — {title}\n{note}")
-            previous_step.state(["disabled"] if busy["on"] or not manual.page else ["!disabled"])
+            previous_step.state(["disabled"] if locked or not manual.page else ["!disabled"])
             allowed = can_advance(manual.page, not installer_problem(installer_var.get()),
-                                  busy["on"])
+                                  locked)
             next_step.state(["!disabled"] if allowed else ["disabled"])
         else:
             manual_text.set("Installation instructions — show all controls or use guided pages")
 
     def toggle_manual():
-        if busy["on"]:
+        if busy["on"] or page_turn.running:
             return
         manual.guided = not manual.guided
         manual.page = 0
@@ -1912,8 +1915,11 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         refresh_plan()
 
     def move_manual(direction):
+        if page_turn.running:
+            return
         if manual.move(direction, installer_ok=not installer_problem(installer_var.get()),
                        busy=busy["on"]):
+            page_turn.play(direction, view["prefs"].reduced_motion, refresh_plan)
             refresh_plan()
 
     # The action bar stays on screen whatever the scroll position. It is built last so that
@@ -1964,6 +1970,9 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     def set_view(**changes):
         old = view["prefs"]
         new = view["prefs"] = replace(old, **changes)
+        if new.reduced_motion and page_turn.running:
+            page_turn.cancel()
+            refresh_plan()
         if new.text_size != old.text_size:
             for (size, _bold, _mono), font in fonts.items():
                 font.configure(size=round(size * new.scale))
@@ -2247,7 +2256,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             reason_var.set(DONE_REASON)
         else:
             reason_var.set("\n".join(r for r in (reason, c_reason) if r))
-        if not may_run(manual.page, manual.guided) and not busy["on"]:
+        if (page_turn.running or not may_run(manual.page, manual.guided)) and not busy["on"]:
             if not reason:
                 reason = "Review your instructions before running the installer."
                 reason_var.set(reason)
@@ -2260,6 +2269,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         busy["on"] = True
         run["kind"], run["stopping"] = kind, False
         if kind in ("native", "install", "prefix"):
+            page_turn.cancel()
             manual.start()
         status_var.set(message)
         run["message"] = message
@@ -2431,7 +2441,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         poll("prefix")
 
     def run_clicked():
-        if busy["on"] or not may_run(manual.page, manual.guided):
+        if busy["on"] or page_turn.running or not may_run(manual.page, manual.guided):
             return
         if running_as_root():
             messagebox.showerror("Not as root", f"{ROOT_MESSAGE} Nothing was run.")
@@ -2879,6 +2889,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             return
         if view["prefs"].remember_size and root.state() == "normal":
             set_view(size=f"{root.winfo_width()}x{root.winfo_height()}")
+        page_turn.cancel()
         root.destroy()
 
     def on_exception(exc, val, tb):
