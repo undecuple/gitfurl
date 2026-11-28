@@ -232,7 +232,8 @@ def run_window(body: str, start: str = "library", prefixes=("alpha", "beta")):
         installer = Path(home) / "setup.exe"
         installer.write_bytes(b"MZ not an installer, a test file")
         env = {**os.environ, "PYTHONPATH": SRC, "HOME": home, "XDG_DATA_HOME": home + "/d",
-               "XDG_STATE_HOME": home + "/s", "TEST_INSTALLER": str(installer)}
+               "XDG_STATE_HOME": home + "/s", "XDG_CONFIG_HOME": home + "/c",
+               "TEST_INSTALLER": str(installer)}
         proc = subprocess.run(["xvfb-run", "-a", "-s", "-screen 0 1400x900x24", sys.executable, "-c",
                                script], env=env, capture_output=True, text=True, check=False,
                               timeout=120)
@@ -244,6 +245,27 @@ def run_window(body: str, start: str = "library", prefixes=("alpha", "beta")):
 
 
 class WindowPolishTests(unittest.TestCase):
+    def test_save_and_reset_installation_defaults(self):
+        r = run_window('''
+            from unittest.mock import patch
+            from gitfurl import installprefs
+
+            ui["show"]("settings")
+            ui["changes_var"].set(True)
+            buttons = {x.text: x for x in descendants(ui["pages"]["settings"])
+                       if isinstance(x, w.PillButton)}
+            with patch("tkinter.messagebox.showinfo"):
+                buttons["Save defaults"]._activate()
+                result["saved"] = installprefs.load().show_changes
+                buttons["Reset defaults"]._activate()
+                result["reset"] = installprefs.load() == installprefs.InstallPrefs()
+            result["current"] = ui["changes_var"].get()
+            finish(root)
+        ''')
+        self.assertTrue(r["saved"])
+        self.assertTrue(r["reset"])
+        self.assertFalse(r["current"])
+
     def test_library_arrows_and_enter(self):
         r = run_window('''
             root.focus_force()

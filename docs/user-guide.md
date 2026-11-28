@@ -106,6 +106,8 @@ If Wine is not found, an amber box on the Library and on a prefix's page says so
 ### Menu and view settings
 A menu bar at the top has **File** (Choose installer..., Ctrl+O; New prefix..., Ctrl+N; Delete prefix... (the prefix you have open); Settings, Ctrl+,; Quit, Ctrl+Q), **View** (smaller, normal or larger text, also Ctrl+-, Ctrl+0 and Ctrl+=; Reduce motion; Remember window size) and **Help** (Keys, F1; About). The same view settings are in the **Window** card in Settings. Reduce motion makes the page move at once when you turn the mouse wheel instead of gliding. Remember window size starts gitfurl with the size it had when you closed it; where the window opens is up to your desktop. The view settings are kept in `$XDG_CONFIG_HOME/gitfurl/view.json` (usually `~/.config/gitfurl/view.json`, mode 0600), which holds only these settings and is written only when you change one or close the window with Remember window size on.
 
+Settings > Installation defaults lets you explicitly save the current scan, detailed log, changes report and find-program options, or reset them. The defaults are kept in `install-defaults.json` beside `view.json` (mode 0600). No installer path, prefix, cleanup choice, CRC exception, unattended choice or security override is remembered. Every run still requires the usual plan and approval. The changes report can affect automatic route selection, just as when selected manually.
+
 The window uses your desktop's own title bar. On niri, X11 programs get a title bar with only a close button, and niri does not act on a program's own maximize or minimize; Help > Keys lists niri's default keys for those instead (Mod+F maximizes the column, Mod+Shift+F is full screen; niri has no minimize).
 
 ### Running an installer

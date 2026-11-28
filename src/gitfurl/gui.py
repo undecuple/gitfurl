@@ -51,7 +51,7 @@ from gitfurl.runner import (
     runtime_env,
     validate_installer,
 )
-from gitfurl import viewprefs
+from gitfurl import installprefs, viewprefs
 from gitfurl.theme import FG, MUTED, RADIUS, SIDE, SPACE, TYPE  # noqa: F401
 
 APP_CLASS = "gitfurl"  # the window class; desktop entries use StartupWMClass=Gitfurl
@@ -866,13 +866,15 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     ui_updates: queue.Queue = queue.Queue()
     installer_var, status_var = tk.StringVar(), tk.StringVar()
     prefix_var = tk.StringVar(value=prefix or "default")
-    create_var, changes_var, detail_var = (tk.BooleanVar(value=True), tk.BooleanVar(value=False),
-                                           tk.BooleanVar(value=False))
+    defaults = installprefs.load()
+    create_var = tk.BooleanVar(value=True)
+    changes_var = tk.BooleanVar(value=defaults.show_changes)
+    detail_var = tk.BooleanVar(value=defaults.detailed_log)
     cleanup_var = tk.StringVar(value="none")
     runtime_var = tk.StringVar(value="wine")
-    find_var = tk.BooleanVar(value=False)
+    find_var = tk.BooleanVar(value=defaults.find_program)
     portable_var = tk.BooleanVar(value=False)
-    scan_var = tk.BooleanVar(value=False)
+    scan_var = tk.BooleanVar(value=defaults.scan)
     memory_var = tk.BooleanVar(value=True)  # the memory limit: on by default
     unattended_var = tk.BooleanVar(value=False)
     addons_var = tk.BooleanVar(value=False)  # Wine's Mono and Gecko dialogs: off
@@ -1932,6 +1934,36 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     label(st, f"View settings are kept in {short_path(viewprefs.prefs_path())} (only these three; "
           "written when you change one).", T["caption"], False, w.MUTED).pack(
         anchor="w", pady=(SP["sm"], 0))
+
+    def save_install_defaults(reset=False):
+        if busy["on"]:
+            return
+        prefs = (installprefs.InstallPrefs() if reset else
+                 installprefs.InstallPrefs(scan_var.get(), detail_var.get(),
+                                           changes_var.get(), find_var.get()))
+        problem = installprefs.save(prefs)
+        if problem:
+            messagebox.showerror("Installation defaults", problem)
+            return
+        if reset:
+            scan_var.set(prefs.scan)
+            detail_var.set(prefs.detailed_log)
+            changes_var.set(prefs.show_changes)
+            find_var.set(prefs.find_program)
+            refresh_plan()
+        messagebox.showinfo("Installation defaults", "Defaults reset." if reset else
+                            "Defaults saved for the next start.")
+
+    heading(st, "Installation defaults")
+    c = w.RoundCard(st)
+    c.pack(fill="x")
+    row(c, "Save current defaults", "Remember scan, detailed log, changes report and find "
+        "program options only. The plan and approval are still required.",
+        lambda p: w.PillButton(p, "Save defaults", save_install_defaults, "plain",
+                               F(T["caption"]), outer=w.PANEL), first=True)
+    row(c, "Reset defaults", "Return these four options to their original defaults.",
+        lambda p: w.PillButton(p, "Reset defaults", lambda: save_install_defaults(True),
+                               "plain", F(T["caption"]), outer=w.PANEL))
 
     heading(st, "About")
     c = w.RoundCard(st)
