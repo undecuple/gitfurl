@@ -1169,6 +1169,7 @@ _EVENT_KEEP = {"start": ("route", "files", "total_bytes", "portable", "unattende
                "memory_limit": ("memory_high", "memory_max", "reserve", "mem_total",
                                 "mem_available"),
                "memory_limit_result": ("oom_kill", "oom_result", "high_events", "changes"),
+               "wine_allocation_failures": ("count",),
                "unattended_result": ("log_found", "succeeded", "files", "cancelled"),
                "setup_entries": ()}
 _EVENT_SIZES = ("total_bytes", "bytes_written", "memory_high", "memory_max", "reserve",
