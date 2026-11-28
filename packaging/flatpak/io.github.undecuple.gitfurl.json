@@ -1,0 +1,31 @@
+{
+  "id": "io.github.undecuple.gitfurl",
+  "runtime": "org.freedesktop.Platform",
+  "runtime-version": "25.08",
+  "sdk": "org.freedesktop.Sdk",
+  "command": "gitfurl-cli",
+  "appstream-compose": false,
+  "finish-args": ["--no-inherit-permissions"],
+  "modules": [
+    {
+      "name": "gitfurl",
+      "buildsystem": "simple",
+      "build-commands": [
+        "install -d /app/lib/gitfurl",
+        "cp -R src/gitfurl /app/lib/gitfurl/",
+        "install -Dm755 gitfurl-cli /app/bin/gitfurl-cli",
+        "install -Dm644 LICENSE /app/share/licenses/io.github.undecuple.gitfurl/LICENSE"
+      ],
+      "sources": [
+        {
+          "type": "dir",
+          "path": "source"
+        },
+        {
+          "type": "file",
+          "path": "gitfurl-cli"
+        }
+      ]
+    }
+  ]
+}
