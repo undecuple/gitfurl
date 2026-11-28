@@ -87,7 +87,7 @@ def scene(count, background=theme.PAPER, *, lit=False):
         x0, y0, x1, y1 = b.x+g, b.y+g, b.x+b.w-g, b.y+b.d-g
         z0, z1 = b.z, b.z+b.h
         p = project
-        color = theme.SUNSHINE if lit and count >= len(MODEL) and b.window else b.color
+        color = b.color
         edge = theme.mix(color, theme.CHARCOAL, .32)
         top = theme.mix(color, "#FFFFFF", .12)
         polygon([p(x0, y1, z0), p(x1, y1, z0), p(x1, y1, z1), p(x0, y1, z1)],
@@ -95,6 +95,22 @@ def scene(count, background=theme.PAPER, *, lit=False):
         polygon([p(x1, y0, z0), p(x1, y1, z0), p(x1, y1, z1), p(x1, y0, z1)],
                 theme.mix(color, theme.CHARCOAL, .30), edge)
         polygon([p(x0, y0, z1), p(x1, y0, z1), p(x1, y1, z1), p(x0, y1, z1)], top, edge)
+        # Inset frames and mullions make glazing readable even at small sizes.
+        if b.window:
+            glass = "#FFE8A4" if lit and count >= len(MODEL) else "#C9E8F4"
+            front = b.w > b.d
+            lo, hi = (x0, x1) if front else (y0, y1)
+            for pane in range(2):
+                a = lo + (hi-lo)*pane/2 + .10
+                e = lo + (hi-lo)*(pane+1)/2 - .10
+                bottom, upper = z0+.12, z1-.12
+                corners = ((a, bottom), (e, bottom), (e, upper), (a, upper))
+                polygon([p(u, y1, v) if front else p(x1, u, v)
+                         for u, v in corners], glass, "#466B82")
+        # The door spans two courses; a small handle distinguishes it from a window.
+        if b.color == theme.LAVENDER and b.y == 6 and b.z == 2:
+            cx, cy = p(x1-.24, y1, z0+.35)
+            ellipse(cx, cy, 2.1, 2.1, theme.SAND, "#755D3D")
         studs = ((i, j) for i in range(b.x, b.x+b.w) for j in range(b.y, b.y+b.d))
         for i, j in sorted(studs, key=lambda ij: sum(ij)):
             if any(abs(other.z-z1) < .01 and other.x <= i < other.x+other.w
