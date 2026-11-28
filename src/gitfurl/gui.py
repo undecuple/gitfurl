@@ -1929,7 +1929,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         "Where it opens is up to your desktop.",
         lambda p: w.Switch(p, remember_var,
                            command=lambda: set_view(remember_size=remember_var.get())))
-    label(st, f"View settings are kept in {short_path(viewprefs.prefs_path())} (only these three; "
+    label(st, f"View settings are kept in {short_path(viewprefs.prefs_path())} ("
           "written when you change one).", T["caption"], False, w.MUTED).pack(
         anchor="w", pady=(SP["sm"], 0))
 
@@ -1977,11 +1977,28 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                               command=lambda: set_view(reduced_motion=motion_var.get()))
     view_menu.add_checkbutton(label="Remember window size", variable=remember_var,
                               command=lambda: set_view(remember_size=remember_var.get()))
+    from gitfurl.tutorial import show_guide
+
+    guide = {"window": None}
+
+    def open_guide():
+        if busy["on"]:
+            return
+        existing = guide["window"]
+        if existing is not None and existing.winfo_exists():
+            existing.lift()
+            return
+        guide["window"] = show_guide(
+            root, view["prefs"].language,
+            lambda language: set_view(language=language, tutorial_seen=True),
+            scale=view["prefs"].scale)
+
     help_menu = tk.Menu(menubar, **menu_style)
     help_menu.add_command(label="Keys", accelerator="F1", command=lambda: show_text(
         "Keys", key_help_text(os.environ.get("XDG_CURRENT_DESKTOP", ""))))
     help_menu.add_command(label="About gitfurl", command=lambda: show_text(
         "About gitfurl", about_text(__version__)))
+    help_menu.add_command(label="Getting started / Language...", command=open_guide)
     for title, sub in (("File", file_menu), ("View", view_menu), ("Help", help_menu)):
         menubar.add_cascade(label=title, menu=sub)
     root.configure(menu=menubar)
@@ -1993,7 +2010,13 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                     ("<Control-minus>", lambda: text_size_step(-1)),
                     ("<Control-0>", lambda: set_view(text_size="normal")),
                     ("<F1>", lambda: help_menu.invoke(0))):
-        root.bind_all(seq, lambda _e, f=fn: (f(), "break")[1])
+        def shortcut(event, f=fn):
+            if event.widget.winfo_toplevel() is root:
+                f()
+                return "break"
+            return None
+
+        root.bind_all(seq, shortcut)
 
     def selected_prefix() -> str:
         return prefix_var.get().strip()
@@ -2893,5 +2916,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
 
         root.report_callback_exception = driver_error
         root.after(50, drive)
+    if driver is None and not view["prefs"].tutorial_seen:
+        root.after_idle(open_guide)
     root.mainloop()
     return 1 if failed["on"] else 0
