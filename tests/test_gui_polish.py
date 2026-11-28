@@ -95,6 +95,15 @@ class ContrastTests(unittest.TestCase):
         # the ring on the orange button has to differ from the button fill itself
         self.assertNotEqual(theme.FOCUS_RING_ON_ACCENT, theme.ORANGE)
 
+    def test_instruction_palette(self):
+        self.assertEqual(theme.PAPER, "#F5EBD9")
+        self.assertEqual(theme.BG, "#222B29")
+        self.assertEqual(theme.ORANGE, "#E9A66C")
+        self.assertEqual(theme.CYAN, "#A4D7C2")
+        self.assertGreaterEqual(theme.contrast_ratio(theme.PAPER_FOCUS_RING, theme.PAPER), 3)
+        for fill in (theme.ORANGE, theme.AMBER):
+            self.assertGreaterEqual(theme.contrast_ratio(theme.FOCUS_RING_ON_ACCENT, fill), 3)
+
     def test_one_scale_each(self):
         self.assertEqual(sorted(theme.SPACE.values()), list(theme.SPACE.values()))
         self.assertEqual(sorted(theme.TYPE.values()), list(theme.TYPE.values()))
