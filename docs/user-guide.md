@@ -71,7 +71,7 @@ Modes:
 
 `GITFURL_BASE_URL` replaces `https://github.com/undecuple/gitfurl/releases` (a mirror with the same layout, or a local `file:///` folder for tests). Unknown options stop with an error.
 
-If you prefer to do it by hand: download the program and `SHA256SUMS` from the release page, run `sha256sum -c SHA256SUMS` in that folder, `chmod +x` the program and put it on your PATH.
+For a manual download, put the program, `THIRD_PARTY.md`, `BUNDLED.txt`, and `SHA256SUMS` from the same release in one folder. Run `sha256sum -c SHA256SUMS` there and continue only if all three files pass. Then make the program executable with `chmod +x` and put it on your PATH.
 
 On Debian and Ubuntu, the Environment card and `gitfurl cli doctor` show APT previews for missing tools when APT is available. For example, you can review what Wine would need with `apt-get --simulate install wine`. The app only displays the commands. See the [APT manual](https://manpages.debian.org/trixie/apt/apt-get.8.en.html) for what a simulation shows.
 
