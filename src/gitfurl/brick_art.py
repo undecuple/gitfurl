@@ -20,29 +20,52 @@ class Brick:
     d: int
     h: float
     color: str
+    window: bool = False
 
 
-# Build a compact gateway on an 8 by 4 plate. The roof ties both pillars together.
-# Foundation and pillar joints are offset; the structure is buildable in this order.
+# A miniature workshop: studded foundation, colorful walls, windows, stepped roof,
+# and a chimney. Each piece sits on the previous course.
 MODEL = (
-    Brick(0, 0, 0, 8, 4, .4, theme.FOREST_SLATE),
-    Brick(0, 0, .4, 2, 4, 1.2, theme.APRICOT),
-    Brick(6, 0, .4, 2, 4, 1.2, theme.APRICOT),
-    Brick(0, 1, 1.6, 2, 2, 1.2, theme.MINT_SAGE),
-    Brick(6, 1, 1.6, 2, 2, 1.2, theme.MINT_SAGE),
-    Brick(0, 1, 2.8, 8, 2, .4, theme.FOREST_SLATE),
-    Brick(1, 1, 3.2, 4, 2, .4, theme.SAND),
-    Brick(5, 1, 3.2, 2, 2, .4, theme.SAND),
+    Brick(0, 0, 0, 10, 8, 0.4, theme.BRICK_MINT),
+    Brick(1, 1, 0.4, 8, 6, 0.4, theme.CREAM),
+    Brick(1, 1, 0.8, 8, 1, 1.2, theme.SUNSHINE),
+    Brick(1, 2, 0.8, 1, 4, 1.2, theme.SUNSHINE),
+    Brick(8, 2, 0.8, 1, 4, 1.2, theme.SUNSHINE),
+    Brick(1, 6, 0.8, 3, 1, 1.2, theme.SUNSHINE),
+    Brick(4, 6, 0.8, 2, 1, 1.2, theme.LAVENDER),
+    Brick(6, 6, 0.8, 3, 1, 1.2, theme.SUNSHINE),
+    Brick(1, 1, 2, 8, 1, 1.2, theme.CREAM),
+    Brick(1, 2, 2, 1, 4, 1.2, theme.CREAM),
+    Brick(8, 2, 2, 1, 1, 1.2, theme.SUNSHINE),
+    Brick(8, 3, 2, 1, 2, 1.2, theme.SKY_BLUE, True),
+    Brick(8, 5, 2, 1, 1, 1.2, theme.SUNSHINE),
+    Brick(1, 6, 2, 1, 1, 1.2, theme.SUNSHINE),
+    Brick(2, 6, 2, 2, 1, 1.2, theme.SKY_BLUE, True),
+    Brick(4, 6, 2, 2, 1, 1.2, theme.LAVENDER),
+    Brick(6, 6, 2, 2, 1, 1.2, theme.SKY_BLUE, True),
+    Brick(8, 6, 2, 1, 1, 1.2, theme.SUNSHINE),
+    Brick(1, 1, 3.2, 8, 1, 1.2, theme.SUNSHINE),
+    Brick(1, 2, 3.2, 1, 4, 1.2, theme.SUNSHINE),
+    Brick(8, 2, 3.2, 1, 4, 1.2, theme.CREAM),
+    Brick(1, 6, 3.2, 4, 1, 1.2, theme.CREAM),
+    Brick(5, 6, 3.2, 4, 1, 1.2, theme.CREAM),
+    Brick(1, 1, 4.4, 8, 6, 0.4, theme.BRICK_CORAL),
+    Brick(1, 2, 4.8, 8, 4, 0.4, theme.BRICK_CORAL),
+    Brick(1, 3, 5.2, 8, 2, 0.4, theme.TANGERINE),
+    Brick(7, 3, 5.6, 1, 1, 1.2, theme.LAVENDER),
+    Brick(7, 3, 6.8, 1, 1, 0.4, theme.CREAM),
 )
+# Five instruction-book illustrations; these are not installation percentages.
+MILESTONES = (1, 2, 23, 26, 28)
 WIDTH, HEIGHT = 340, 260
-UNIT = 27
+UNIT = 18
 
 
 def project(x, y, z):
-    return 123 + (x - y) * UNIT * .8660254, 75 + (x + y) * UNIT * .5 - z * UNIT
+    return 153 + (x - y) * UNIT * .8660254, 85 + (x + y) * UNIT * .5 - z * UNIT
 
 
-def scene(count, background=theme.PAPER):
+def scene(count, background=theme.PAPER, *, lit=False):
     """Return simple vector primitives, with realistic raised cylindrical studs."""
     pieces = MODEL[:max(0, min(len(MODEL), count))]
     shapes = []
@@ -53,10 +76,10 @@ def scene(count, background=theme.PAPER):
     def ellipse(cx, cy, rx, ry, fill, outline=""):
         shapes.append(("oval", (cx-rx, cy-ry, cx+rx, cy+ry), fill, outline))
 
-    for rx, ry, mix in ((143, 22, .055), (123, 17, .065), (99, 12, .07)):
-        ellipse(173, 220, rx, ry, theme.mix(background, theme.CHARCOAL, mix))
+    for rx, ry, mix in ((143, 14, .055), (123, 10, .065), (99, 7, .07)):
+        ellipse(170, 240, rx, ry, theme.mix(background, theme.CHARCOAL, mix))
     if not pieces:
-        polygon([project(x, y, 0) for x, y in ((0, 0), (8, 0), (8, 4), (0, 4))],
+        polygon([project(x, y, 0) for x, y in ((0, 0), (10, 0), (10, 8), (0, 8))],
                 theme.mix(background, theme.PAPER_BORDER, .2), theme.PAPER_BORDER)
         return shapes
     for b in sorted(pieces, key=lambda b: (b.z, b.x + b.y)):
@@ -64,12 +87,13 @@ def scene(count, background=theme.PAPER):
         x0, y0, x1, y1 = b.x+g, b.y+g, b.x+b.w-g, b.y+b.d-g
         z0, z1 = b.z, b.z+b.h
         p = project
-        edge = theme.mix(b.color, theme.CHARCOAL, .32)
-        top = theme.mix(b.color, "#FFFFFF", .12)
+        color = theme.SUNSHINE if lit and count >= len(MODEL) and b.window else b.color
+        edge = theme.mix(color, theme.CHARCOAL, .32)
+        top = theme.mix(color, "#FFFFFF", .12)
         polygon([p(x0, y1, z0), p(x1, y1, z0), p(x1, y1, z1), p(x0, y1, z1)],
-                theme.mix(b.color, theme.CHARCOAL, .10), edge)
+                theme.mix(color, theme.CHARCOAL, .10), edge)
         polygon([p(x1, y0, z0), p(x1, y1, z0), p(x1, y1, z1), p(x1, y0, z1)],
-                theme.mix(b.color, theme.CHARCOAL, .30), edge)
+                theme.mix(color, theme.CHARCOAL, .30), edge)
         polygon([p(x0, y0, z1), p(x1, y0, z1), p(x1, y1, z1), p(x0, y1, z1)], top, edge)
         studs = ((i, j) for i in range(b.x, b.x+b.w) for j in range(b.y, b.y+b.d))
         for i, j in sorted(studs, key=lambda ij: sum(ij)):
@@ -78,8 +102,8 @@ def scene(count, background=theme.PAPER):
                 continue
             cx, cy = p(i+.5, j+.5, z1)
             rx, ry, h = UNIT*.30, UNIT*.15, UNIT*.19
-            side = theme.mix(b.color, theme.CHARCOAL, .19)
-            ellipse(cx, cy+.8, rx+.5, ry+.3, theme.mix(b.color, theme.CHARCOAL, .25))
+            side = theme.mix(color, theme.CHARCOAL, .19)
+            ellipse(cx, cy+.8, rx+.5, ry+.3, theme.mix(color, theme.CHARCOAL, .25))
             ellipse(cx, cy, rx, ry, side, edge)
             polygon([(cx-rx, cy-h), (cx+rx, cy-h), (cx+rx, cy), (cx-rx, cy)], side)
             ellipse(cx, cy-h, rx, ry, top, edge)
@@ -87,22 +111,22 @@ def scene(count, background=theme.PAPER):
     return shapes
 
 
-def draw_canvas(canvas, count):
+def draw_canvas(canvas, count, *, lit=False):
     """Fit the same scene to a Tk widget, without image dependencies."""
     width, height = max(1, canvas.winfo_width()), max(1, canvas.winfo_height())
     scale = min(width/WIDTH, height/HEIGHT)
     ox, oy = (width-WIDTH*scale)/2, (height-HEIGHT*scale)/2
     canvas.delete("all")
-    for kind, points, fill, outline in scene(count):
+    for kind, points, fill, outline in scene(count, lit=lit):
         coords = [v*scale+(ox if i % 2 == 0 else oy) for i, v in enumerate(points)]
         draw = canvas.create_polygon if kind == "polygon" else canvas.create_oval
         draw(*coords, fill=fill, outline=outline, width=max(.5, scale*.7))
 
 
-def svg_group(count, background=theme.PAPER):
+def svg_group(count, background=theme.PAPER, *, lit=False):
     """Serialize the same scene for generated SVG artwork."""
     out = []
-    for kind, points, fill, outline in scene(count, background):
+    for kind, points, fill, outline in scene(count, background, lit=lit):
         stroke = f' stroke="{outline}" stroke-width=".7" stroke-linejoin="round"' if outline else ""
         if kind == "polygon":
             coords = " ".join(f"{points[i]:.2f},{points[i+1]:.2f}"

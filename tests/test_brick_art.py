@@ -1,10 +1,12 @@
 from xml.etree import ElementTree as ET
 
-from gitfurl.brick_art import HEIGHT, MODEL, WIDTH, scene, svg_group
+from gitfurl.brick_art import HEIGHT, MILESTONES, MODEL, WIDTH, scene, svg_group
 
 
 def test_model_is_bounded_and_has_supported_bricks():
-    assert len(MODEL) == 8
+    assert len(MODEL) > 8
+    assert tuple(sorted(MILESTONES)) == MILESTONES
+    assert len(MILESTONES) == 5 and MILESTONES[-1] == len(MODEL)
     occupied = []
     for brick in MODEL:
         cells = {(x, y) for x in range(brick.x, brick.x + brick.w)
@@ -26,3 +28,8 @@ def test_svg_scene_is_parseable_and_deterministic():
         art = svg_group(count)
         assert art == svg_group(count)
         assert len(ET.fromstring("<svg>" + art + "</svg>")) == len(scene(count))
+
+
+def test_workshop_lights_require_the_complete_model():
+    assert scene(len(MODEL)-1, lit=True) == scene(len(MODEL)-1)
+    assert scene(len(MODEL), lit=True) != scene(len(MODEL))

@@ -10,7 +10,7 @@ from pathlib import Path
 from xml.sax.saxutils import escape
 
 from gitfurl import theme as t
-from gitfurl.brick_art import MODEL, svg_group
+from gitfurl.brick_art import MODEL, MILESTONES, svg_group
 from gitfurl.pixelfont import BIG
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -47,15 +47,16 @@ def animated_model():
     css = [".build-stage{opacity:0}.build-final{opacity:1}",
            "@media (prefers-reduced-motion:no-preference){"]
     groups = []
-    for i in range(1, len(MODEL)+1):
-        start = (i-1)*5
-        end = 100 if i == len(MODEL) else i*5
+    for i, count in enumerate(MILESTONES):
+        start = i*12
+        final = i == len(MILESTONES)-1
+        end = 100 if final else (i+1)*12
         name = f"build-{i}"
         css.append(f".{name}{{animation:{name} 12s steps(1,end) infinite}}")
-        css.append(f"@keyframes {name}{{0%{{opacity:{int(i == 1)}}}"
-                   f"{start}%{{opacity:1}}{end}%{{opacity:{int(i == len(MODEL))}}}}}")
-        klass = f"build-stage {name}" + (" build-final" if i == len(MODEL) else "")
-        groups.append(f'<g class="{klass}">{svg_group(i)}</g>')
+        css.append(f"@keyframes {name}{{0%{{opacity:{int(i == 0)}}}"
+                   f"{start}%{{opacity:1}}{end}%{{opacity:{int(final)}}}}}")
+        klass = f"build-stage {name}" + (" build-final" if final else "")
+        groups.append(f'<g class="{klass}">{svg_group(count, lit=final)}</g>')
     css.append("}")
     return "<style>" + "".join(css) + "</style>" + "".join(groups)
 
@@ -86,7 +87,7 @@ def social():
     body += text(85, 396, "Wine / Proton / supported native extraction", 20, t.PAPER_MUTED)
     body += steps(85, 485, 47, 2)
     body += rect(705, 82, 1, 475, t.PAPER_BORDER)
-    body += '<g transform="translate(715 105) scale(1.48)">' + svg_group(len(MODEL)) + "</g>"
+    body += '<g transform="translate(715 105) scale(1.48)">' + svg_group(len(MODEL), lit=True) + "</g>"
     body += text(800, 552, "BUILD WITH A PLAN", 20, t.PAPER_MUTED, 700)
     return svg(1280, 640, "gitfurl — your installer, your build", body)
 
@@ -136,7 +137,7 @@ def facts():
     body += text(34, 113, "Build with a plan.", 36, t.PAPER_TEXT, 700)
     body += text(36, 144, "A Linux helper for software you already have.", 18)
     body += rect(36, 167, 588, 1, t.PAPER_BORDER)
-    body += '<g transform="translate(370 183) scale(.69)">' + svg_group(len(MODEL)) + "</g>"
+    body += '<g transform="translate(370 183) scale(.69)">' + svg_group(len(MODEL), lit=True) + "</g>"
     entries = (
         ("01", "Choose an installer", "Use a local Windows installer.", "Keep its archives nearby."),
         ("02", "Prepare a space", "Use a dedicated Wine prefix.", "It is not a security sandbox."),

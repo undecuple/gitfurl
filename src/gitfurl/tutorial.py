@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from gitfurl import theme
-from gitfurl.brick_art import MODEL, draw_canvas
+from gitfurl.brick_art import MILESTONES, draw_canvas
 from gitfurl.i18n import LANGUAGES, tr
 
 PAGES = ("language", "purpose", "space", "installer", "pieces", "review")
@@ -89,7 +89,7 @@ def show_guide(root, language, on_finish, *, scale=1.0):
     advance.pack(side="right")
 
     def draw():
-        count = 1 + round(page * (len(MODEL) - 1) / (len(PAGES) - 1))
+        count = (0, *MILESTONES)[page]
         draw_canvas(art, count)
 
     def render_language():

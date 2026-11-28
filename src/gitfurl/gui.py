@@ -1318,7 +1318,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
 
     from gitfurl.manual import STEPS, ManualPages, can_advance, may_run
     from gitfurl.page_turn import PageTurn
-    from gitfurl.brick_art import draw_canvas
+    from gitfurl.brick_art import MILESTONES, draw_canvas
 
     manual_header = tk.Frame(pages["details"], bg=theme.PAPER, padx=12, pady=8)
     manual_header.grid(row=0, column=0, sticky="ew", padx=SP["md"], pady=(SP["sm"], 0))
@@ -1993,7 +1993,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
 
     def draw_manual_art():
         if manual.guided and manual.page < 4:
-            draw_canvas(manual_art, (2, 3, 5, 6)[manual.page])
+            draw_canvas(manual_art, MILESTONES[manual.page])
 
     def refresh_manual():
         locked = busy["on"] or page_turn.running

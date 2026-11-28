@@ -16,6 +16,14 @@ PAPER_MUTED = "#646C60"
 PAPER_BORDER = "#D6CBB8"
 SAND = "#F2C58A"
 
+# Decorative workshop bricks; semantic UI roles remain unchanged.
+TANGERINE = "#F4A261"
+SUNSHINE = "#F6CF57"
+BRICK_CORAL = "#E77C73"
+SKY_BLUE = "#79ADD9"
+BRICK_MINT = "#83C5A5"
+LAVENDER = "#B5A0D9"
+
 # Light-sheet semantic counterparts, chosen for legibility on cream/paper.
 PAPER_SURFACE = CREAM
 PAPER_OK = "#365F4D"

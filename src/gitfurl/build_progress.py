@@ -42,13 +42,15 @@ class BuildProgress:
         self.set("idle")
 
     def set(self, state, done=0, total=0):
+        old = (self.state, self.count)
         self.state = state
         if state not in ("attention", "failed"):
             self.count = brick_count(state, done, total)
         else:
             self.count = min(self.count, BRICKS - 1)
         self.label.configure(text=LABELS[state])
-        self.draw()
+        if old != (self.state, self.count):
+            self.draw()
 
     def draw(self):
-        draw_canvas(self.canvas, self.count)
+        draw_canvas(self.canvas, self.count, lit=self.state == "complete")

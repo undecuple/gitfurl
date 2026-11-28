@@ -36,7 +36,7 @@ that truncate translations. Keep primary actions visible at the minimum size.
 Use restrained square beveled brick buttons, small raised studs, explicit labels,
 keyboard-operable controls, visible focus, and reasons for disabled actions.
 Use original isometric illustrations with consistent perspective, upper-left
-lighting, muted colours and simple silhouettes. Artwork supplements text.
+lighting, playful accent colours and simple silhouettes. Artwork supplements text.
 
 ## Instruction pages
 The target workflow is a cream instruction sheet inside the dark shell. Each page
@@ -118,6 +118,27 @@ The running page keeps Stop available. A build space must satisfy the existing
 prefix and runtime checklist before advancing. Installer choices that cannot
 be honoured by the route are informational, not editable.
 
-The shared model is an original interlocking gateway. Use its projection,
-lighting, and stud geometry for manual illustrations and progress. The
+The shared model is the Gitfurl Workshop: a small house with a foundation,
+colorful walls, blue windows, lavender door, stepped coral roof and chimney.
+Use its projection, lighting and stud geometry throughout. The brick-built g
+remains the application icon; the workshop is the illustration, not the logo. The
 illustrations supplement, not replace, task text or actual run measurements.
+
+## Workshop palette and stages
+
+| Decorative brick | Colour |
+|---|---|
+| tangerine | #F4A261 |
+| sunshine | #F6CF57 |
+| brick coral | #E77C73 |
+| sky blue | #79ADD9 |
+| brick mint | #83C5A5 |
+| lavender | #B5A0D9 |
+
+These colors are for construction art only; keep the approved cream, charcoal,
+apricot action and semantic success/warning/error roles unchanged. The manual
+shows a baseplate, foundation, walls/windows, roof and a finished workshop.
+Tutorial illustrations are instructional, not run status. Native output fills
+actual model pieces, reserving the last piece and lit windows for a successful
+run; unknown progress stays indeterminate. Failed or cancelled runs never light
+the windows. Branding may show the complete workshop as an illustration.
