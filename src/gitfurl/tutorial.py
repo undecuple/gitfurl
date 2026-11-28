@@ -94,6 +94,10 @@ def show_guide(root, language, on_finish, *, scale=1.0):
                 art.create_oval(x+dx-6, y-15, x+dx+6, y-7,
                                 fill=color, outline=theme.PAPER_TEXT)
 
+    def render_language():
+        render()
+        advance.focus_set()
+
     def render():
         lang = selected.get()
         win.title(tr(lang, "title"))
@@ -106,7 +110,7 @@ def show_guide(root, language, on_finish, *, scale=1.0):
         if page == 0:
             for code, name in LANGUAGES.items():
                 tk.Radiobutton(choices, text=name, value=code, variable=selected,
-                               command=render, font=body_font, bg=theme.PAPER,
+                               command=lambda: render_language(), font=body_font, bg=theme.PAPER,
                                fg=theme.PAPER_TEXT, selectcolor=theme.SAND,
                                activebackground=theme.PAPER, activeforeground=theme.PAPER_TEXT,
                                highlightcolor=theme.PAPER_FOCUS_RING,
