@@ -1514,16 +1514,16 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             active.append("Cleanup: " + cleanup_var.get())
         advanced_summary.set("Active advanced choices: " + ", ".join(active)
                              if active else "No advanced overrides selected.")
-        advanced_button.text = ("Hide advanced options" if advanced_open["on"]
-                                else "Show advanced options")
+        if active:
+            advanced_open["on"] = True
+        advanced_button.text = ("Clear active choices to collapse" if active else
+                                "Hide advanced options" if advanced_open["on"] else
+                                "Show advanced options")
+        advanced_button.state(["disabled"] if active else ["!disabled"])
         advanced_button.refit()
-        if advanced_open["on"] or active:
+        if advanced_open["on"]:
             if not advanced_card.winfo_manager():
                 advanced_card.pack(fill="x", pady=(SP["sm"], 0))
-            if active and not advanced_open["on"]:
-                advanced_open["on"] = True
-                advanced_button.text = "Hide advanced options"
-                advanced_button.refit()
         else:
             advanced_card.pack_forget()
 
