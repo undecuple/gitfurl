@@ -1098,12 +1098,13 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     root.bind_all("<FocusIn>", reveal, add="+")
 
     def scroll_page(name):
-        """A scrolling page. Row 1 of the page's frame is free for a fixed bar."""
+        """A scrolling page; details also has fixed navigation and action bars."""
         outer = tk.Frame(content, bg=w.BG)
-        outer.grid_rowconfigure(0, weight=1)
+        content_row = 1 if name == "details" else 0
+        outer.grid_rowconfigure(content_row, weight=1)
         outer.grid_columnconfigure(0, weight=1)
         cv = tk.Canvas(outer, bg=w.BG, highlightthickness=0, bd=0, yscrollincrement=1)
-        cv.grid(row=0, column=0, sticky="nsew")
+        cv.grid(row=content_row, column=0, sticky="nsew")
         inner = tk.Frame(cv, bg=w.BG)
         win = cv.create_window(0, 0, window=inner, anchor="nw")
         cv.bind("<Configure>", lambda e: cv.itemconfigure(win, width=e.width))
@@ -1115,6 +1116,8 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         return pad
 
     def show(name):
+        if busy["on"] and nav_state["page"] == "details" and name != "details":
+            return
         nav_state["page"] = name
         for page in pages.values():
             page.pack_forget()
@@ -1291,15 +1294,23 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     from gitfurl.page_turn import PageTurn
     from gitfurl import theme
 
-    manual_header = tk.Frame(det, bg=theme.PAPER, padx=12, pady=10)
-    manual_header.pack(fill="x", pady=(SP["md"], 0))
+    manual_header = tk.Frame(pages["details"], bg=theme.PAPER, padx=12, pady=8)
+    manual_header.grid(row=0, column=0, sticky="ew", padx=SP["md"], pady=(SP["sm"], 0))
     manual_text = tk.StringVar(value="Installation instructions")
     manual_label = tk.Label(manual_header, textvariable=manual_text, bg=theme.PAPER,
                             fg=theme.PAPER_TEXT, font=F(T["lead"], True), justify="left")
     manual_label.pack(fill="x")
     autowrap(manual_label, manual_header)
+    step_strip = tk.Frame(manual_header, bg=theme.PAPER)
+    step_labels = []
+    for i, short in enumerate(("Installer", "Space", "Choices", "Review", "Build")):
+        chip = tk.Label(step_strip, text=f"{i+1}  {short}", bg=theme.PAPER,
+                        fg=theme.PAPER_TEXT, font=F(T["caption"], True), padx=4, pady=5)
+        chip.grid(row=0, column=i, sticky="ew", padx=2)
+        step_strip.grid_columnconfigure(i, weight=1, uniform="step")
+        step_labels.append(chip)
     manual_controls = tk.Frame(manual_header, bg=w.BG)
-    manual_controls.pack(fill="x", pady=(8, 0))
+    manual_controls.pack(fill="x", pady=(6, 0))
     manual_toggle = w.PillButton(manual_controls, "Guided pages", lambda: toggle_manual(),
                                  "plain", F(T["body"]), outer=w.BG)
     manual_toggle.pack(side="left")
@@ -1948,6 +1959,9 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         if manual.guided:
             title, note = STEPS[manual.page]
             manual_text.set(f"{manual.page + 1} / {len(STEPS)} — {title}\n{note}")
+            for i, chip in enumerate(step_labels):
+                chip.configure(bg=theme.SAND if i == manual.page else theme.PAPER,
+                               fg=theme.CHARCOAL if i == manual.page else theme.PAPER_TEXT)
             previous_step.state(["disabled"] if locked or not manual.page else ["!disabled"])
             allowed = can_advance(manual.page, not installer_problem(installer_var.get()),
                                   locked)
@@ -1960,9 +1974,11 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         manual_toggle.text = "Show all controls" if manual.guided else "Guided pages"
         manual_toggle.refit()
         if manual.guided:
+            step_strip.pack(fill="x", before=manual_controls, pady=(5, 0))
             previous_step.pack(side="left", padx=8)
             next_step.pack(side="right")
         else:
+            step_strip.pack_forget()
             previous_step.pack_forget()
             next_step.pack_forget()
         advanced_open["on"] = not manual.guided
@@ -1988,7 +2004,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     # The action bar stays on screen whatever the scroll position. It is built last so that
     # Tab reaches it after the options, which is also where it is on screen.
     action = tk.Frame(pages["details"], bg=SIDE)
-    action.grid(row=1, column=0, sticky="ew")
+    action.grid(row=2, column=0, sticky="ew")
     tk.Frame(action, bg=w.LINE, height=1).pack(fill="x")
     action_in = tk.Frame(action, bg=SIDE)
     action_in.pack(fill="x", padx=SP["xl"], pady=SP["md"])
@@ -2087,6 +2103,11 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         set_text(box, body)
 
     def choose_installer():
+        if busy["on"] or page_turn.running:
+            return
+        if manual.guided:
+            manual.page = 0
+            manual.display()
         show("details")
         browse()
 
@@ -2356,6 +2377,8 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         refresh_footer()
 
     def new_prefix():
+        if busy["on"]:
+            return
         name = simpledialog.askstring("New prefix", "Name for the new prefix:", parent=root)
         if not name:
             return
@@ -2464,6 +2487,8 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         refresh_footer()
 
     def create_clicked():
+        if busy["on"] or page_turn.running:
+            return
         if running_as_root():
             messagebox.showerror("Not as root", f"{ROOT_MESSAGE} Nothing was changed.")
             return
@@ -3000,6 +3025,9 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                 ui = {
                     "root": root,
                     "manual": manual,
+                    "manual_header": manual_header,
+                    "step_labels": step_labels,
+                    "page_turn": page_turn,
                     "build_progress": build_progress,
                     "advanced_card": advanced_card,
                     "advanced_summary": advanced_summary,
