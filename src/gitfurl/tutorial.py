@@ -1,7 +1,7 @@
 """Read-only first-run guide; no installer or execution imports."""
 from __future__ import annotations
 
-from gitfurl import theme
+from gitfurl import theme, widgets
 from gitfurl.brick_art import MODEL, draw_canvas
 from gitfurl.i18n import LANGUAGES, tr
 
@@ -26,10 +26,10 @@ def show_guide(root, language, on_finish, *, scale=1.0):
     win.bind("<Map>", lambda event: win.grab_set() if event.widget is win else None)
     selected = tk.StringVar(win, value=language if language in LANGUAGES else "en")
     page = 0
-    body_font = font.nametofont("TkDefaultFont", root=win).copy()
-    body_font.configure(size=max(10, round(11 * scale)))
-    heading_font = body_font.copy()
-    heading_font.configure(size=round(18 * scale), weight="bold")
+    family, _, _ = widgets.pick_font(root)
+    body_font = font.Font(root=win, family=family, size=round(theme.TYPE["body"] * scale))
+    heading_font = font.Font(root=win, family=family, size=round(theme.TYPE["title"] * scale),
+                             weight="bold")
     sheet = tk.Frame(win, bg=theme.PAPER)
     sheet.pack(fill="both", expand=True, padx=12, pady=(12, 0))
     sheet_canvas = tk.Canvas(sheet, bg=theme.PAPER, highlightthickness=0)
@@ -76,13 +76,8 @@ def show_guide(root, language, on_finish, *, scale=1.0):
         sheet_canvas.yview_moveto(0)
 
     def button(text, callback, primary=False):
-        return tk.Button(controls, text=text, command=callback, font=body_font,
-                         bg=theme.APRICOT if primary else theme.PANEL,
-                         fg=theme.CHARCOAL if primary else theme.CREAM,
-                         activebackground=theme.SAND if primary else theme.HOVER,
-                         activeforeground=theme.CHARCOAL if primary else theme.CREAM,
-                         highlightbackground=theme.BG, highlightcolor=theme.APRICOT,
-                         highlightthickness=2, takefocus=True, padx=8)
+        return widgets.PillButton(controls, text, callback, "accent" if primary else "plain",
+                                  body_font, outer=theme.BG, pad=(12, 8))
 
     back = button("", lambda: move(-1))
     back.pack(side="left")
@@ -118,14 +113,18 @@ def show_guide(root, language, on_finish, *, scale=1.0):
                                activebackground=theme.PAPER, activeforeground=theme.PAPER_TEXT,
                                highlightcolor=theme.PAPER_FOCUS_RING,
                                highlightbackground=theme.PAPER, takefocus=True).pack(anchor="w")
-        back.configure(text=tr(lang, "back"), state="normal" if page else "disabled")
-        skip.configure(text=tr(lang, "skip"))
-        advance.configure(text=tr(lang, "finish" if page == len(PAGES)-1 else "next"),
-                          command=finish if page == len(PAGES)-1 else lambda: move(1))
+        back.text = tr(lang, "back")
+        back.state(["!disabled"] if page else ["disabled"])
+        skip.text = tr(lang, "skip")
+        advance.text = tr(lang, "finish" if page == len(PAGES)-1 else "next")
+        advance.command = finish if page == len(PAGES)-1 else lambda: move(1)
+        for control in (back, skip, advance):
+            control.refit()
         draw()
 
     win.protocol("WM_DELETE_WINDOW", win.destroy)
     win.bind("<Escape>", lambda _event: (win.destroy(), "break")[1])
     render()
-    advance.focus_set()
+    first_language = choices.winfo_children()[0]
+    first_language.focus_set()
     return win
