@@ -516,3 +516,36 @@ Not proven: Fedora, Arch, Wayland-only sessions, older distributions than Ubuntu
 
 ## Not tested
 A complete installation of a third-party installer, running an installed program, progress numbers on a real install, and screen readers. The [container notes](docker.md) describe synthetic Wine runs with Docker Compose, rootless Docker Engine and rootless Podman.
+
+### Bounded FreeArc fuzz targets
+
+`tools/fuzz_farc.py` has a deterministic smoke mode with no extra dependencies. It
+exercises the index reader (with a 64 KiB decoded/read budget), decoded directories
+and footers inside synthetic archives with freshly calculated index CRCs, ROLZ records,
+and arbitrary ROLZ packet payloads inside correctly framed containers. Input is capped
+at 16 KiB and ROLZ output/window at 64 KiB; these are test limits, not changes to the
+application's normal limits. Synthetic archives use Linux memory-backed file descriptors,
+not filesystem archives. With the native extension installed, the ROLZ targets also
+compare Python and Rust acceptance/refusal and the bytes emitted before either outcome.
+
+Run reproducible mutation smoke tests:
+
+    for target in index directory footer rolz rolz-packet; do
+        PYTHONPATH=src:tests python tools/fuzz_farc.py --target "$target" --smoke 1000 --seed 17
+    done
+
+A separate coverage-guided mode uses the optional Atheris development tool (install it
+in a separate local environment; it is not an application dependency). Use a new private
+corpus directory outside the checkout; seed generation refuses to overwrite an existing
+path. For example:
+
+    PYTHONPATH=src:tests python tools/fuzz_farc.py --target directory --seed-dir /tmp/gitfurl-directory-corpus
+    PYTHONPATH=src:tests python tools/fuzz_farc.py --target directory /tmp/gitfurl-directory-corpus -runs=10000 -timeout=10 -rss_limit_mb=1024
+
+Use separate corpora per target and a private working directory for crash artifacts;
+never commit generated corpus files, crash files or user archives. Atheris instruments
+Python code; the optional Rust extension is exercised through its Python binding but
+is not itself coverage-instrumented by this setup. This is not a replacement for a Rust
+sanitizer-enabled fuzz target. Do not claim coverage results from smoke mode. No network,
+installer execution, prefix changes or extraction to a destination are needed. Only
+synthetic input is intended for these targets.
