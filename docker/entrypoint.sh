@@ -3,8 +3,6 @@
 set -eu
 mkdir -p "$HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME"
 if [ "${HEADLESS:-0}" = 1 ]; then
-  Xvfb :99 -screen 0 1280x800x24 >/dev/null 2>&1 &
-  export DISPLAY=:99
-  sleep 1
+  exec xvfb-run -a -s "-screen 0 1280x800x24 -nolisten tcp" python3 -m gitfurl "$@"
 fi
 exec python3 -m gitfurl "$@"
