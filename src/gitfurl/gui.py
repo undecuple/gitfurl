@@ -1980,6 +1980,12 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         canvases["details"], warn_label)
     page_turn = PageTurn(canvases["details"])
 
+    manual_checks = {"rows": []}
+
+    def manual_space_ok():
+        return all(ok for key, ok, _text in manual_checks["rows"]
+                   if key in ("root", "prefix", "runtime"))
+
     def draw_manual_art():
         if manual.guided and manual.page < 4:
             draw_canvas(manual_art, (2, 3, 5, 6)[manual.page])
@@ -2007,7 +2013,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                 manual_art.pack_forget()
             previous_step.state(["disabled"] if locked or not manual.page else ["!disabled"])
             allowed = can_advance(manual.page, not installer_problem(installer_var.get()),
-                                  locked)
+                                  locked, space_ok=manual_space_ok())
             next_step.state(["!disabled"] if allowed else ["disabled"])
         else:
             manual_art.pack_forget()
@@ -2375,6 +2381,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             msg.configure(text=line, fg=theme.PAPER_TEXT if ok else theme.PAPER_ERROR)
             if not frame.winfo_manager():
                 frame.pack(fill="x", pady=2)
+        manual_checks["rows"] = rows
         reason = run_reason(rows, busy["on"])
         c_reason = create_reason(prefix_error, exists, busy["on"], running_as_root())
         reason_label.configure(fg=w.MUTED if finished_here else w.AMBER)
