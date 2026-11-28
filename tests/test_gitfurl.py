@@ -998,6 +998,33 @@ class ReviewFixTests(unittest.TestCase):
                 "(optional; only noted: gitfurl never runs it to extract)"), lines[4])
             self.assertNotIn("optional", lines[1])  # wine
 
+    def test_doctor_only_previews_missing_packages_on_supported_systems(self):
+        from gitfurl import doctor
+
+        missing = doctor.ToolReport("missing", None, None, "not found on PATH")
+        broken = doctor.ToolReport("broken", "/bin/bwrap", None, "version check failed")
+        found = doctor.ToolReport(
+            "found", "/bin/clamscan", "ClamAV 1.5.5/28194/Wed Nov 25 00:26:59 2026", None,
+        )
+        base = {"platform": "Linux", "wine": missing, "bwrap": broken, "umu": missing,
+                "innoextract": missing, "clamscan": found, "tkinter": missing}
+        with mock.patch.object(doctor.shutil, "which", return_value="/usr/bin/apt-get"), \
+                mock.patch.object(doctor.platform, "freedesktop_os_release") as info, \
+                mock.patch.object(doctor.subprocess, "run") as run:
+            info.return_value = {"ID": "ubuntu"}
+            report = doctor.format_report(base)
+            self.assertIn("\n    apt-get --simulate install wine\n", report)
+            self.assertIn("\n    apt-get --simulate install python3-tk\n", report)
+            for package in ("bubblewrap", "clamav", "umu-launcher", "innoextract"):
+                self.assertNotIn(f"apt-get --simulate install {package}", report)
+            info.return_value = {"ID": "nixos", "ID_LIKE": "debian"}
+            self.assertEqual(doctor.dependency_previews(base), ())
+            for error in (OSError("no os-release"),
+                          UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid byte")):
+                info.side_effect = error
+                self.assertEqual(doctor.dependency_previews(base), ())
+            run.assert_not_called()
+
     def test_version_is_the_same_everywhere(self):
         import tomllib
 

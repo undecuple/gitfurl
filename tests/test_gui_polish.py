@@ -18,17 +18,49 @@ import textwrap
 import unittest
 from pathlib import Path
 
+import pytest
+
 from gitfurl import theme
 from gitfurl.gui import (
+    LOG_VIEW_BYTES,
     create_reason,
     env_summary,
     key_hints,
     plan_checklist,
+    read_log_tail,
     run_reason,
     run_state_text,
 )
 
 SRC = str(Path(__file__).resolve().parent.parent / "src")
+
+
+def test_log_view_reads_only_the_tail_of_its_private_file(tmp_path):
+    log = tmp_path / "run.log"
+    log.write_bytes(b"old text\n" + b"x" * LOG_VIEW_BYTES + b"\nlatest\x1b\r\n")
+    log.chmod(0o600)
+    body = read_log_tail(log)
+    assert body.startswith("(the first ") and "old text" not in body
+    assert body.endswith("\nlatest?")
+
+    link = tmp_path / "link.log"
+    link.symlink_to(log)
+    fifo = tmp_path / "pipe.log"
+    os.mkfifo(fifo, 0o600)
+    with pytest.raises(OSError):
+        read_log_tail(link)
+    with pytest.raises(OSError):
+        read_log_tail(tmp_path)
+    with pytest.raises(OSError):
+        read_log_tail(fifo)
+    hardlink = tmp_path / "other-name.log"
+    os.link(log, hardlink)
+    with pytest.raises(OSError):
+        read_log_tail(hardlink)
+    hardlink.unlink()
+    log.chmod(0o644)
+    with pytest.raises(OSError):
+        read_log_tail(log)
 
 
 class ContrastTests(unittest.TestCase):

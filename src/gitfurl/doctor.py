@@ -6,6 +6,7 @@ import os
 import platform
 import shutil
 import subprocess
+from collections.abc import Collection
 from dataclasses import dataclass
 
 PROBE_TIMEOUT_S = 5
@@ -105,6 +106,31 @@ def run_doctor() -> dict:
     }
 
 
+def dependency_previews(
+    report: dict, *, only: Collection[str] | None = None,
+) -> tuple[tuple[str, str], ...]:
+    """Copyable APT simulations for missing tools on Debian or Ubuntu."""
+    packages = {
+        "wine": ("wine", "Wine Setup and Wine prefix creation"),
+        "bwrap": ("bubblewrap", "optional portable Wine runs"),
+        "clamscan": ("clamav", "optional pre-install scan"),
+        "tkinter": ("python3-tk", "the window with the distribution's Python"),
+    }
+    missing = [package for key, package in packages.items()
+               if (only is None or key in only)
+               and (tool := report.get(key)) and tool.path is None and tool.problem]
+    if not missing or shutil.which("apt-get") is None:
+        return ()
+    try:
+        distro = platform.freedesktop_os_release().get("ID")
+    except (OSError, UnicodeError):
+        return ()
+    if distro not in ("debian", "ubuntu"):
+        return ()
+    return tuple((purpose, f"apt-get --simulate install {package}")
+                 for package, purpose in missing)
+
+
 def format_report(report: dict) -> str:
     lines = [f"platform: {report['platform']}"]
     if report.get("resources"):
@@ -126,6 +152,11 @@ def format_report(report: dict) -> str:
         lines.append(f"native decoders: {report['native']}")
     if report.get("memory_limit"):
         lines.append(f"memory limit: {report['memory_limit']}")
+    previews = dependency_previews(report)
+    if previews:
+        lines.append("Package previews (commands for your terminal):")
+        for purpose, command in previews:
+            lines.extend((f"  {purpose}:", f"    {command}"))
     lines.append("Nothing was installed or changed.")
     return "\n".join(lines)
 
