@@ -1511,6 +1511,10 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     heading(det, "Progress")
     c = w.RoundCard(det)
     c.pack(fill="x")
+    from gitfurl.build_progress import BuildProgress
+
+    build_progress = BuildProgress(c.body, F(T["body"]))
+    build_progress.frame.pack(fill="x", pady=(0, SP["sm"]))
     bar = w.Bar(c.body)
     bar.pack(fill="x")
     progress_label = tk.Label(c.body, textvariable=progress_var, bg=w.PANEL, fg=w.MUTED,
@@ -2271,6 +2275,12 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         if kind in ("native", "install", "prefix"):
             page_turn.cancel()
             manual.start()
+            build_progress.set("working")
+            if kind == "native":
+                if not bar.winfo_manager():
+                    bar.pack(fill="x", before=progress_label)
+            else:
+                bar.pack_forget()
         status_var.set(message)
         run["message"] = message
         create_btn.state(["disabled"])
@@ -2642,6 +2652,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         if state == "error" and isinstance(value, scanmod.ScanBlocked):
             return False  # handled with the Wine route's scan branch
         if state == "error":
+            build_progress.set("failed")
             status_var.set(f"Failed: {value}")
             status_label.configure(fg=w.RED)
             pending["cleanup"] = None
@@ -2665,6 +2676,8 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                 pending.setdefault("notes", []).append(
                     "Stop came after the unpack had finished; the files are complete.")
         text, colour = native_end_text(value, cleanup_line, pending.get("notes") or [])
+        build_progress.set("complete" if colour == "ok" else
+                           "attention" if colour == "warn" else "failed")
         status_var.set(text)
         status_label.configure(fg={"ok": w.CYAN, "warn": w.AMBER}.get(colour, w.RED))
         refresh_list()
@@ -2792,9 +2805,12 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                         status_var.set(f"{run.get('message', '')}\n{smp}".strip())
                         status_label.configure(fg=w.AMBER)
                     continue
-                bar.set(smp.percent or 0)
-                progress_var.set(smp.line())
-                if not isinstance(smp, NativeSample):  # a Setup run's sample
+                if isinstance(smp, NativeSample):
+                    bar.set(smp.percent if smp.total else 0)
+                    build_progress.set("measured", smp.done, smp.total)
+                    progress_var.set(smp.line())
+                else:  # Setup payload read is not the installer completion percentage.
+                    progress_var.set(smp.line() + "\nPayload reading is not installation progress.")
                     live["text"] = lambda smp=smp: activity.wine_panel_text(smp)
         except queue.Empty:
             pass
@@ -2809,6 +2825,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         activity_tick(last=True)  # the run's last state stays on screen
         root.after_idle(timeline_finish)  # after the result below has set the headline
         end_busy()
+        build_progress.set("attention" if state == "ok" else "failed")
         stop_btn.pack_forget()
         stop_btn.state(["!disabled"])
         control = pending["control"]
@@ -2826,6 +2843,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             pending["cleanup"] = None
             return
         if state == "error" and isinstance(value, scanmod.ScanBlocked):
+            build_progress.set("attention")
             status_var.set(f"Not run. {value}")
             status_label.configure(fg=w.AMBER)
             hit = value.result is not None and value.result.status == scanmod.HIT
@@ -2843,12 +2861,14 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             status_var.set(f"Failed: {value}")
             status_label.configure(fg=w.RED)
         elif kind == "prefix":
+            build_progress.set("complete" if value == 0 else "failed")
             status_var.set(f"The prefix tool exited with status {value}."
                            + ("" if value == 0 else " Check that Wine works; run doctor."))
             status_label.configure(fg=w.CYAN if value == 0 else w.RED)
             refresh_list()
         else:
             status, log, changes = value
+            build_progress.set("complete" if status == 0 else "failed")
             if status == 0:
                 bar.set(100)
             note = "" if status == 0 else " (a non-zero status does not say why; read the log)"
@@ -2919,6 +2939,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                 ui = {
                     "root": root,
                     "manual": manual,
+                    "build_progress": build_progress,
                     "toggle_manual": toggle_manual,
                     "move_manual": move_manual,
                     "show": show,
