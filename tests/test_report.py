@@ -189,6 +189,24 @@ class ScrubTests(Fixture):
         self.assertGreater(rep.removed["user and machine"], 0)
         self.assertGreater(rep.removed["software names"], 0)
 
+    def test_unattended_marker_is_distinct_from_outcome_in_old_and_new_logs(self):
+        event_log = next(self.logs.glob("*.events.jsonl"))
+        with event_log.open("a") as fh:
+            fh.write('{"event":"unattended_result","log_found":true,"succeeded":true,'
+                     '"files":9,"cancelled":false}\n')
+            fh.write('{"event":"unattended_result","log_found":true,'
+                     '"file_list_success_marker":true,"files":9,"cancelled":false,'
+                     '"outcome":"nonzero_exit","setup_exit_status":5}\n')
+        text = self.build().text
+        rows = [line for line in text.splitlines() if "unattended_result:" in line]
+        self.assertEqual(len(rows), 2)
+        for row in rows:
+            self.assertIn("file_list_success_marker=True", row)
+            self.assertNotIn("succeeded=", row)
+        self.assertNotIn("outcome=", rows[0])  # do not invent facts in historical reports
+        self.assertIn("outcome=nonzero_exit", rows[1])
+        self.assertIn("setup_exit_status=5", rows[1])
+
     def test_placeholders_are_stable(self):
         text = self.build().text
         # the app's window title is the same quoted text in the timeline and the events

@@ -729,8 +729,9 @@ def execute(plan: InstallPlan, wine: str, env: dict[str, str] | None = None, run
                  unattended_report, memory_report)
         if unattended_report is not None:
             event("unattended_result", log_found=unattended_report.log_found,
-                  succeeded=unattended_report.succeeded, files=unattended_report.files,
-                  cancelled=unattended_report.cancelled)
+                  file_list_success_marker=unattended_report.file_list_success_marker,
+                  files=unattended_report.files, cancelled=unattended_report.cancelled,
+                  outcome=unattended_report.outcome, setup_exit_status=unattended_report.exit_status)
         if memory_report is not None:
             event("memory_limit_result", unit=scope.unit, oom_kill=memory_report.oom_kill,
                   oom_result=memory_report.oom_result, high_events=memory_report.high,
@@ -988,7 +989,11 @@ def _tl_exit(tl, status, control, started, crash_s, unattended, memory) -> None:
     if unattended is not None:
         lines = unattended.lines()
         if lines:
-            tl.add("note", lines[0], "read from Inno Setup's own log")
+            tl.add("note", lines[0], "Inno Setup run result")
+        if unattended.log_found:
+            marker = "seen" if unattended.file_list_success_marker else "not seen"
+            tl.add("note", f"Inno Setup file-list success marker: {marker}",
+                   "the log tail only; not proof of the whole installation's success")
     if memory is not None:
         lines = memory.lines()
         if lines:

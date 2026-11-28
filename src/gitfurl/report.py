@@ -1169,7 +1169,8 @@ _EVENT_KEEP = {"start": ("route", "files", "total_bytes", "portable", "unattende
                "memory_limit": ("memory_high", "memory_max", "reserve", "mem_total",
                                 "mem_available"),
                "memory_limit_result": ("oom_kill", "oom_result", "high_events", "changes"),
-               "unattended_result": ("log_found", "succeeded", "files", "cancelled"),
+               "unattended_result": ("log_found", "file_list_success_marker", "files",
+                                     "cancelled", "outcome", "setup_exit_status"),
                "setup_entries": ()}
 _EVENT_SIZES = ("total_bytes", "bytes_written", "memory_high", "memory_max", "reserve",
                 "mem_total", "mem_available")
@@ -1207,6 +1208,9 @@ def _event_lines(s: Scrubber, text: str) -> list[str]:
         keep = _EVENT_KEEP.get(kind)
         if keep is None:
             continue
+        if kind == "unattended_result" and "succeeded" in ev:
+            # Older logs used this name for the file-list marker, not the process outcome.
+            ev.setdefault("file_list_success_marker", ev.pop("succeeded"))
         parts = [f"{k}={_event_value(s, k, ev[k])}" for k in keep if k in ev]
         if isinstance(ev.get("archives"), list):
             parts.append(f"archives={len(ev['archives'])}")
