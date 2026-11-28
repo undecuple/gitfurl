@@ -38,6 +38,19 @@ Without Nix: a Rust toolchain (CI pins 1.99.1) and `pip install maturin==1.15.0`
 
 CI runs these in its `native` job, builds the module and runs the Python suite with it. Keep local builds to a few threads (`CARGO_BUILD_JOBS=4`, `nice -n 19`). `examples/cmcheck.rs` is a manual checksum tool for the real-data check in [testing.md](testing.md): it prints CRC-32s and SHA-256s and writes no decoded data.
 
+## FreeArc footer diagnostics
+
+For a user-owned archive that fails index detection, run:
+
+    PYTHONPATH=src python tools/probe_farc_footer.py /path/to/archive.bin
+
+The probe reads at most the final 64 KiB per regular file and does not follow symlinks.
+It emits signature counts, plausible descriptor CRC matches/mismatches at EOF and the
+nearest earlier matching descriptor distance. No paths, names, raw bytes, method text
+or CRC values are emitted. Review the output before sharing. A matching descriptor
+CRC does not prove block, directory or file integrity. The normal reader still searches
+the last 4096 bytes and does not accept earlier descriptors. No extraction is attempted.
+
 ## Release build dry run
 `.github/workflows/release.yml` builds the single-file program. A pushed `v*` tag builds it and attaches it to a draft release; started by hand, it is a build-only dry run:
 

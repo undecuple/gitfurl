@@ -238,6 +238,50 @@ class Refusals(FarcTestBase):
         self.refused(data, "no FreeArc footer")
         self.refused(b"\0" * 10000, "no FreeArc footer")
 
+    def test_earlier_footer_is_diagnosed_but_not_accepted(self):
+        blocks, folders = sample_blocks()
+        path = self.write(make_archive(blocks, folders) + b"\0" * 23)
+        probe = farc.probe_footer(path)
+        self.assertEqual(probe.earlier_crc_matches, 1)
+        self.assertEqual(probe.nearest_earlier_trailing_bytes, 23)
+        self.assertEqual(probe.eof_crc_matches, 0)
+        for opt_in in (False, True):
+            with self.subTest(opt_in=opt_in):
+                with self.assertRaisesRegex(FarcError, "earlier footer.*23 trailing bytes"):
+                    farc.read_archive(path, accept_bad_index_crc=opt_in)
+
+    def test_extended_probe_does_not_expand_normal_scan(self):
+        blocks, folders = sample_blocks()
+        path = self.write(make_archive(blocks, folders) + b"\0" * 5000)
+        probe = farc.probe_footer(path)
+        self.assertEqual(probe.nearest_earlier_trailing_bytes, 5000)
+        self.assertGreater(probe.nearest_earlier_start_from_eof, farc.FOOTER_SCAN)
+        with self.assertRaisesRegex(FarcError, "no FreeArc footer"):
+            farc.read_archive(path)
+
+    def test_probe_distinguishes_eof_crc_mismatch_and_stray_signature(self):
+        blocks, folders = sample_blocks()
+        for bad, expected in ((False, (1, 0)), (True, (0, 1))):
+            with self.subTest(bad=bad):
+                probe = farc.probe_footer(self.write(make_archive(blocks, folders,
+                                                                  bad_desc_crc=bad)))
+                self.assertEqual((probe.eof_crc_matches, probe.eof_crc_mismatches), expected)
+        probe = farc.probe_footer(self.write(SIG + b"\0" * 100))
+        self.assertEqual(probe.signature_hits, 1)
+        self.assertEqual(probe.eof_crc_mismatches, 0)
+        self.refused(SIG + b"\0" * 100, "no complete footer descriptor")
+
+    def test_probe_bounded_read_and_no_symlink(self):
+        path = self.write(b"\0" * (farc.FOOTER_PROBE_SCAN + 100))
+        with mock.patch.object(farc.os, "pread", wraps=os.pread) as pread:
+            self.assertEqual(farc.probe_footer(path).scanned_bytes, farc.FOOTER_PROBE_SCAN)
+            pread.assert_called_once()
+            self.assertEqual(pread.call_args.args[1:], (farc.FOOTER_PROBE_SCAN, 100))
+        link = self.dir / "probe-link.arc"
+        link.symlink_to(path)
+        with self.assertRaises(OSError):
+            farc.probe_footer(link)
+
     def test_not_regular_files(self):
         blocks, folders = sample_blocks()
         real = self.write(make_archive(blocks, folders))
