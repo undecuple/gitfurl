@@ -1,5 +1,5 @@
 """Small tkinter widgets drawn as bricks: cards, buttons, switches, a progress bar and the
-pixel wordmark. Colours follow vim-tictoc (see gitfurl.theme); bricks are square, with a lit
+pixel wordmark. Colours follow the manual palette (see gitfurl.theme); bricks are square, with a lit
 top edge, a shaded bottom edge and studs; an orange focus ring on everything Tab can reach;
 the wordmark follows the banner in assets/. Only rectangles, ovals and text are drawn. Needs a
 display; import only from the GUI."""
@@ -9,6 +9,7 @@ from __future__ import annotations
 import tkinter as tk
 from tkinter import font as tkfont
 
+from gitfurl import theme
 from gitfurl.pixelfont import BIG, cells
 from gitfurl.theme import (  # noqa: F401 - re-exported for gui.py
     ACCENTS,
@@ -143,6 +144,13 @@ class RoundCard(tk.Canvas):
         w, h = self.winfo_width(), self.winfo_height()
         focused = getattr(self, "_focused", False)
         top = STUD_H
+        if self.fill in theme.PAPER_SURFACES:
+            self.create_rectangle(1, top, w - 1, h - 1, fill=self.fill,
+                                  outline=theme.PAPER_FOCUS_RING if focused else self.outline,
+                                  width=FOCUS_WIDTH if focused else 1, tags="bg")
+            self.tag_lower("bg")
+            self.itemconfigure(self._win, width=max(10, w - 2 * self.pad))
+            return
         ids = [self.create_rectangle(1, top, w - 1, h - 1, fill=self.fill, outline="",
                                      tags="bg")]
         ids.append(self.create_rectangle(1, top, w - 1, top + 1, fill=lit(self.fill), outline="",
@@ -164,6 +172,8 @@ class PillButton(tk.Canvas):
     """style: accent (orange pill), plain (rounded), ghost (text only)."""
 
     def __init__(self, master, text, command, style="plain", font=None, outer=BG, pad=(16, 8)):
+        if outer == BG and master.cget("bg") in theme.PAPER_SURFACES:
+            outer = master.cget("bg")
         self._font = font or ("sans-serif", 10)
         self.text, self.command, self.style, self._outer = text, command, style, outer
         self._pad = pad
@@ -220,7 +230,15 @@ class PillButton(tk.Canvas):
         w, h = self.winfo_reqwidth(), self.winfo_reqheight()
         top = self._top
         dis = self._state == "disabled"
-        if self.style == "accent":
+        paper = self._outer in theme.PAPER_SURFACES
+        if paper and self.style != "accent":
+            fg = theme.PAPER_MUTED if dis else theme.PAPER_TEXT
+            if self.style == "plain" or self._hover:
+                fill = theme.PAPER_HOVER if self._hover and not dis else theme.PAPER_SURFACE
+                brick(self, 0, top, w, h, fill, with_studs=self.style == "plain")
+                rounded(self, 1, top + 1, w - 1, h - 1, RADIUS, fill="",
+                        outline=theme.PAPER_BORDER)
+        elif self.style == "accent":
             fill = DISABLED_ACCENT if dis else (AMBER if self._hover else ORANGE)
             fg = MUTED if dis else BG
             brick(self, 0, top, w, h, fill)
@@ -235,13 +253,15 @@ class PillButton(tk.Canvas):
         # centred on the brick's face, above its shaded bottom edge
         self.create_text(w / 2, top + (h - top - 2) / 2, text=self.text, fill=fg, font=self._font)
         # white on the orange brick (an orange ring would vanish there), orange elsewhere
-        focus_ring(self, w, h, RADIUS,
-                   FOCUS_RING_ON_ACCENT if self.style == "accent" and not dis else FOCUS_RING,
-                   top=top)
+        ring = (FOCUS_RING_ON_ACCENT if self.style == "accent" and not dis else
+                theme.PAPER_FOCUS_RING if paper else FOCUS_RING)
+        focus_ring(self, w, h, RADIUS, ring, top=top)
 
 
 class Switch(tk.Canvas):
     def __init__(self, master, variable: tk.BooleanVar, outer=PANEL, command=None):
+        if master.cget("bg") in theme.PAPER_SURFACES:
+            outer = master.cget("bg")
         super().__init__(master, width=46, height=26, bg=outer, highlightthickness=0, bd=0,
                          cursor="hand2")
         self.var, self.command = variable, command
@@ -275,7 +295,8 @@ class Switch(tk.Canvas):
             self.create_oval(cx - 4, 9, cx + 4, 17, fill=shade(base), outline="")
         knob = ORANGE if on else (FG if self.enabled else MUTED)
         top_brick(self, 24 if on else 2, 3, 20, knob)
-        focus_ring(self, 46, 26, RADIUS)
+        focus_ring(self, 46, 26, RADIUS, theme.PAPER_FOCUS_RING
+                   if self.cget("bg") in theme.PAPER_SURFACES else FOCUS_RING)
 
 
 class Bar(tk.Canvas):
@@ -284,6 +305,8 @@ class Bar(tk.Canvas):
     CELL = 16
 
     def __init__(self, master, outer=PANEL):
+        if master.cget("bg") in theme.PAPER_SURFACES:
+            outer = master.cget("bg")
         super().__init__(master, height=self.CELL, bg=outer, highlightthickness=0, bd=0)
         self.value = 0.0
         self.bind("<Configure>", lambda _e: self.set(self.value))
