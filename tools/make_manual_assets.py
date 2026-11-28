@@ -11,6 +11,7 @@ from xml.sax.saxutils import escape
 
 from gitfurl import theme as t
 from gitfurl.brick_art import MODEL, svg_group
+from gitfurl.pixelfont import BIG
 
 ROOT = Path(__file__).resolve().parent.parent
 FONT = "DejaVu Sans, Liberation Sans, sans-serif"
@@ -91,11 +92,41 @@ def social():
 
 
 def icon():
+    """Keep the original block-letter g, now on a warm forest-slate studded plate."""
     body = rect(0, 0, 256, 256, t.CHARCOAL, 36)
-    body += rect(10, 10, 236, 236, t.FOREST_SLATE, 29)
-    body += ('<g transform="translate(0 32) scale(.75)">'
-             + svg_group(len(MODEL), t.FOREST_SLATE) + "</g>")
-    return svg(256, 256, "gitfurl application icon", body)
+    body += rect(14, 18, 228, 228, "#18221D", 28)
+    body += rect(14, 11, 228, 228, t.FOREST_SLATE, 28)
+    body += rect(20, 17, 216, 216, "#3D4B44", 23)
+    glyph = BIG["g"]
+
+    def circle(x, y, radius, fill):
+        return f'<circle cx="{x}" cy="{y}" r="{radius}" fill="{fill}"/>'
+
+    # Studs are subdued so the letter remains the first read at desktop sizes.
+    for row in range(7):
+        for col in range(7):
+            if 1 <= row <= 5 and 1 <= col <= 5 and glyph[row-1][col-1] == "X":
+                continue
+            x, y = 38 + col*30, 35 + row*30
+            body += circle(x, y+3, 9, "#28332E")
+            body += circle(x, y, 9, "#4D6054")
+            body += circle(x, y-1, 7, "#54675C")
+
+    # Cover the original glyph with smooth one- and two-stud tiles.
+    for row, line in enumerate(glyph):
+        col = 0
+        while col < len(line):
+            if line[col] != "X":
+                col += 1
+                continue
+            length = 2 if col+1 < len(line) and line[col+1] == "X" else 1
+            x, y = 54 + col*30, 51 + row*30
+            width = length*30 - 2
+            body += rect(x, y+3, width, 28, "#AD794E", 3)
+            body += rect(x, y, width, 27, t.APRICOT, 3)
+            body += rect(x+2, y+2, width-4, 3, t.SAND, 1)
+            col += length
+    return svg(256, 256, "gitfurl g application icon", body)
 
 
 def facts():
