@@ -9,6 +9,7 @@ from __future__ import annotations
 import lzma
 import os
 import random
+import select
 import subprocess
 import sys
 import tempfile
@@ -523,9 +524,15 @@ class Proc(unittest.TestCase):
         self.assertIn("unpack (x).exe: CPU", activity.wine_lines(second)[0])
 
     def test_a_real_child_in_its_own_group(self):
-        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"],
-                                 start_new_session=True)
+        child = subprocess.Popen(
+            [sys.executable, "-c", "import time; print('ready', flush=True); time.sleep(30)"],
+            start_new_session=True, stdout=subprocess.PIPE,
+        )
         try:
+            # Wait for the new interpreter to initialize before sampling its RSS.
+            ready, _, _ = select.select([child.stdout], [], [], 10)
+            self.assertTrue(ready, "child did not signal readiness")
+            self.assertEqual(child.stdout.readline(), b"ready\n")
             self.assertIn(child.pid, procgroup.group_members(child.pid))
             (info,) = progress.process_info([child.pid])
             self.assertGreater(info.rss, 0)
@@ -533,6 +540,7 @@ class Proc(unittest.TestCase):
         finally:
             child.kill()  # the test's own child, by its handle
             child.wait()
+            child.stdout.close()
         self.assertEqual(procgroup.group_members(child.pid), [])
 
     def test_tree_scan_names_the_newest_file_cleaned(self):
