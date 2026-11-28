@@ -34,7 +34,7 @@ MODEL = (
     Brick(1, 1, 3.2, 4, 2, .4, theme.SAND),
     Brick(5, 1, 3.2, 2, 2, .4, theme.SAND),
 )
-WIDTH, HEIGHT = 340, 220
+WIDTH, HEIGHT = 340, 260
 UNIT = 27
 
 
@@ -54,7 +54,7 @@ def scene(count, background=theme.PAPER):
         shapes.append(("oval", (cx-rx, cy-ry, cx+rx, cy+ry), fill, outline))
 
     for rx, ry, mix in ((143, 22, .055), (123, 17, .065), (99, 12, .07)):
-        ellipse(173, 191, rx, ry, theme.mix(background, theme.CHARCOAL, mix))
+        ellipse(173, 220, rx, ry, theme.mix(background, theme.CHARCOAL, mix))
     if not pieces:
         polygon([project(x, y, 0) for x, y in ((0, 0), (8, 0), (8, 4), (0, 4))],
                 theme.mix(background, theme.PAPER_BORDER, .2), theme.PAPER_BORDER)
