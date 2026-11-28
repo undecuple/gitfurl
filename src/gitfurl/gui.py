@@ -1657,7 +1657,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         following = tk.BooleanVar(win, True)
         status = tk.StringVar(win, "Following latest output")
         note = label(win, "Local output may include your user name and paths. "
-                     "Scroll up to pause; turn Follow latest back on to resume.",
+                     "Scroll up to pause; return to the bottom or enable Follow latest to resume.",
                      T["caption"], fg=w.MUTED, justify="left", anchor="w")
         note.pack(fill="x", padx=12, pady=(6, 0))
         autowrap(note, win)
@@ -1670,13 +1670,28 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         box.pack(side="left", fill="both", expand=True)
         box.configure(yscrollcommand=bar.set)
         shown = timer = None
+        paused_by_scroll = False
 
-        def refresh():
+        def sync_scroll():
+            nonlocal paused_by_scroll
+            # Even one line above the bottom is a deliberate pause. The
+            # scrollbar fraction may be very close to 1 for a long log.
+            at_bottom = box.yview()[1] == 1.0
+            if following.get() and not at_bottom:
+                following.set(False)
+                paused_by_scroll = True
+            elif paused_by_scroll and at_bottom:
+                following.set(True)
+                paused_by_scroll = False
+
+        def refresh(check_scroll=True):
             nonlocal shown, timer
             if timer is not None:
                 win.after_cancel(timer)
                 timer = None
             active = timeline is not None and not timeline.ended
+            if check_scroll and shown is not None:
+                sync_scroll()
             if following.get():
                 log = timeline.log_path if timeline is not None else path
                 if log is None:
@@ -1693,14 +1708,20 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                 box.see("end")
                 status.set("Following latest output" if active else "End of log")
             else:
-                status.set("Paused — enable Follow latest to catch up")
-            if active:
+                status.set("Paused — return to bottom or enable Follow latest"
+                           if paused_by_scroll else "Paused — enable Follow latest to catch up")
+            if active or (timeline is not None and paused_by_scroll):
                 timer = win.after(1000, refresh)
 
         def pause_if_scrolled():
-            if following.get() and box.yview()[1] < 0.999:
-                following.set(False)
-                refresh()
+            sync_scroll()
+            refresh(check_scroll=False)
+
+        def toggle_follow():
+            nonlocal paused_by_scroll
+            # An explicit pause remains in force even at the bottom.
+            paused_by_scroll = False
+            refresh(check_scroll=False)
 
         def scroll(*args):
             box.yview(*args)
@@ -1715,7 +1736,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                     "<Key-Next>", "<Control-Home>", "<Key-Up>", "<Key-Down>"):
             box.bind(seq, wheel_or_key, add="+")
         follow = tk.Checkbutton(controls, text="Follow latest", variable=following,
-                                command=refresh, bg=w.BG, fg=FG, selectcolor=w.PANEL,
+                                command=toggle_follow, bg=w.BG, fg=FG, selectcolor=w.PANEL,
                                 activebackground=w.BG, activeforeground=FG,
                                 font=F(T["body"]))
         follow.pack(side="left")
@@ -1726,7 +1747,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                 win.after_cancel(timer)
 
         win.bind("<Destroy>", cancel_refresh)
-        refresh()
+        refresh(check_scroll=False)
         return win
 
     def open_current_log():

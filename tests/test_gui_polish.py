@@ -609,9 +609,22 @@ def test_run_log_follows_pauses_and_resumes_under_xvfb():
             f.write("second tail\n")
         wait(lambda: "second tail" in box.get("1.0", "end"))
         assert box.yview()[1] == 1.0
+        # Explicit pause must remain in force even at the bottom.
+        follow.invoke()
+        with path.open("a") as f:
+            f.write("manual pause tail\n")
+        until = time.monotonic() + 1.2
+        while time.monotonic() < until:
+            root.update()
+            time.sleep(.01)
+        assert "manual pause tail" not in box.get("1.0", "end")
+        assert not root.tk.getboolean(root.getvar(follow.cget("variable")))
+        follow.invoke()
+        settle(root)
+        assert "manual pause tail" in box.get("1.0", "end")
         bar.tk.call(bar.cget("command"), "moveto", "0")
         settle(root)
-        assert not root.getvar(follow.cget("variable"))
+        assert not root.tk.getboolean(root.getvar(follow.cget("variable")))
         with path.open("a") as f:
             f.write("final tail\n")
         timeline.ended = True
