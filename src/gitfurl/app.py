@@ -11,9 +11,14 @@ def main(argv: list[str] | None = None) -> int:
         from gitfurl.cli import main as cli_main
 
         return cli_main(argv[1:])
+    if argv and argv[0] == "tui":
+        from gitfurl.tui import main as tui_main
+
+        return tui_main(argv[1:])
     if argv and argv[0] in ("-h", "--help"):
         print("usage: gitfurl            open the graphical app\n"
-              "       gitfurl cli ...    use the command line (gitfurl cli --help)")
+              "       gitfurl cli ...    use the command line (gitfurl cli --help)\n"
+              "       gitfurl tui FILE   preview a plan in the terminal")
         return 0
     if argv:
         print("gitfurl opens the graphical app. For the command line use: gitfurl cli "
