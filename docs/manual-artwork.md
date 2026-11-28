@@ -8,3 +8,5 @@ PYTHONPATH=src python tools/make_manual_assets.py --png
 ```
 
 The optional PNG export requires resvg and ImageMagick. It writes the packaged icon, 64/128/256/512 icons, favicon and 1280x640 social preview. The old generator entry point delegates to the new one. Review the rendered artwork at small sizes and check reduced motion. The GitHub social-preview repository setting is not changed by these files. The earlier application screenshots are retained until integrated graphical validation.
+
+The shared illustration is the colorful Gitfurl Workshop. The application icon remains the original brick-built g. Regenerate aliases with the canonical generator; they must match the corresponding SVGs.

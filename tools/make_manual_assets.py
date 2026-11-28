@@ -166,8 +166,11 @@ def facts():
 
 
 def assets():
-    return {"assets/banner.svg": banner(), "assets/social-preview.svg": social(),
-            "assets/icon.svg": icon(), "docs/project-facts.svg": facts()}
+    animated, preview, guide = banner(), social(), facts()
+    return {"assets/banner.svg": animated, "assets/manual-banner.svg": animated,
+            "assets/social-preview.svg": preview, "assets/manual-social-preview.svg": preview,
+            "assets/icon.svg": icon(), "docs/project-facts.svg": guide,
+            "docs/manual-project-facts.svg": guide}
 
 
 def render_pngs(root):

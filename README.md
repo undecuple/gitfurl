@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/banner.svg" alt="gitfurl" width="660">
+  <img src="assets/banner.svg" alt="gitfurl — your installer, your build; animated workshop construction" width="660">
 </p>
 
 <h1 align="center">gitfurl</h1>

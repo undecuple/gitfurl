@@ -1226,6 +1226,16 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         cards.clear()
         delete_buttons.clear()
         existing = list_prefixes()
+        if not existing:
+            welcome = tk.Frame(list_area, bg=theme.PAPER)
+            welcome.pack(fill="x", pady=(0, SP["md"]))
+            baseplate = tk.Canvas(welcome, bg=theme.PAPER, height=110, highlightthickness=0)
+            baseplate.pack(fill="x")
+            baseplate.bind("<Configure>", lambda _e: draw_canvas(baseplate, MILESTONES[0]))
+            hint = tk.Label(welcome, text="Your first build starts here. Choose a prefix below.",
+                            bg=theme.PAPER, fg=theme.PAPER_TEXT, font=F(T["body"]),
+                            wraplength=320, justify="center")
+            hint.pack(padx=SP["md"], pady=(0, SP["md"]))
         names[:] = sorted(set(existing) | set(extra_names))
         for i, n in enumerate(names):
             c = w.RoundCard(list_area, pad=SP["md"], activate=lambda n=n: open_prefix(n))
