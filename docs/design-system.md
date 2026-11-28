@@ -103,3 +103,21 @@ critical controls, fake progress, and unexplained technical jargon.
 
 This document specifies the intended direction. A palette change alone does not
 implement the instruction-book workflow, onboarding, animations or new artwork.
+
+## Consistency pass
+
+The installer workspace (guided and all-controls modes) uses the cream sheet,
+with lighter inset control cards. Library, settings, action bars and diagnostic
+logs retain the dark shell. Dark semantic text counterparts are defined in
+`theme.py` for success, warning and error messages on light surfaces. Use the
+same `PillButton` controls and type scale in the tutorial and installer; numbered
+stud markers communicate current, visited and upcoming pages without relying
+on colour alone. On guided pages, Next is the primary action until Review;
+only Review exposes Run, which still opens the existing explicit approval.
+The running page keeps Stop available. A build space must satisfy the existing
+prefix and runtime checklist before advancing. Installer choices that cannot
+be honoured by the route are informational, not editable.
+
+The shared model is an original interlocking gateway. Use its projection,
+lighting, and stud geometry for manual illustrations and progress. The
+illustrations supplement, not replace, task text or actual run measurements.
