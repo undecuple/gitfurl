@@ -10,8 +10,9 @@ STEPS = (
 )
 
 
-def can_advance(page, installer_ok, busy):
-    return not busy and page < 3 and (page != 0 or installer_ok)
+def can_advance(page, installer_ok, busy, *, space_ok=True):
+    return (not busy and page < 3 and (page != 0 or installer_ok)
+            and (page != 1 or space_ok))
 
 
 def may_run(page, guided):
@@ -43,10 +44,10 @@ class ManualPages:
             widget.pack(before=self.anchor, **options)
         self.canvas.yview_moveto(0)
 
-    def move(self, direction, *, installer_ok, busy):
+    def move(self, direction, *, installer_ok, busy, space_ok=True):
         if busy or not self.guided:
             return False
-        if direction == 1 and not can_advance(self.page, installer_ok, busy):
+        if direction == 1 and not can_advance(self.page, installer_ok, busy, space_ok=space_ok):
             return False
         target = self.page + direction
         if not 0 <= target < len(STEPS):
