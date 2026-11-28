@@ -31,6 +31,7 @@ class ChoicesPanel:
         self.note = tk.Label(self.frame, bg=bg, fg=muted, font=small, justify="left",
                              anchor="w", wraplength=640)
         self.note.pack(fill="x")
+        self.frame.bind("<Configure>", self._wrap)
         self.body = tk.Frame(self.frame, bg=bg)
         self.body.pack(fill="x")
         self.key = None
@@ -38,6 +39,12 @@ class ChoicesPanel:
         self.loaded = None  # (Setup, Choices) or None
         self.values: dict = {}
         self.vars: dict = {}
+
+    def _wrap(self, event):
+        self.note.configure(wraplength=max(80, event.width - 12))
+        for child in self.body.winfo_children():
+            if isinstance(child, self.tk.Label):
+                child.configure(wraplength=max(80, event.width - 48))
 
     # -- state --
 
@@ -49,13 +56,16 @@ class ChoicesPanel:
             key = (installer, st.st_mtime_ns, st.st_size) if st else None
         except OSError:
             key = None
+        mode_changed = mode != self.mode
+        self.mode = mode
         if key != self.key:
             self.key = key
             got = sc.load(Path(installer)) if key else None
             self.loaded = got if got is not None and got[1].asks else None
             self.values = {}
             self._build()
-        self.mode = mode
+        elif mode_changed:
+            self._build()
         text = sc.MODE_TEXT[mode]
         self.note.configure(text=text[:1].upper() + text[1:] + "."
                             if self.loaded else NO_QUESTIONS)
@@ -110,8 +120,9 @@ class ChoicesPanel:
                 tk.Checkbutton(self.body, text=r.text, variable=var, command=self._changed,
                                bg=self.bg, fg=self.fg, selectcolor=self.bg,
                                activebackground=self.bg, activeforeground=self.fg,
-                               font=self.font, anchor="w", highlightthickness=0,
-                               state="normal" if r.enabled else "disabled"
+                               font=self.font, anchor="w", highlightthickness=1, highlightcolor=self.fg,
+                               highlightbackground=self.bg, disabledforeground=self.muted,
+                               state="normal" if r.enabled and self.mode in sc.APPLIED else "disabled"
                                ).pack(fill="x", padx=(pad, 0))
             else:  # radio
                 var = tk.StringVar(value=str(r.value))
@@ -125,6 +136,7 @@ class ChoicesPanel:
                                    command=self._changed, bg=self.bg, fg=self.fg,
                                    selectcolor=self.bg, activebackground=self.bg,
                                    activeforeground=self.fg, font=self.font, anchor="w",
-                                   highlightthickness=0,
-                                   state="normal" if r.enabled else "disabled"
+                                   highlightthickness=1, highlightcolor=self.fg,
+                               highlightbackground=self.bg, disabledforeground=self.muted,
+                                   state="normal" if r.enabled and self.mode in sc.APPLIED else "disabled"
                                    ).pack(fill="x", padx=(18, 0))
