@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from gitfurl import theme
+from gitfurl.brick_art import MODEL, draw_canvas
 from gitfurl.i18n import LANGUAGES, tr
 
 PAGES = ("language", "purpose", "space", "installer", "pieces", "review")
@@ -20,8 +21,8 @@ def show_guide(root, language, on_finish, *, scale=1.0):
     win.transient(root)
     win.configure(bg=theme.BG)
     win.title(tr(language, "title"))
-    win.geometry("660x500")
-    win.minsize(480, 430)
+    win.geometry("760x590")
+    win.minsize(560, 490)
     win.grab_set()
     selected = tk.StringVar(win, value=language if language in LANGUAGES else "en")
     page = 0
@@ -35,8 +36,9 @@ def show_guide(root, language, on_finish, *, scale=1.0):
     controls.pack(fill="x")
     counter = tk.Label(paper, bg=theme.PAPER, fg=theme.PAPER_MUTED, font=body_font)
     counter.pack(anchor="w")
-    art = tk.Canvas(paper, height=92, bg=theme.PAPER, highlightthickness=0)
+    art = tk.Canvas(paper, height=140, bg=theme.PAPER, highlightthickness=0)
     art.pack(fill="x", pady=6)
+    art.bind("<Configure>", lambda _event: draw())
     title = tk.Label(paper, bg=theme.PAPER, fg=theme.PAPER_TEXT, font=heading_font,
                      justify="left", anchor="w")
     title.pack(fill="x")
@@ -79,20 +81,8 @@ def show_guide(root, language, on_finish, *, scale=1.0):
     advance.pack(side="right")
 
     def draw():
-        art.delete("all")
-        colors = (theme.APRICOT, theme.MINT_SAGE, theme.SAND)
-        for i in range(min(6, page + 1)):
-            x, y = 10 + (i % 3) * 76 + (i // 3) * 13, 55 - (i // 3) * 28
-            color = colors[i % len(colors)]
-            art.create_polygon(x, y, x+60, y, x+60, y+20, x, y+20,
-                               fill=color, outline=theme.PAPER_TEXT)
-            art.create_polygon(x+60, y, x+72, y-9, x+72, y+11, x+60, y+20,
-                               fill=theme.shade(color), outline=theme.PAPER_TEXT)
-            art.create_polygon(x, y, x+12, y-9, x+72, y-9, x+60, y,
-                               fill=theme.lit(color), outline=theme.PAPER_TEXT)
-            for dx in (19, 43):
-                art.create_oval(x+dx-6, y-15, x+dx+6, y-7,
-                                fill=color, outline=theme.PAPER_TEXT)
+        count = 1 + round(page * (len(MODEL) - 1) / (len(PAGES) - 1))
+        draw_canvas(art, count)
 
     def render_language():
         render()
