@@ -1297,15 +1297,15 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                             fg=theme.PAPER_TEXT, font=F(T["lead"], True), justify="left")
     manual_label.pack(fill="x")
     autowrap(manual_label, manual_header)
-    manual_controls = tk.Frame(manual_header, bg=theme.PAPER)
+    manual_controls = tk.Frame(manual_header, bg=w.BG)
     manual_controls.pack(fill="x", pady=(8, 0))
     manual_toggle = w.PillButton(manual_controls, "Guided pages", lambda: toggle_manual(),
-                                 "plain", F(T["body"]), outer=theme.PAPER)
+                                 "plain", F(T["body"]), outer=w.BG)
     manual_toggle.pack(side="left")
     previous_step = w.PillButton(manual_controls, "Previous", lambda: move_manual(-1),
-                                 "plain", F(T["body"]), outer=theme.PAPER)
+                                 "plain", F(T["body"]), outer=w.BG)
     next_step = w.PillButton(manual_controls, "Next", lambda: move_manual(1),
-                             "accent", F(T["body"]), outer=theme.PAPER)
+                             "accent", F(T["body"]), outer=w.BG)
     manual_start = len(det.pack_slaves())
 
     heading(det, "Installer")
@@ -1900,6 +1900,8 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             return
         manual.guided = not manual.guided
         manual.page = 0
+        manual_toggle.text = "Show all controls" if manual.guided else "Guided pages"
+        manual_toggle.refit()
         if manual.guided:
             previous_step.pack(side="left", padx=8)
             next_step.pack(side="right")
@@ -2246,7 +2248,9 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         else:
             reason_var.set("\n".join(r for r in (reason, c_reason) if r))
         if not may_run(manual.page, manual.guided) and not busy["on"]:
-            reason = reason or "Review your instructions before running the installer."
+            if not reason:
+                reason = "Review your instructions before running the installer."
+                reason_var.set(reason)
         run_btn.state(["disabled"] if reason else ["!disabled"])
         refresh_manual()
         create_btn.state(["disabled"] if c_reason else ["!disabled"])
