@@ -23,15 +23,24 @@ def show_guide(root, language, on_finish, *, scale=1.0):
     win.title(tr(language, "title"))
     win.geometry("760x590")
     win.minsize(560, 490)
-    win.grab_set()
+    win.bind("<Map>", lambda event: win.grab_set() if event.widget is win else None)
     selected = tk.StringVar(win, value=language if language in LANGUAGES else "en")
     page = 0
     body_font = font.nametofont("TkDefaultFont", root=win).copy()
     body_font.configure(size=max(10, round(11 * scale)))
     heading_font = body_font.copy()
     heading_font.configure(size=round(18 * scale), weight="bold")
-    paper = tk.Frame(win, bg=theme.PAPER, padx=24, pady=16)
-    paper.pack(fill="both", expand=True, padx=12, pady=(12, 0))
+    sheet = tk.Frame(win, bg=theme.PAPER)
+    sheet.pack(fill="both", expand=True, padx=12, pady=(12, 0))
+    sheet_canvas = tk.Canvas(sheet, bg=theme.PAPER, highlightthickness=0)
+    sheet_scroll = tk.Scrollbar(sheet, orient="vertical", command=sheet_canvas.yview)
+    sheet_scroll.pack(side="right", fill="y")
+    sheet_canvas.pack(side="left", fill="both", expand=True)
+    sheet_canvas.configure(yscrollcommand=sheet_scroll.set)
+    paper = tk.Frame(sheet_canvas, bg=theme.PAPER, padx=24, pady=16)
+    sheet_window = sheet_canvas.create_window(0, 0, anchor="nw", window=paper)
+    sheet_canvas.bind("<Configure>", lambda event: sheet_canvas.itemconfigure(
+        sheet_window, width=event.width))
     controls = tk.Frame(win, bg=theme.BG, padx=12, pady=12)
     controls.pack(fill="x")
     counter = tk.Label(paper, bg=theme.PAPER, fg=theme.PAPER_MUTED, font=body_font)
@@ -52,6 +61,7 @@ def show_guide(root, language, on_finish, *, scale=1.0):
         width = max(140, event.width - 48)
         title.configure(wraplength=width)
         message.configure(wraplength=width)
+        sheet_canvas.configure(scrollregion=sheet_canvas.bbox("all"))
 
     paper.bind("<Configure>", resize)
 
@@ -63,6 +73,7 @@ def show_guide(root, language, on_finish, *, scale=1.0):
         nonlocal page
         page = next_page(page, direction)
         render()
+        sheet_canvas.yview_moveto(0)
 
     def button(text, callback, primary=False):
         return tk.Button(controls, text=text, command=callback, font=body_font,
@@ -86,7 +97,6 @@ def show_guide(root, language, on_finish, *, scale=1.0):
 
     def render_language():
         render()
-        advance.focus_set()
 
     def render():
         lang = selected.get()
@@ -95,9 +105,12 @@ def show_guide(root, language, on_finish, *, scale=1.0):
         key = PAGES[page]
         title.configure(text=tr(lang, "language" if page == 0 else key+".title"))
         message.configure(text=tr(lang, "language_note" if page == 0 else key+".body"))
-        for child in choices.winfo_children():
-            child.destroy()
         if page == 0:
+            if not choices.winfo_manager():
+                choices.pack(fill="x")
+        else:
+            choices.pack_forget()
+        if not choices.winfo_children():
             for code, name in LANGUAGES.items():
                 tk.Radiobutton(choices, text=name, value=code, variable=selected,
                                command=lambda: render_language(), font=body_font, bg=theme.PAPER,
