@@ -317,7 +317,8 @@ class Switch(tk.Canvas):
         """A 2x1 plate; a 1x1 brick sits at its left end when off and its right end when on."""
         self.delete("all")
         on = self.var.get()
-        base = mix(PANEL, LINE, 0.45)
+        paper = self.cget("bg") in theme.PAPER_SURFACES
+        base = theme.PAPER_BORDER if paper else mix(PANEL, LINE, 0.45)
         self.create_rectangle(0, 0, 46, 26, fill=base, outline="")
         self.create_rectangle(0, 0, 46, 2, fill=shade(PANEL), outline="")
         self.create_rectangle(0, 25, 46, 26, fill=LINE, outline="")
