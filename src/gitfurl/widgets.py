@@ -210,7 +210,9 @@ class PillButton(tk.Canvas):
 
     def _click(self, _e):
         if self._state == "normal" and self.command:
+            self.focus_set()
             self.command()
+        return "break"
 
     def state(self, spec):  # ttk-style: ["disabled"] / ["!disabled"]
         if "disabled" in spec:
@@ -256,6 +258,34 @@ class PillButton(tk.Canvas):
         ring = (FOCUS_RING_ON_ACCENT if self.style == "accent" and not dis else
                 theme.PAPER_FOCUS_RING if paper else FOCUS_RING)
         focus_ring(self, w, h, RADIUS, ring, top=top)
+
+
+class StepMarker(tk.Canvas):
+    """A non-interactive numbered brick; the adjacent page title gives the full step."""
+    def __init__(self, master, number, font):
+        super().__init__(master, height=30, width=42, bg=theme.PAPER,
+                         highlightthickness=0, takefocus=False)
+        self.number, self.font, self.phase = number, font, "upcoming"
+        self.bind("<Configure>", lambda _event: self.redraw())
+
+    def set_phase(self, phase):
+        self.phase = phase
+        self.redraw()
+
+    def redraw(self):
+        self.delete("all")
+        width = self.winfo_width()
+        if width <= 2:
+            return
+        fill = {"complete": theme.MINT_SAGE, "current": theme.SAND,
+                "upcoming": LINE}[self.phase]
+        ink = FG if self.phase == "upcoming" else BG
+        # Two studs, not a row of ornamental teeth; keep the number legible.
+        for x in (width * .30, width * .70):
+            self.create_rectangle(x-5, 1, x+5, 6, fill=fill, outline="")
+        brick(self, 1, 6, width-1, 29, fill, with_studs=False)
+        self.create_text(width/2, 17, text="✓" if self.phase == "complete" else self.number,
+                         fill=ink, font=self.font)
 
 
 class Switch(tk.Canvas):
