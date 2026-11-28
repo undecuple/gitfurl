@@ -76,6 +76,9 @@ class GuiNativeTests(unittest.TestCase):
     def test_declined(self):
         self.assertEqual(self.run_scenario("declined"), [])
 
+    def test_package_previews_follow_the_plan(self):
+        self.assertEqual(self.run_scenario("packages"), [])
+
     def test_destination(self):
         written = self.run_scenario("destination")
         self.assertEqual(len(written), 1, written)

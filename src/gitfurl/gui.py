@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import queue
 import shutil
+import stat
 import threading
 from dataclasses import replace
 from pathlib import Path
@@ -17,9 +18,10 @@ from gitfurl import __version__
 from gitfurl import activity
 from gitfurl import scan as scanmod
 from gitfurl.cleanup import MODES, perform_cleanup, plan_cleanup
+from gitfurl.detect import clean as describe_clean
 from gitfurl.detect import describe as describe_detection
 from gitfurl.detect import detect
-from gitfurl.doctor import run_doctor
+from gitfurl.doctor import dependency_previews, run_doctor
 from gitfurl.memlimit import availability as memory_availability
 from gitfurl.memlimit import describe as describe_memory
 from gitfurl.namelinks import plan_staging, propose_for, run_staged, staged_plan
@@ -53,6 +55,7 @@ from gitfurl import viewprefs
 from gitfurl.theme import FG, MUTED, RADIUS, SIDE, SPACE, TYPE  # noqa: F401
 
 APP_CLASS = "gitfurl"  # the window class; desktop entries use StartupWMClass=Gitfurl
+LOG_VIEW_BYTES = 512 << 10
 
 WARNING = (
     "A Wine prefix is not a sandbox: the installer can reach files your user can reach.\n"
@@ -70,6 +73,23 @@ def short_path(path: Path) -> str:
     home = str(Path.home())
     text = str(path)
     return "~" + text[len(home):] if text.startswith(home + "/") else text
+
+
+def read_log_tail(path: Path) -> str:
+    """Read a bounded window of a private run log and clean it for display."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    try:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                or info.st_mode & 0o077 or info.st_nlink != 1):
+            raise OSError("expected a private regular file")
+        start = max(0, info.st_size - LOG_VIEW_BYTES)
+        data = os.pread(fd, LOG_VIEW_BYTES, start)
+    finally:
+        os.close(fd)
+    text = data.decode("utf-8", errors="replace").rstrip("\n")
+    body = "\n".join(describe_clean(line.removesuffix("\r"), 2000) for line in text.split("\n"))
+    return f"(the first {start} bytes are not shown)\n{body}" if start else body
 
 
 def describe_environment(report: dict) -> str:
@@ -828,14 +848,17 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         pass
     from tkinter import font as tkfont
 
-    fonts: dict = {}  # one named font per (size, bold), so a text-size change reaches every widget
+    fonts: dict = {}  # named fonts update the widgets that already use them
 
-    def F(size=10, bold=False):
-        if (size, bold) not in fonts:
+    def F(size=10, bold=False, *, mono=False):
+        key = (size, bold, mono)
+        if key not in fonts:
             family, _s, weight = w.pick_font(root, size, bold)
-            fonts[(size, bold)] = tkfont.Font(root, family=family, weight=weight,
-                                              size=round(size * view["prefs"].scale))
-        return fonts[(size, bold)]
+            if mono:
+                family = "monospace"
+            fonts[key] = tkfont.Font(root, family=family, weight=weight,
+                                     size=round(size * view["prefs"].scale))
+        return fonts[key]
 
     SP, T = SPACE, TYPE
 
@@ -876,17 +899,18 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     nav_state = {"page": start}
     wine_path = {"value": None, "umu": None}
     extra_names: list[str] = ["default"]
-    report_cache = {"text": ""}
+    report_cache = {"text": "", "tools": {}}
     pages: dict[str, tk.Frame] = {}
     nav_items: dict[str, tk.Canvas] = {}
 
     def label(parent, text="", size=10, bold=False, fg=FG, bg=w.BG, **kw):
         return tk.Label(parent, text=text, bg=bg, fg=fg, font=F(size, bold), **kw)
 
-    def text_box(parent, height):
+    def text_box(parent, height, size=None):
         return tk.Text(parent, height=height, bg=w.BG, fg=FG, relief="sunken", bd=2, wrap="word",
                        highlightthickness=1, highlightbackground=w.LINE, state="disabled",
-                       font=("monospace", T["body"]), padx=10, pady=SP["sm"])
+                       font=F(T["body"] if size is None else size, mono=True),
+                       padx=10, pady=SP["sm"])
 
     def set_text(box, value):
         box.configure(state="normal")
@@ -1621,31 +1645,53 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                               "buttons": buttons, "copy": copy, "done": done_var}
         return win
 
-    def open_log(path):
-        """The run's own log, read-only: its last 512 KiB, never through a link."""
-        if path is None:
-            show_report("Full log", "This run has no log of its own: it ended before Setup or "
-                        "the unpack started. Its timeline says why.")
-            return
-        try:
-            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
-            with os.fdopen(fd, "rb") as fh:
-                size = os.fstat(fh.fileno()).st_size
-                fh.seek(max(0, size - (512 << 10)))
-                data = fh.read(512 << 10)
-            body = "\n".join(describe_clean(ln, 2000) for ln in
-                             data.decode("utf-8", errors="replace").splitlines())
-            if size > len(data):
-                body = f"(the first {size - len(data)} bytes are not shown)\n" + body
-        except OSError as exc:
-            body = f"The log could not be read ({exc.strerror or exc}): {path}"
-        show_report(f"Log: {Path(path).name}", body)
+    def open_log(path=None, timeline=None):
+        """Show one run's log on request. Scroll back to pause its live updates."""
+        win = tk.Toplevel(root)
+        win.title("Run log")
+        win.configure(bg=w.BG)
+        note = label(win, "Local output may include your user name and paths. "
+                     "Scroll back to pause updates.", T["caption"], fg=w.MUTED)
+        note.pack(anchor="w", padx=12, pady=(12, 0))
+        frame, box = timeline_text(win, 22)
+        frame.pack(fill="both", expand=True, padx=12, pady=12)
+        shown = timer = None
 
-    from gitfurl.detect import clean as describe_clean
+        def refresh():
+            nonlocal shown, timer
+            timer = None
+            following = shown is None or box.yview()[1] == 1.0
+            active = timeline is not None and not timeline.ended
+            if following:
+                log = timeline.log_path if timeline is not None else path
+                if log is None:
+                    body = ("Waiting for this run to open its log…" if active else
+                            "No log for this run. See the timeline for details.")
+                else:
+                    try:
+                        body = read_log_tail(log) or "Waiting for log output…"
+                    except OSError as exc:
+                        body = f"The log could not be read ({exc.strerror or exc})."
+                if body != shown:
+                    set_text(box, body)
+                    box.see("end")
+                    shown = body
+            if active or (timeline is not None and not following):
+                timer = win.after(1000, refresh)
+
+        def cancel_refresh(event):
+            if event.widget is win and timer is not None:
+                win.after_cancel(timer)
+
+        win.bind("<Destroy>", cancel_refresh)
+        refresh()
+
+    def open_current_log():
+        open_log(timeline=None if tl_state.get("preview") else tl_state["tl"])
 
     # The buttons sit in the heading row, a plain frame: a card far down the page is drawn
     # (and its buttons mapped) only once it has been on screen, and Tab must reach them.
-    # They are made in screen order (Copy, Open full log, Hide) so Tab follows the screen.
+    # They are made in screen order (Copy, Open run log, Hide) so Tab follows the screen.
     tl_top = tk.Frame(det, bg=w.BG)
     tl_top.pack(fill="x", pady=(SP["lg"], SP["sm"] - 2))
     label(tl_top, "TIMELINE", T["caption"], True, w.MUTED).pack(side="left", padx=SP["xs"])
@@ -1658,9 +1704,8 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     tl_report_save = w.PillButton(tl_top, "Save…",
                                   lambda: open_support_report(current_run_file()), "plain",
                                   F(T["caption"]), pad=(SP["md"], 4))
-    tl_log = w.PillButton(tl_top, "Open full log",
-                          lambda: open_log(tl_state["tl"].log_path if tl_state["tl"] else None),
-                          "plain", F(T["caption"]), pad=(SP["md"], 4))
+    tl_log = w.PillButton(tl_top, "Open run log", open_current_log, "plain", F(T["caption"]),
+                          pad=(SP["md"], 4))
     tl_toggle = w.PillButton(tl_top, "Hide", lambda: timeline_show(not tl_state["open"]),
                              "ghost", F(T["caption"]), pad=(SP["sm"], 2))
     tl_toggle.pack(side="right", padx=(SP["sm"], 0))
@@ -1777,7 +1822,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                            "plain", F(T["caption"]), pad=(SP["md"], 4))
         rep_save = w.PillButton(top_row, "Save…", lambda: open_support_report(path),
                                 "plain", F(T["caption"]), pad=(SP["md"], 4))
-        w.PillButton(top_row, "Open full log", lambda: open_log(log), "plain", F(T["caption"]),
+        w.PillButton(top_row, "Open run log", lambda: open_log(log), "plain", F(T["caption"]),
                      pad=(SP["md"], 4)).pack(side="right", padx=(SP["sm"], 0))
         rep_save.pack(side="right", padx=(SP["sm"], 0))
         rep.pack(side="right", padx=(SP["sm"], 0))
@@ -1854,7 +1899,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         old = view["prefs"]
         new = view["prefs"] = replace(old, **changes)
         if new.text_size != old.text_size:
-            for (size, _bold), font in fonts.items():
+            for (size, _bold, _mono), font in fonts.items():
                 font.configure(size=round(size * new.scale))
             for wd in walk_widgets(root):
                 if isinstance(wd, w.PillButton):
@@ -1899,8 +1944,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         win = tk.Toplevel(root)
         win.title(title)
         win.configure(bg=w.BG)
-        box = text_box(win, min(24, body.count("\n") + 2))
-        box.configure(font=("monospace", round(10 * view["prefs"].scale)))
+        box = text_box(win, min(24, body.count("\n") + 2), size=10)
         box.pack(fill="both", expand=True, padx=12, pady=12)
         set_text(box, body)
 
@@ -1908,9 +1952,9 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         show("details")
         browse()
 
-    menubar = tk.Menu(root, tearoff=0, bg=SIDE, fg=FG, activebackground=w.LINE,
+    menubar = tk.Menu(root, tearoff=0, bg=SIDE, fg=FG, activebackground=w.LINE, font=F(T["body"]),
                       activeforeground=FG, relief="flat", bd=0)
-    menu_style = dict(tearoff=0, bg=w.PANEL, fg=FG, activebackground=w.LINE,
+    menu_style = dict(tearoff=0, bg=w.PANEL, fg=FG, activebackground=w.LINE, font=F(T["body"]),
                       activeforeground=FG, selectcolor=w.ORANGE, relief="flat", bd=1)
     file_menu = tk.Menu(menubar, **menu_style)
     file_menu.add_command(label="Choose installer...", accelerator="Ctrl+O",
@@ -2050,13 +2094,12 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         except Exception as exc:  # noqa: BLE001 - shown in the checklist; nothing runs
             native, preview_error = None, f"The plan could not be made: {exc}"
         if preview_error is not None:
-            set_text(plan_box, preview_error)
+            preview = preview_error
             rows = plan_checklist(installer_problem(installer_var.get()), prefix_error, exists,
                                   create_var.get(), runtime, bool(tool), preview_error,
                                   as_root=running_as_root())
         elif native is not None:
-            set_text(plan_box, "\n".join([window_words(ln) for ln in plan.describe()]
-                                         + mem_lines))
+            preview = "\n".join([window_words(ln) for ln in plan.describe()] + mem_lines)
             plan_stops = [s for s in stops if s.kind not in ("no_prefix", "no_wine")]
             needs_wine = not exists and create_var.get()
             rows = plan_checklist(installer_problem(installer_var.get()), prefix_error, exists,
@@ -2074,7 +2117,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                                       unattended_var.get(), wine_addons=addons_var.get(),
                                       link_names=link_var.get(),
                                       choices=choices_panel.picked())
-            set_text(plan_box, text or (err or ""))
+            preview = text or (err or "")
             rows = plan_checklist(installer_problem(installer_var.get()), prefix_error, exists,
                                   create_var.get(), runtime, bool(tool), err,
                                   memory_limit_problem(memory_var.get()), as_root=running_as_root())
@@ -2084,6 +2127,15 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             _d, routed, _e = current_route() if prefix_error is None else (None, None, None)
         except Exception:  # noqa: BLE001 - only the Destination row's note depends on it
             routed = None
+        needs_wine = routed is not None and (
+            (routed.route == "native" and not exists and create_var.get())
+            or (routed.route == "wine" and runtime == "wine")
+        )
+        if needs_wine and preview_error is None:
+            packages = dependency_previews(report_cache["tools"], only={"wine"})
+            if packages:
+                preview += f"\n\nPreview the Wine package\n  {packages[0][1]}"
+        set_text(plan_box, preview)
         refresh_dest(routed is None or routed.route == "native",
                      prefix_error is None and exists)
         for key, (frame, mark, msg) in check_rows.items():
@@ -2201,6 +2253,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
 
     def refresh_env():
         report = run_doctor()
+        report_cache["tools"] = report
         wine_path["value"] = shutil.which("wine")
         wine_path["umu"] = shutil.which("umu-run")
         wine_path["version"] = report["wine"].version if not report["wine"].problem else None
@@ -2218,6 +2271,18 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         r.pack(fill="x", pady=3)
         label(r, "Platform", T["body"], False, FG, w.PANEL).pack(side="left")
         label(r, report["platform"], T["body"], False, w.MUTED, w.PANEL).pack(side="right")
+        previews = dependency_previews(report)
+        if previews:
+            lines = ["Package previews (commands for your terminal):"]
+            lines.extend(f"{purpose}:\n  {command}" for purpose, command in previews)
+            hint_row = tk.Frame(env_rows, bg=w.PANEL)
+            hint_row.pack(fill="x", pady=(8, 0))
+            hints = label(
+                hint_row, "\n".join(lines),
+                T["body"], False, w.MUTED, w.PANEL, justify="left",
+            )
+            hints.pack(fill="x")
+            autowrap(hints, hint_row)
         report_cache["text"] = describe_environment(report)
         refresh_scan()
         refresh_plan()

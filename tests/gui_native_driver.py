@@ -9,20 +9,24 @@ a temporary folder.
 """
 from __future__ import annotations
 
+import os
 import sys
 import threading
+import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox
+from unittest import mock
 
-from gui_stop_driver import button, label_texts, pump, settle
+from gui_stop_driver import button, label_texts, pump, settle, walk
 
-from gitfurl import gui, route
+from gitfurl import activity, doctor, gui, route
 from gitfurl.extract import ExtractResult
 
 dialogs: list[str] = []
 errors: list[str] = []
 answers: dict[str, object] = {}
 started = threading.Event()
+activity_displayed = threading.Event()
 
 
 messages: list[str] = []
@@ -59,7 +63,15 @@ def scenario(root, ui, name):
         ui["run_clicked"]()
         assert dialogs[-1] == "Unpack this installer?", dialogs
         assert "route: native (chosen by gitfurl)" in messages[-1]
+        try:
+            pump(root, lambda: "native unpack: data block" in texts(), "live activity")
+            assert "in NAME-01.bin" in texts() and "archive read:" in texts()
+            assert ui["busy"]["on"]
+            check_live_log(root, ui)
+        finally:
+            activity_displayed.set()
         pump(root, lambda: "Unpacked (Setup was not run)." in texts(), "the unpack", 30)
+        assert "native unpack: finished" in texts()
         assert "Local log:" in texts()
         assert not ui["busy"]["on"]
         # after the unpack: shown as done, not as a problem; no stale percentage
@@ -115,9 +127,106 @@ def scenario(root, ui, name):
         assert not ui["busy"]["on"] and not started.is_set()
     elif name == "destination":
         check_destination(root, ui, plan_text, texts)
+    elif name == "packages":
+        command = "apt-get --simulate install wine"
+        assert command not in plan_text()
+        ui["prefix_var"].set("fresh")
+        ui["refresh_plan"]()
+        assert command in plan_text(), plan_text()
+        ui["create_var"].set(False)
+        assert command not in plan_text(), plan_text()
+        ui["prefix_var"].set("default")
+        ui["setup_var"].set(True)
+        ui["refresh_plan"]()
+        assert command in plan_text(), plan_text()
+        assert "install bubblewrap" not in plan_text()
+        assert "install clamav" not in plan_text()
+        button(root, "proton")._click(None)
+        assert command not in plan_text(), plan_text()
+        assert "install umu-launcher" not in plan_text()
+        assert not ui["busy"]["on"] and not dialogs
     else:
         raise AssertionError(f"unknown scenario {name}")
     assert not errors, errors
+
+
+def check_live_log(root, ui):
+    win = show_log(root)
+    box = next(child for child in walk(win) if isinstance(child, tk.Text))
+    read = lambda: box.get("1.0", "end")  # noqa: E731
+    assert "route: native" in read() and box.cget("state") == "disabled"
+
+    timeline = ui["timeline"]["tl"]
+    log = timeline.log_path
+    fake = log.with_name("preview-fixture.txt")
+    try:
+        with fake.open("w", encoding="utf-8") as out:
+            fake.chmod(0o600)
+            out.write("synthetic log line\n" * 1600)
+            out.flush()
+            timeline.log_path = fake
+            pump(root, lambda: "synthetic log line" in read(), "the log to follow output")
+            box.yview_scroll(-1, "units")
+            position = box.yview()
+            assert 0.999 < position[1] < 1.0, position
+            before = read()
+            out.write("latest output \x1b\u2028\n")
+            out.flush()
+            tick = threading.Event()
+            root.after(1100, tick.set)
+            pump(root, tick.is_set, "a paused log refresh")
+            assert read() == before and box.yview() == position
+            box.see("end")
+            pump(root, lambda: "latest output ??" in read(), "the log to resume following")
+    finally:
+        timeline.log_path = log
+        win.destroy()
+
+
+def show_log(root):
+    button(root, "Open run log")._click(None)
+    settle(root)
+    return next(child for child in root.winfo_children()
+                if isinstance(child, tk.Toplevel) and child.title() == "Run log")
+
+
+def check_window_text_sizes(root, ui):
+    def size(widget):
+        return int(root.tk.call("font", "configure", widget.cget("font"), "-size"))
+
+    def heading(name):
+        return next(child for child in walk(root)
+                    if isinstance(child, tk.Label) and child.cget("text") == name
+                    and child.winfo_ismapped())
+
+    def samples():
+        ui["show"]("library")
+        settle(root)
+        library = size(heading("Library"))
+        ui["show"]("settings")
+        settle(root)
+        settings = size(heading("Settings"))
+        ui["show"]("details")
+        settle(root)
+        return library, settings, size(ui["plan_box"]), size(ui["menus"]["file"]), size(help_box)
+
+    os.environ["XDG_CURRENT_DESKTOP"] = "niri"
+    ui["menus"]["help"].invoke(0)
+    settle(root)
+    help_win = next(child for child in root.winfo_children()
+                    if isinstance(child, tk.Toplevel) and child.title() == "Keys")
+    help_box = next(child for child in walk(help_win) if isinstance(child, tk.Text))
+    assert "Mod+Shift+F" in help_box.get("1.0", "end")
+    normal = samples()
+    ui["menus"]["view"].invoke(2)  # Larger text
+    larger = samples()
+    assert all(a > b for a, b in zip(larger, normal, strict=True)), (larger, normal)
+    help_win.destroy()
+    root.focus_force()
+    root.update()
+    root.event_generate("<Control-0>")
+    settle(root)
+    assert size(ui["plan_box"]) == normal[2]
 
 
 def check_destination(root, ui, plan_text, texts):
@@ -242,6 +351,15 @@ def main() -> int:
     if name == "stop":
         real = route.perform_native
         route.perform_native = lambda *a, **kw: real(*a, run=waiting_run, **kw)
+    if name == "unpack":
+        begin_block = activity.Activity.begin_block
+
+        def pause_for_activity(record, *args, **kwargs):
+            begin_block(record, *args, **kwargs)
+            # Keep the real decoder's first block visible for a Tk timer tick.
+            assert activity_displayed.wait(20), "Activity never showed the current block"
+
+        activity.Activity.begin_block = pause_for_activity
     messagebox.askyesno = ask
     messagebox.showerror = lambda title, msg, **_k: errors.append(f"{title}: {msg}")
     filedialog.askopenfilename = lambda **_k: installer
@@ -249,13 +367,38 @@ def main() -> int:
 
     def driver(root, ui):
         root.update()
+        if name == "unpack":
+            check_window_text_sizes(root, ui)
+            win = show_log(root)
+            box = next(child for child in walk(win) if isinstance(child, tk.Text))
+            assert "No log for this run" in box.get("1.0", "end")
+            win.destroy()
         button(root, "Browse...")._click(None)
         root.update()
         scenario(root, ui, name)  # an exception here is reported by gui.main's driver hook
         result["ok"] = True
         root.destroy()
 
-    gui.main(start="details", driver=driver)
+    if name == "packages":
+        missing = doctor.ToolReport("missing", None, None, "not found on PATH")
+        report = dict.fromkeys(("wine", "bwrap", "umu", "innoextract", "clamscan"), missing)
+        report["platform"] = "Linux test"
+        actual_which = doctor.shutil.which
+
+        def which(tool, **kwargs):
+            if tool == "apt-get":
+                return "/fixture/apt-get"
+            if tool == "wine":
+                return None
+            return actual_which(tool, **kwargs)
+
+        with mock.patch.object(gui, "run_doctor", return_value=report), \
+                mock.patch.object(doctor.shutil, "which", side_effect=which), \
+                mock.patch.object(doctor.platform, "freedesktop_os_release",
+                                  return_value={"ID": "debian"}):
+            gui.main(start="details", driver=driver)
+    else:
+        gui.main(start="details", driver=driver)
     assert result.get("ok"), "scenario did not finish"
     print("OK", name)
     return 0

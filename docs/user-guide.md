@@ -73,6 +73,10 @@ Modes:
 
 If you prefer to do it by hand: download the program and `SHA256SUMS` from the release page, run `sha256sum -c SHA256SUMS` in that folder, `chmod +x` the program and put it on your PATH.
 
+On Debian and Ubuntu, the Environment card and `gitfurl cli doctor` show APT previews for missing tools when APT is available. For example, you can review what Wine would need with `apt-get --simulate install wine`. The app only displays the commands. See the [APT manual](https://manpages.debian.org/trixie/apt/apt-get.8.en.html) for what a simulation shows.
+
+If the selected route needs Wine and Wine is missing, the Plan box shows the APT simulation. A native unpack into an existing prefix does not need Wine.
+
 ## Start the app
     python -m gitfurl
 
@@ -182,6 +186,8 @@ Under Progress, the Timeline card lists what each step of the run did and why, o
     10:25:05  Unpacked (Setup was not run). — Extraction finished: ...
 
 The prefix creation and Setup starting lines also say that Wine's menu builder is off. On the Setup route it lists the prefix creation, Setup starting, its progress (one line that updates), each window that opens, quiet periods, a crash, Stop and the exit status. **Copy** puts the lines on the clipboard; **Copy support report** and **Save…** show a scrubbed report of the run first (see "Getting help: a support report"); **Open full log** shows the end of the run's log. **Hide** folds the card. In the Library, a prefix with a saved timeline has **Last run**, which opens its latest timeline read-only.
+
+In the source checkout, **Open run log** follows the current run while the log window is open. It shows up to the last 512 KiB of the local log. Scroll up to pause updates and return to the bottom to resume. The log can include your user name and paths. Use a scrubbed report when sharing the result.
 
 The timeline is saved next to the log as `<prefix>-<stamp>.timeline.txt` (readable only by you), line by line as the run goes, so a crash leaves what was written. A line that is still changing (progress) is written when it stops changing. It is saved only after you approve, and only when the run did something (a run stopped by the scan before anything was created writes none). At most 2,000 lines are kept, each text is cut at 300 characters, and window titles and file names show only their printable characters. Command line: `gitfurl cli log PREFIX` prints a prefix's latest timeline, `gitfurl cli log --all` lists every one kept, and `install --timeline` prints the lines as they come.
 
