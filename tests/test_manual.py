@@ -6,6 +6,8 @@ def test_navigation_guards():
     assert len(STEPS) == 5
     assert not can_advance(0, False, False)
     assert can_advance(0, True, False)
+    assert not can_advance(1, True, False, space_ok=False)
+    assert can_advance(1, True, False, space_ok=True)
     assert can_advance(2, True, False)
     assert not can_advance(3, True, False)
     assert not can_advance(1, True, True)
