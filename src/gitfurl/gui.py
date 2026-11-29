@@ -1018,7 +1018,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             on = nav_state["page"] == key or (key == "library" and nav_state["page"] == "details")
             if on:
                 w.brick(c, 0, top, width, 38 + top, w.LINE)
-            w.top_brick(c, 12, top + 12, 14, w.ORANGE if on else w.LINE)
+            w.top_brick(c, 12, top + 12, 14, theme.WORKSHOP_BLUE if on else w.LINE)
             c.create_text(36, top + 18, text=text, anchor="w", fill=FG if on else w.MUTED,
                           font=F(T["body"], on))
             w.focus_ring(c, width, 38 + top, RADIUS, top=top)
@@ -1384,7 +1384,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
 
             def paint():
                 for key, b in buttons.items():
-                    b.style = "accent" if var.get() == key else "plain"
+                    b.style = "selected" if var.get() == key else "plain"
                     b._draw()
 
             var.trace_add("write", lambda *_: paint() if f.winfo_exists() else None)

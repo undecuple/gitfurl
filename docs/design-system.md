@@ -8,11 +8,26 @@ installation safety take precedence over decoration.
 
 ## Palette
 
+The approved pamphlet redesign uses the saturated Workshop palette in actual
+controls, not only artwork. Primary actions and the current numbered step use
+yellow (#FACC30), with charcoal labels and a visible boundary. Hover uses
+#FFE06B. Selected options use pale blue (#E4F2F6) with dark blue (#00678F)
+text and outline; the active navigation marker uses #158FC2. Keep existing
+warning, success and error roles separate. The existing brick-built g icon
+retains its original colours. Do not substitute artwork colours for status.
+
+Prefer installed Exo 2 for headings and Open Sans for body and controls,
+followed by Noto Sans, Roboto and readable system fallbacks. The initial
+implementation selects installed fonts only. Bundling pinned upstream font
+files with their licences, private registration, and matching repository
+artwork is a separate task; never download fonts at application runtime.
+
+
 | Role | Colour |
 |---|---|
 | Application shell | #222B29 |
 | Secondary surface | #303C37 |
-| Primary action | #E9A66C |
+| Primary action | #FACC30 |
 | Completed step | #A4D7C2 |
 | Text on dark surfaces | #FAF2E5 |
 | Errors and warnings | #F3A49A |
@@ -20,10 +35,10 @@ installation safety take precedence over decoration.
 | Paper text | #37483F |
 | Secondary paper text | #646C60 |
 | Paper border | #D6CBB8 |
-| Active step | #F2C58A |
+| Active step | #FACC30 |
 
 Use shared tokens in theme.py. Supporting dark borders, hover and disabled fills
-are implementation colours. Charcoal labels on apricot and sand buttons are
+are implementation colours. Charcoal labels on yellow primary buttons are
 mandatory for contrast. Normal text must reach 4.5:1 and meaningful non-text
 indicators 3:1. Paper borders are decorative; do not rely solely on colour.
 
@@ -135,8 +150,9 @@ illustrations supplement, not replace, task text or actual run measurements.
 | brick mint | #83C5A5 |
 | lavender | #B5A0D9 |
 
-These colors are for construction art only; keep the approved cream, charcoal,
-apricot action and semantic success/warning/error roles unchanged. The manual
+The legacy illustration palette above remains until the shared assembly model
+is replaced. Cream and charcoal remain the foundation; the new yellow and
+blue control roles are distinct from semantic success/warning/error roles. The manual
 shows a baseplate, foundation, walls/windows, roof and a finished workshop.
 Tutorial illustrations are instructional, not run status. Native output fills
 actual model pieces, reserving the last piece and lit windows for a successful

@@ -43,11 +43,7 @@ _FAMILIES: set[str] = set()
 def pick_font(root, size=10, bold=False):
     if not _FAMILIES:
         _FAMILIES.update(tkfont.families(root))
-    have = _FAMILIES
-    for fam in ("Exo 2", "Adwaita Sans", "Cantarell", "Inter", "DejaVu Sans", "Noto Sans"):
-        if fam in have:
-            return (fam, size, "bold" if bold else "normal")
-    return ("sans-serif", size, "bold" if bold else "normal")
+    return (theme.preferred_font(_FAMILIES, size, bold), size, "bold" if bold else "normal")
 
 
 def rounded(canvas, x0, y0, x1, y1, r, **kw):
@@ -169,7 +165,7 @@ class RoundCard(tk.Canvas):
 
 
 class PillButton(tk.Canvas):
-    """style: accent (orange pill), plain (rounded), ghost (text only)."""
+    """Styles: primary accent, selected option, plain and ghost."""
 
     def __init__(self, master, text, command, style="plain", font=None, outer=BG, pad=(16, 8)):
         if outer == BG and master.cget("bg") in theme.PAPER_SURFACES:
@@ -233,7 +229,7 @@ class PillButton(tk.Canvas):
         top = self._top
         dis = self._state == "disabled"
         paper = self._outer in theme.PAPER_SURFACES
-        if paper and self.style != "accent":
+        if paper and self.style not in ("accent", "selected"):
             fg = theme.PAPER_MUTED if dis else theme.PAPER_TEXT
             if self.style == "plain" or self._hover:
                 fill = theme.PAPER_HOVER if self._hover and not dis else theme.PAPER_SURFACE
@@ -241,9 +237,18 @@ class PillButton(tk.Canvas):
                 rounded(self, 1, top + 1, w - 1, h - 1, RADIUS, fill="",
                         outline=theme.PAPER_BORDER)
         elif self.style == "accent":
-            fill = DISABLED_ACCENT if dis else (AMBER if self._hover else ORANGE)
+            fill = DISABLED_ACCENT if dis else (
+                theme.PRIMARY_HOVER if self._hover else theme.PRIMARY_ACTION)
             fg = MUTED if dis else BG
             brick(self, 0, top, w, h, fill)
+            rounded(self, 1, top + 1, w - 1, h - 1, RADIUS, fill="", outline=BG)
+        elif self.style == "selected":
+            fill = DISABLED_ACCENT if dis else theme.WORKSHOP_STAGE
+            fg = MUTED if dis else theme.SELECTION_INK
+            brick(self, 0, top, w, h, fill)
+            if not dis:
+                rounded(self, 1, top + 1, w - 1, h - 1, RADIUS, fill="",
+                        outline=theme.SELECTION_INK, width=2)
         elif self.style == "plain":
             fill = DISABLED_FILL if dis else (HOVER if self._hover else LINE)
             fg = MUTED if dis else FG
@@ -254,8 +259,8 @@ class PillButton(tk.Canvas):
                 brick(self, 0, top, w, h, HOVER, with_studs=False)
         # centred on the brick's face, above its shaded bottom edge
         self.create_text(w / 2, top + (h - top - 2) / 2, text=self.text, fill=fg, font=self._font)
-        # white on the orange brick (an orange ring would vanish there), orange elsewhere
-        ring = (FOCUS_RING_ON_ACCENT if self.style == "accent" and not dis else
+        # Dark focus on the light primary/selected bricks, standard focus elsewhere.
+        ring = (FOCUS_RING_ON_ACCENT if self.style in ("accent", "selected") and not dis else
                 theme.PAPER_FOCUS_RING if paper else FOCUS_RING)
         focus_ring(self, w, h, RADIUS, ring, top=top)
 
@@ -277,7 +282,7 @@ class StepMarker(tk.Canvas):
         width = self.winfo_width()
         if width <= 2:
             return
-        fill = {"complete": theme.MINT_SAGE, "current": theme.SAND,
+        fill = {"complete": theme.MINT_SAGE, "current": theme.PRIMARY_ACTION,
                 "upcoming": LINE}[self.phase]
         ink = FG if self.phase == "upcoming" else BG
         # Two studs, not a row of ornamental teeth; keep the number legible.
@@ -324,7 +329,8 @@ class Switch(tk.Canvas):
         self.create_rectangle(0, 25, 46, 26, fill=LINE, outline="")
         for cx in (12, 34):
             self.create_oval(cx - 4, 9, cx + 4, 17, fill=shade(base), outline="")
-        knob = ORANGE if on else (FG if self.enabled else MUTED)
+        knob = (theme.SELECTION_INK if paper else theme.WORKSHOP_BLUE) if on else (
+            FG if self.enabled else MUTED)
         top_brick(self, 24 if on else 2, 3, 20, knob)
         focus_ring(self, 46, 26, RADIUS, theme.PAPER_FOCUS_RING
                    if self.cget("bg") in theme.PAPER_SURFACES else FOCUS_RING)
