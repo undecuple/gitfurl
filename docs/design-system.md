@@ -8,11 +8,28 @@ installation safety take precedence over decoration.
 
 ## Palette
 
+The approved pamphlet redesign uses the saturated Workshop palette in actual
+controls, not only artwork. Primary actions and the current numbered step use
+yellow (#FACC30), with charcoal labels and a visible boundary. Hover uses
+#FFE06B. Selected options use pale blue (#E4F2F6) with dark blue (#00678F)
+text and outline; the active navigation marker uses #158FC2. Keep existing
+warning, success and error roles separate. The existing brick-built g icon
+retains its original colours. Do not substitute artwork colours for status.
+
+Prefer installed Exo 2 for headings and Open Sans for body and controls,
+followed by Noto Sans, Roboto and readable system fallbacks. The application packages original Exo 2, Open Sans and Press Start 2P
+files with their upstream OFL notices and registers them process-locally on
+Linux before Tk starts. Use Press Start 2P only for numbered brick markers,
+not paragraphs or critical instructions. Noto Sans and Roboto are installed
+fallbacks. Never download or install fonts system-wide at runtime. Verify
+font resolution and variable-font weights on the actual release bundle.
+
+
 | Role | Colour |
 |---|---|
 | Application shell | #222B29 |
 | Secondary surface | #303C37 |
-| Primary action | #E9A66C |
+| Primary action | #FACC30 |
 | Completed step | #A4D7C2 |
 | Text on dark surfaces | #FAF2E5 |
 | Errors and warnings | #F3A49A |
@@ -20,10 +37,10 @@ installation safety take precedence over decoration.
 | Paper text | #37483F |
 | Secondary paper text | #646C60 |
 | Paper border | #D6CBB8 |
-| Active step | #F2C58A |
+| Active step | #FACC30 |
 
 Use shared tokens in theme.py. Supporting dark borders, hover and disabled fills
-are implementation colours. Charcoal labels on apricot and sand buttons are
+are implementation colours. Charcoal labels on yellow primary buttons are
 mandatory for contrast. Normal text must reach 4.5:1 and meaningful non-text
 indicators 3:1. Paper borders are decorative; do not rely solely on colour.
 
@@ -59,10 +76,23 @@ change. Next must never execute an installer. Compact and advanced interfaces
 must use the same planning and approval logic.
 
 ## Motion
-Target a right-to-left forward turn and left-to-right backward turn with subtle
-paper shadows (150–250 ms). Schedule using Tk after(), not blocking loops or
-sleep. Cancel callbacks when destroyed or interrupted. Reduced motion skips
-decorative transitions. Never delay Stop or obscure warnings.
+Guided pages use a two-leaf spread at widths that leave sufficient room for
+the real installer controls: illustration and instruction on the left, controls
+on the right, a stationary shaded central gutter, and fixed action bars.
+At narrow widths use a readable single-page layout rather than clipping controls.
+The current split threshold is 1040 pixels of workspace. Compact mode remains
+the original single-page controls.
+
+Drag the lower right corner left to advance and the lower left corner right
+to return. Release after 45% of the leaf width to commit, otherwise snap back.
+The exact same navigation guards apply to dragging, keyboard and buttons;
+no gesture may approve or start an installer. Rotate the paper leaf around
+the fixed hinge in wide mode; draw the paper face and shaded curl with Tk
+vectors, not screenshots of live controls. A drag does not change live
+controls until navigation is validated. Schedule using Tk after(), not blocking
+loops or sleep. Reduced motion skips decorative transitions. Never delay Stop
+or obscure warnings. The current renderer approximates the leaf projection;
+the printed mockup is the visual target, not a claim of physical paper simulation.
 
 ## First run and localization
 Start with English, Español and Русский selection. Persist selected language and
@@ -118,27 +148,41 @@ The running page keeps Stop available. A build space must satisfy the existing
 prefix and runtime checklist before advancing. Installer choices that cannot
 be honoured by the route are informational, not editable.
 
-The shared model is the Gitfurl Workshop: a small house with a foundation,
-colorful walls, blue windows, lavender door, stepped coral roof and chimney.
-Use its projection, lighting and stud geometry throughout. The brick-built g
-remains the application icon; the workshop is the illustration, not the logo. The
-illustrations supplement, not replace, task text or actual run measurements.
+The application uses an abstract installer console, not a house: studded base,
+side rails, runtime and option pieces, and a printed terminal brick. All parts
+occupy integer stud pitches and plate-height layers, with full support below
+each elevated part. Repository branding uses the same validated assembly model. Use shared
+projection, lighting and stud geometry; retain
+the original brick-built g icon. Illustrations supplement, not replace, task
+text or actual run measurements.
 
 ## Workshop palette and stages
 
 | Decorative brick | Colour |
 |---|---|
-| tangerine | #F4A261 |
-| sunshine | #F6CF57 |
-| brick coral | #E77C73 |
-| sky blue | #79ADD9 |
-| brick mint | #83C5A5 |
-| lavender | #B5A0D9 |
+| red | #E23839 |
+| yellow | #FACC30 |
+| blue | #158FC2 |
+| orange | #F65A1D |
+| lime | #9BC837 |
 
-These colors are for construction art only; keep the approved cream, charcoal,
-apricot action and semantic success/warning/error roles unchanged. The manual
-shows a baseplate, foundation, walls/windows, roof and a finished workshop.
-Tutorial illustrations are instructional, not run status. Native output fills
-actual model pieces, reserving the last piece and lit windows for a successful
-run; unknown progress stays indeterminate. Failed or cancelled runs never light
-the windows. Branding may show the complete workshop as an illustration.
+The original muted palette is retained for the unchanged icon and legacy
+control roles, not assembly illustrations.
+Application diagrams use the saturated Workshop colours on a pale-blue stage.
+The manual shows the baseplate, runtime supports, option pieces, review assembly
+and terminal. Tutorial illustrations are instructional, not run status. Native
+output fills actual model pieces, reserving the last piece and bright terminal
+for a successful run; unknown progress stays indeterminate. Failed or cancelled
+runs never show a completed assembly. Exploded placement diagrams and the
+parts inventory are the next illustration stage.
+
+## Deterministic art and Project Facts
+
+All project artwork uses explicit Python/vector source and fixed layout data,
+not diffusion, randomness or externally hosted art. The app, banner, social
+cover and numbered Project Facts pamphlet share the same stud-grid assembly.
+Verify generated SVG bytes and aliases with the canonical generator's
+`--check` mode. Raster exports require pinned renderer versions and the
+bundled upstream fonts; compare repeated exports before publishing. Preserve
+the original icon and the factual safety statements. Browser text fallback
+can affect rendering even when vector source bytes match.

@@ -2,9 +2,9 @@
 from __future__ import annotations
 
 from gitfurl import theme
-from gitfurl.brick_art import MODEL, draw_canvas
+from gitfurl.brick_art import APP_MODEL, draw_canvas
 
-BRICKS = len(MODEL)
+BRICKS = len(APP_MODEL)
 LABELS = {
     "idle": "Ready to build",
     "working": "Working — total installation progress is unknown",
@@ -28,7 +28,7 @@ class BuildProgress:
         import tkinter as tk
 
         self.frame = tk.Frame(parent, bg=theme.PAPER, padx=12, pady=10)
-        self.canvas = tk.Canvas(self.frame, bg=theme.PAPER, height=200,
+        self.canvas = tk.Canvas(self.frame, bg=theme.WORKSHOP_STAGE, height=200,
                                 highlightthickness=0)
         self.canvas.pack(fill="x")
         self.label = tk.Label(self.frame, bg=theme.PAPER, fg=theme.PAPER_TEXT,

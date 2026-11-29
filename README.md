@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/banner.svg" alt="gitfurl — your installer, your build; animated workshop construction" width="660">
+  <img src="assets/banner.svg" alt="gitfurl — your installer, your build; animated installer console assembly" width="660">
 </p>
 
 <h1 align="center">gitfurl</h1>
@@ -28,7 +28,7 @@ Gitfurl is a Linux app with a graphical window and a command line. You supply a 
 
 <p align="center">
   <a href="docs/project-facts.svg">
-    <img src="docs/project-facts.svg" alt="Project Facts: what gitfurl does, its limits and how to use it" width="660">
+    <img src="docs/project-facts.svg" alt="Project Facts instruction pamphlet: four assembly steps, what gitfurl does and its limits" width="660">
   </a>
 </p>
 

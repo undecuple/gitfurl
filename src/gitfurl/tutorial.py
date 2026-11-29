@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from gitfurl import theme
-from gitfurl.brick_art import MILESTONES, draw_canvas
+from gitfurl.brick_art import APP_MILESTONES, draw_canvas
 from gitfurl.i18n import LANGUAGES, tr
 
 PAGES = ("language", "purpose", "space", "installer", "pieces", "review")
@@ -47,7 +47,7 @@ def show_guide(root, language, on_finish, *, scale=1.0):
     controls.pack(fill="x")
     counter = tk.Label(paper, bg=theme.PAPER, fg=theme.PAPER_MUTED, font=body_font)
     counter.pack(anchor="w")
-    art = tk.Canvas(paper, height=140, bg=theme.PAPER, highlightthickness=0)
+    art = tk.Canvas(paper, height=140, bg=theme.WORKSHOP_STAGE, highlightthickness=0)
     art.pack(fill="x", pady=6)
     art.bind("<Configure>", lambda _event: draw())
     title = tk.Label(paper, bg=theme.PAPER, fg=theme.PAPER_TEXT, font=heading_font,
@@ -89,7 +89,7 @@ def show_guide(root, language, on_finish, *, scale=1.0):
     advance.pack(side="right")
 
     def draw():
-        count = (0, *MILESTONES)[page]
+        count = (0, *APP_MILESTONES)[page]
         draw_canvas(art, count)
 
     def render_language():

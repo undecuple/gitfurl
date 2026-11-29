@@ -823,7 +823,9 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         return 1
     from gitfurl import theme
     from gitfurl import widgets as w
+    from gitfurl.fonts_local import register_fonts
 
+    register_fonts()
     try:
         # The class names the window to the desktop: WM_CLASS becomes "gitfurl", "Gitfurl"
         # (Tk's default is "Tk"), which docks and task bars match to gitfurl.desktop and its icon.
@@ -841,7 +843,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     root.minsize(900, 620)
     view = {"prefs": viewprefs.load()}
     root.geometry(view["prefs"].size if view["prefs"].remember_size and view["prefs"].size
-                  else "1080x760")
+                  else "1360x850")
     try:
         icon = Path(__file__).resolve().parent / "icon.png"
         if icon.is_file():
@@ -852,12 +854,14 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
 
     fonts: dict = {}  # named fonts update the widgets that already use them
 
-    def F(size=10, bold=False, *, mono=False):
-        key = (size, bold, mono)
+    def F(size=10, bold=False, *, mono=False, step=False):
+        key = (size, bold, mono, step)
         if key not in fonts:
             family, _s, weight = w.pick_font(root, size, bold)
             if mono:
                 family = "monospace"
+            elif step and "Press Start 2P" in tkfont.families(root):
+                family, weight = "Press Start 2P", "normal"
             fonts[key] = tkfont.Font(root, family=family, weight=weight,
                                      size=round(size * view["prefs"].scale))
         return fonts[key]
@@ -1018,7 +1022,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             on = nav_state["page"] == key or (key == "library" and nav_state["page"] == "details")
             if on:
                 w.brick(c, 0, top, width, 38 + top, w.LINE)
-            w.top_brick(c, 12, top + 12, 14, w.ORANGE if on else w.LINE)
+            w.top_brick(c, 12, top + 12, 14, theme.WORKSHOP_BLUE if on else w.LINE)
             c.create_text(36, top + 18, text=text, anchor="w", fill=FG if on else w.MUTED,
                           font=F(T["body"], on))
             w.focus_ring(c, width, 38 + top, RADIUS, top=top)
@@ -1035,8 +1039,11 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     content = tk.Frame(root, bg=w.BG)
     content.pack(side="left", fill="both", expand=True)
 
+    from gitfurl.pamphlet import Pamphlet
+
     canvases: dict[str, tk.Canvas] = {}
     inners: dict[str, tk.Frame] = {}
+    pamphlet = None
 
     # The wheel glides the page: each notch adds WHEEL_STEP pixels to a distance still to
     # travel, and every GLIDE_MS the page moves part of what is left, so the motion eases
@@ -1118,14 +1125,21 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     root.bind_all("<FocusIn>", reveal, add="+")
 
     def scroll_page(name):
-        """A scrolling page; details also has fixed navigation and action bars."""
+        """A scrolling page; guided details can occupy the right leaf of a spread."""
+        nonlocal pamphlet
         outer = tk.Frame(content, bg=w.BG)
         content_row = 1 if name == "details" else 0
         outer.grid_rowconfigure(content_row, weight=1)
         outer.grid_columnconfigure(0, weight=1)
         surface = theme.PAPER if name == "details" else w.BG
-        cv = tk.Canvas(outer, bg=surface, highlightthickness=0, bd=0, yscrollincrement=1)
-        cv.grid(row=content_row, column=0, sticky="nsew")
+        if name == "details":
+            pamphlet = Pamphlet(outer, F(T["title"], True), F(T["body"]))
+        host = pamphlet.right if name == "details" else outer
+        cv = tk.Canvas(host, bg=surface, highlightthickness=0, bd=0, yscrollincrement=1)
+        if name == "details":
+            cv.pack(fill="both", expand=True)
+        else:
+            cv.grid(row=content_row, column=0, sticky="nsew")
         inner = tk.Frame(cv, bg=surface)
         win = cv.create_window(0, 0, window=inner, anchor="nw")
         cv.bind("<Configure>", lambda e: cv.itemconfigure(win, width=e.width))
@@ -1139,6 +1153,8 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     def show(name):
         if busy["on"] and nav_state["page"] == "details" and name != "details":
             return
+        if name != "details" and pamphlet is not None:
+            pamphlet.cancel()
         nav_state["page"] = name
         for page in pages.values():
             page.pack_forget()
@@ -1232,9 +1248,9 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         if not existing:
             welcome = tk.Frame(list_area, bg=theme.PAPER)
             welcome.pack(fill="x", pady=(0, SP["md"]))
-            baseplate = tk.Canvas(welcome, bg=theme.PAPER, height=110, highlightthickness=0)
+            baseplate = tk.Canvas(welcome, bg=theme.WORKSHOP_STAGE, height=110, highlightthickness=0)
             baseplate.pack(fill="x")
-            baseplate.bind("<Configure>", lambda _e: draw_canvas(baseplate, MILESTONES[0]))
+            baseplate.bind("<Configure>", lambda _e: draw_canvas(baseplate, APP_MILESTONES[0]))
             hint = tk.Label(welcome, text="Your first build starts here. Choose a prefix below.",
                             bg=theme.PAPER, fg=theme.PAPER_TEXT, font=F(T["body"]),
                             wraplength=320, justify="center")
@@ -1331,7 +1347,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
 
     from gitfurl.manual import STEPS, ManualPages, can_advance, may_run
     from gitfurl.page_turn import PageTurn
-    from gitfurl.brick_art import MILESTONES, draw_canvas
+    from gitfurl.brick_art import APP_MILESTONES, draw_canvas
 
     manual_header = tk.Frame(pages["details"], bg=theme.PAPER, padx=12, pady=8)
     manual_header.grid(row=0, column=0, sticky="ew", padx=SP["md"], pady=(SP["sm"], 0))
@@ -1343,7 +1359,8 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     step_strip = tk.Frame(manual_header, bg=theme.PAPER)
     step_labels = []
     for i in range(len(STEPS)):
-        chip = w.StepMarker(step_strip, i + 1, F(T["caption"], True))
+        chip = w.StepMarker(step_strip, i + 1, F(T["caption"], True),
+                            number_font=F(T["caption"], step=True))
         chip.grid(row=0, column=i, sticky="ew", padx=2)
         step_strip.grid_columnconfigure(i, weight=1, uniform="step")
         step_labels.append(chip)
@@ -1356,7 +1373,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                                  "plain", F(T["body"]), outer=w.BG)
     next_step = w.PillButton(manual_controls, "Next", lambda: move_manual(1),
                              "accent", F(T["body"]), outer=w.BG)
-    manual_art = tk.Canvas(det, bg=theme.PAPER, height=156, highlightthickness=0)
+    manual_art = tk.Canvas(det, bg=theme.WORKSHOP_STAGE, height=156, highlightthickness=0)
     manual_art.pack(fill="x")
     manual_art.bind("<Configure>", lambda _e: draw_manual_art())
     manual_start = len(det.pack_slaves())
@@ -1384,7 +1401,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
 
             def paint():
                 for key, b in buttons.items():
-                    b.style = "accent" if var.get() == key else "plain"
+                    b.style = "selected" if var.get() == key else "plain"
                     b._draw()
 
             var.trace_add("write", lambda *_: paint() if f.winfo_exists() else None)
@@ -2067,7 +2084,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     manual = ManualPages(
         (installer_group, options_group, choices_group, plan_group, progress_group),
         canvases["details"], warn_label)
-    page_turn = PageTurn(canvases["details"])
+    page_turn = PageTurn(pamphlet.book)
 
     manual_checks = {"rows": []}
 
@@ -2076,8 +2093,8 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                    if key in ("root", "prefix", "runtime"))
 
     def draw_manual_art():
-        if manual.guided and manual.page < 4:
-            draw_canvas(manual_art, MILESTONES[manual.page])
+        if manual.guided and manual.page < 4 and not pamphlet.wide:
+            draw_canvas(manual_art, APP_MILESTONES[manual.page])
 
     def refresh_manual():
         locked = busy["on"] or page_turn.running
@@ -2088,7 +2105,9 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             for i, chip in enumerate(step_labels):
                 chip.set_phase("current" if i == manual.page else
                                "complete" if i < manual.page else "upcoming")
-            if manual.page < 4:
+            pamphlet.set_page(title, note, APP_MILESTONES[manual.page]
+                              if manual.page < 4 else None)
+            if manual.page < 4 and not pamphlet.wide:
                 if not manual_art.winfo_manager():
                     visible = manual.groups[manual.page][0][0]
                     manual_art.pack(fill="x", before=visible)
@@ -2110,6 +2129,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
 
     def apply_manual_mode():
         manual.page = 0
+        pamphlet.set_enabled(manual.guided)
         manual_toggle.text = "Show all controls" if manual.guided else "Guided pages"
         manual_toggle.refit()
         if manual.guided:
@@ -2132,13 +2152,32 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         set_view(guided=manual.guided)
         refresh_plan()
 
-    def move_manual(direction):
+    def can_turn(direction):
+        if not manual.guided or busy["on"]:
+            return False
+        if direction < 0:
+            return manual.page > 0
+        return can_advance(manual.page, not installer_problem(installer_var.get()),
+                           busy["on"], space_ok=manual_space_ok())
+
+    def turn_titles(direction):
+        target = max(0, min(len(STEPS) - 1, manual.page + direction))
+        return STEPS[manual.page][0], STEPS[target][0]
+
+    def move_manual(direction, *, start=0.0):
         if page_turn.running:
             return
+        front, back = turn_titles(direction)
         if manual.move(direction, installer_ok=not installer_problem(installer_var.get()),
                        busy=busy["on"], space_ok=manual_space_ok()):
-            page_turn.play(direction, view["prefs"].reduced_motion, refresh_plan)
+            page_turn.play(direction, view["prefs"].reduced_motion, refresh_plan,
+                           spread=pamphlet.wide, start=start, front=front, back=back)
             refresh_plan()
+
+    pamphlet.on_layout = lambda: refresh_plan()
+    pamphlet.bind_navigation(page_turn, can_turn, move_manual,
+                             lambda: view["prefs"].reduced_motion, turn_titles,
+                             lambda: refresh_plan())
 
     # The action bar stays on screen whatever the scroll position. It is built last so that
     # Tab reaches it after the options, which is also where it is on screen.
@@ -2189,10 +2228,10 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         old = view["prefs"]
         new = view["prefs"] = replace(old, **changes)
         if new.reduced_motion and page_turn.running:
-            page_turn.cancel()
+            pamphlet.cancel()
             refresh_plan()
         if new.text_size != old.text_size:
-            for (size, _bold, _mono), font in fonts.items():
+            for (size, _bold, _mono, _step), font in fonts.items():
                 font.configure(size=round(size * new.scale))
             for wd in walk_widgets(root):
                 if isinstance(wd, w.PillButton):
@@ -2534,7 +2573,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         busy["on"] = True
         run["kind"], run["stopping"] = kind, False
         if kind in ("native", "install", "prefix"):
-            page_turn.cancel()
+            pamphlet.cancel()
             manual.start()
             build_progress.set("working")
             if kind == "native":
@@ -3176,7 +3215,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             return
         if view["prefs"].remember_size and root.state() == "normal":
             set_view(size=f"{root.winfo_width()}x{root.winfo_height()}")
-        page_turn.cancel()
+        pamphlet.cancel()
         root.destroy()
 
     def on_exception(exc, val, tb):
@@ -3211,6 +3250,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                     "manual_header": manual_header,
                     "step_labels": step_labels,
                     "page_turn": page_turn,
+                    "pamphlet": pamphlet,
                     "build_progress": build_progress,
                     "advanced_card": advanced_card,
                     "advanced_summary": advanced_summary,

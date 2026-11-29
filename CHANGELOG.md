@@ -4,9 +4,10 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
-- Add optional guided installation pages with Workshop illustrations, measured native extraction progress, and page turns that respect the reduced-motion setting. Compact mode is still available.
+- Add optional guided installation pages with a responsive two-leaf instruction pamphlet, shaded central crease and guarded drag-to-turn navigation. Page turns respect reduced motion; compact mode remains available. Use a procedural interlocking installer-console model for instructions and measured native extraction progress. Unknown work stays indeterminate.
 - Add a first-run guide in English, Spanish, and Russian, with the language and guide dismissal saved locally. This does not translate the whole application.
-- Give the README and Project Facts the instruction-manual visual style. Keep the brick-built g as the application icon.
+- Give the app, README banner, social cover and Project Facts the same brighter instruction-manual palette and deterministic assembly artwork. Keep the brick-built g as the application icon.
+- Bundle Exo 2, Open Sans and Press Start 2P with their original OFL notices, using process-local font registration on Linux with installed-font fallbacks.
 - Improve the run log's scrolling and live follow behavior. Expose supported Inno tasks and the silent or interactive Setup choice near the installer field.
 
 - Nix: package the application with tkinter, native decoders, desktop entry and icons. The default flake package and app now launch/build Gitfurl; `.#codecs` remains available.
