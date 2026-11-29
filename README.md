@@ -32,13 +32,13 @@ Gitfurl is a Linux app with a graphical window and a command line. You supply a 
   </a>
 </p>
 
-> **Current release: [v1.5.0](https://github.com/undecuple/gitfurl/releases/tag/v1.5.0).** The Linux x86-64 build includes the native cm and rolz decoders. CI checked the bundled decoders and that the graphical process reached its six-second timeout under Xvfb. Compatibility with any particular installer is unverified. See [tested setups and known issues](docs/status.md).
+> **Current release: [v1.6.0](https://github.com/undecuple/gitfurl/releases/tag/v1.6.0).** The Linux x86-64 build includes the native cm and rolz decoders. CI checked the bundled decoders and that the graphical process reached its six-second timeout under Xvfb. Compatibility with any particular installer is unverified. See [tested setups and known issues](docs/status.md).
 
 ![The Library page: a list of Wine prefixes](docs/screenshot.png)
 
 *The Library page with demo prefixes (empty folders), under the File, View and Help menus. No installer was run to make this picture. More pictures are in the [user guide](docs/user-guide.md).*
 
-*This screenshot shows the earlier release interface. The manual redesign is under development; current screenshots will be replaced after graphical validation.*
+*This screenshot shows the earlier interface. v1.6.0 adds an optional two-page installation guide.*
 
 <p align="center"><img src="docs/assets/divider-rule.svg" width="660" alt=""></p>
 
@@ -46,26 +46,26 @@ Gitfurl is a Linux app with a graphical window and a command line. You supply a 
 
 ### Get it
 
-Download all four files from the [v1.5.0 release](https://github.com/undecuple/gitfurl/releases/tag/v1.5.0) into one folder: the Linux x86-64 program, `SHA256SUMS`, `THIRD_PARTY.md`, and `BUNDLED.txt`. In that folder:
+Download all four files from the [v1.6.0 release](https://github.com/undecuple/gitfurl/releases/tag/v1.6.0) into one folder: the Linux x86-64 program, `SHA256SUMS`, `THIRD_PARTY.md`, and `BUNDLED.txt`. In that folder:
 
     sha256sum -c SHA256SUMS &&
-      chmod +x gitfurl-v1.5.0-linux-x86_64 &&
-      ./gitfurl-v1.5.0-linux-x86_64 cli doctor
+      chmod +x gitfurl-v1.6.0-linux-x86_64 &&
+      ./gitfurl-v1.6.0-linux-x86_64 cli doctor
 
 Continue only if the checksum command reports all three files as OK. The manifest and files come from the same release, so this checks download integrity. Run the program from that folder or put it on your PATH as `gitfurl`, as used below.
 
 The [install script](docs/user-guide.md#install-script) can also fetch and check the program without sudo. To review the script first:
 
-    curl -fsSL https://raw.githubusercontent.com/undecuple/gitfurl/v1.5.0/install.sh -o install.sh &&
+    curl -fsSL https://raw.githubusercontent.com/undecuple/gitfurl/v1.6.0/install.sh -o install.sh &&
       less install.sh
 
 After a successful download and review:
 
-    sh install.sh --version v1.5.0
+    sh install.sh --version v1.6.0
 
 With `--run` you can try a plan without installing gitfurl:
 
-    sh install.sh --version v1.5.0 --run cli install /path/to/setup.exe --dry-run
+    sh install.sh --version v1.6.0 --run cli install /path/to/setup.exe --dry-run
 
 ### Nix (source checkout)
 
