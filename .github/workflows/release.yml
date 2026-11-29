@@ -116,4 +116,4 @@ jobs:
         run: |
           gh release create "$TAG" out/* --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
             --title "$TAG" \
-            --notes "Draft of the first release. 1.0.0 does not mean any particular installer works: see the README status table for what has been tested. Check SHA256SUMS before use."
+            --notes "Draft for maintainer review. Add release notes before publishing. Compatibility with particular installers remains unverified; see docs/status.md. Check SHA256SUMS before use."
