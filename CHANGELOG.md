@@ -5,6 +5,15 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 ## [Unreleased]
 
 - Nix: package the application with tkinter, native decoders, desktop entry and icons. The default flake package and app now launch/build Gitfurl; `.#codecs` remains available.
+- Report Wine virtual memory allocation failures separately from kernel OOM kills, using a bounded sample of Setup output.
+- Group consecutive identical Wine messages in scrubbed support reports, preserving repetition counts and leaving raw logs unchanged.
+- Make existing portable Wine execution easier to find as Offline Setup in the window and `--offline` on the command line. Explain that failed downloads are not skipped tasks and prefix creation runs outside the wrapper.
+- Separate Inno Setup's file-list success marker from its process outcome in detailed logs and support reports; explain a nonzero exit after the marker in the run result and show the marker in the timeline. Older reports relabel the ambiguous `succeeded` field without inferring an outcome.
+- Distinguish plausible FreeArc footer CRC errors from stray or earlier descriptors; add a bounded read-only probe.
+- Report native unpack progress within large files; completion still requires the final integrity checks.
+- Highlight Windows hosts-file metadata changes in the optional changes report and timeline.
+- Add explicit save/reset controls for a small allowlist of installer window defaults.
+- Refuse LZMA index blocks with decoded output beyond their declared size, even when the prefix CRC matches.
 
 ## [1.5.0] - 2026-11-28
 

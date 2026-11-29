@@ -56,7 +56,7 @@ The **Route** column says where an option has an effect: **both**, **native** (g
 | `--runtime wine\|proton` | Run Setup with Wine, or with Proton through `umu-run`. `proton` makes the automatic route Setup. | `wine` | Setup |
 | `--proton-path DIR` | The Proton folder you already have. Never downloaded. | `$PROTONPATH` | Setup |
 | `--wine-addons` | When gitfurl creates the prefix with the wine runtime, let Wine show its Mono and Gecko dialogs. | off | Setup |
-| `--portable` | Run Setup in bwrap: only the prefix writable, no network, no menu entries. Wine runtime only; not with `--link-names`. Makes the automatic route Setup. | off | Setup |
+| `--portable`, `--offline` | Run Setup in bwrap with an isolated network namespace and reduced host writes. Wine only; not with `--link-names`. Prefix creation runs outside bwrap. Makes the automatic route Setup; does not apply to explicit native extraction. | off | Setup |
 | `--unattended` | Inno Setup only: run without the wizard (`/VERYSILENT` and friends), into `C:\Games\PREFIX`, and read Inno's log afterwards. Makes the automatic route Setup. | off | Setup |
 | `--language NAME` | Inno Setup: the language to pick (its `[Languages]` name). On a terminal gitfurl otherwise asks; with `--yes` or no terminal it takes the script's default. See [Setup's choices](user-guide.md#setups-choices-inno-setup). | asked | Setup with `--unattended`; native with `--apply-setup-entries` |
 | `--type NAME` | Inno Setup: the setup type, for example `full` or `custom`. | asked | as `--language` |

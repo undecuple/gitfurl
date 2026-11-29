@@ -108,7 +108,8 @@ class ReportTests(unittest.TestCase):
                        "-- File entry --\nDest filename: C:\\Games\\p1\\b.bin\n"
                        "Installation process succeeded.\nLog closed.\n")
         rep = read_report(self.up, self.prefix, 0)
-        self.assertTrue(rep.log_found and rep.succeeded and rep.folder_exists)
+        self.assertTrue(rep.log_found and rep.file_list_success_marker and rep.folder_exists)
+        self.assertEqual(rep.outcome, "zero_exit")
         self.assertEqual(rep.files, 2)
         text = "\n".join(rep.lines())
         self.assertIn("exit status 0: Setup finished", text)
@@ -121,12 +122,26 @@ class ReportTests(unittest.TestCase):
         self.write_log("Dest filename: C:\\Games\\p1\\a.bin\n"
                        "Installation process succeeded.\n")
         rep = read_report(self.up, self.prefix, None, cancelled=True)
-        self.assertTrue(rep.succeeded and rep.cancelled)
+        self.assertTrue(rep.file_list_success_marker and rep.cancelled)
+        self.assertEqual(rep.outcome, "cancelled")
         text = "\n".join(rep.lines())
         self.assertTrue(text.startswith("The run was cancelled, so Setup did not finish."))
         self.assertIn("did not finish", text)
         self.assertIn("before the cancel", text)
         self.assertNotIn("says the installation succeeded", text)
+
+    def test_nonzero_exit_after_file_list_success_marker(self):
+        self.write_log("Installation process succeeded.\n")
+        rep = read_report(self.up, self.prefix, 5)
+        self.assertTrue(rep.file_list_success_marker)
+        self.assertEqual(rep.outcome, "nonzero_exit")
+        self.assertIn("Setup exited unsuccessfully despite its file-list success marker.",
+                      rep.lines())
+        self.assertFalse(rep.cancelled)
+
+    def test_unknown_exit_is_not_success(self):
+        self.write_log("Installation process succeeded.\n")
+        self.assertEqual(read_report(self.up, self.prefix, None).outcome, "unknown_exit")
 
     def test_cancelled_run_without_a_log(self):
         text = "\n".join(read_report(self.up, self.prefix, None, cancelled=True).lines())
@@ -136,6 +151,7 @@ class ReportTests(unittest.TestCase):
     def test_missing_log(self):
         rep = read_report(self.up, self.prefix, 1)
         self.assertFalse(rep.log_found)
+        self.assertEqual(rep.outcome, "nonzero_exit")
         text = "\n".join(rep.lines())
         self.assertIn("failed to initialize", text)
         self.assertIn("was not found", text)
@@ -144,7 +160,7 @@ class ReportTests(unittest.TestCase):
         lines = [f"Exception message: bad \x1b[31mthing {i}" for i in range(9)]
         self.write_log("\n".join(lines) + "\nFatal exception during installation.\n")
         rep = read_report(self.up, self.prefix, 4)
-        self.assertFalse(rep.succeeded)
+        self.assertFalse(rep.file_list_success_marker)
         self.assertEqual(len(rep.errors), 5)
         self.assertNotIn("\x1b", "".join(rep.errors))
         text = "\n".join(rep.lines())
@@ -165,13 +181,13 @@ class ReportTests(unittest.TestCase):
 
         with mock.patch("builtins.open", counting_open):
             rep = read_report(self.up, self.prefix, 0)
-        self.assertTrue(rep.succeeded)
+        self.assertTrue(rep.file_list_success_marker)
         self.assertEqual(opened, [self.up.log_path(self.prefix)])  # one file, read once
 
     def test_invalid_utf8_does_not_raise(self):
         self.up.log_path(self.prefix).write_bytes(b"\xff\xfe Error \x80\nInstallation process succeeded.\n")
         rep = read_report(self.up, self.prefix, 0)
-        self.assertTrue(rep.succeeded)
+        self.assertTrue(rep.file_list_success_marker)
         self.assertEqual(len(rep.errors), 1)
 
     def test_unknown_exit_status_has_no_meaning_line(self):
@@ -250,6 +266,34 @@ class CliTests(unittest.TestCase):
         self.assertEqual(len(logs), 1)
         self.assertIn("covers Setup's own file list", logs[0].read_text())
 
+    def test_nonzero_run_with_marker_in_detailed_log(self):
+        import json
+
+        prefix = self.data / "gitfurl" / "prefixes" / "p1"
+        (prefix / "drive_c").mkdir(parents=True)
+
+        def fake_run(argv, **kw):
+            name = next(a for a in argv if a.startswith("/LOG=")).split("\\")[-1]
+            (prefix / "drive_c" / name).write_text("Installation process succeeded.\n")
+            return subprocess.CompletedProcess(argv, 5)
+
+        with mock.patch("shutil.which", return_value="/x/wine"), patched_runs(fake_run):
+            code, out, _ = run_cli("install", str(self.setup), "--prefix", "p1", "--yes",
+                                   "--unattended", "--no-memory-limit", "--detailed-log")
+        self.assertEqual(code, 1)  # CLI maps nonzero Setup statuses to failure
+        self.assertIn("Setup exited unsuccessfully despite its file-list success marker.", out)
+        folder = self.state / "gitfurl" / "logs"
+        events_path = next(folder.glob("*.events.jsonl"))
+        events = [json.loads(line) for line in events_path.read_text().splitlines()]
+        event = next(e for e in events if e["event"] == "unattended_result")
+        self.assertTrue(event["file_list_success_marker"])
+        self.assertEqual(event["outcome"], "nonzero_exit")
+        self.assertEqual(event["setup_exit_status"], 5)
+        self.assertFalse(event["cancelled"])
+        self.assertNotIn("succeeded", event)
+        self.assertIn("Inno Setup file-list success marker: seen",
+                      next(folder.glob("*.timeline.txt")).read_text())
+
     def test_failed_run_reports_inno_exit_meaning(self):
         prefix = self.data / "gitfurl" / "prefixes" / "p1"
         (prefix / "drive_c").mkdir(parents=True)
@@ -301,7 +345,10 @@ class CancelledRunTests(unittest.TestCase):
             events = [json.loads(ln) for ln in events_path.read_text().splitlines()]
             result = next(e for e in events if e["event"] == "unattended_result")
             self.assertTrue(result["cancelled"])
-            self.assertTrue(result["succeeded"])
+            self.assertTrue(result["file_list_success_marker"])
+            self.assertEqual(result["outcome"], "cancelled")
+            self.assertIsNone(result["setup_exit_status"])
+            self.assertNotIn("succeeded", result)
 
 
 class ResultTextTests(unittest.TestCase):

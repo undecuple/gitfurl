@@ -201,7 +201,8 @@ def describe_portable(plan, bwrap_path: str | None, installer_path: Path,
         ("  Environment: cleared. Only PATH, LANG, LC_*, LANGUAGE, TZ, the display variables, "
          "the temporary home and XDG folders, and the plan's variables shown above are set; "
          "tokens and keys in your environment are not passed."),
-        "  Network: off. An installer that needs the network will fail.",
+        ("  Network: off for Setup. Downloads may fail rather than be skipped; "
+         "other host sockets may still be reachable."),
         (f"  Read-only: the whole installer folder {Path(installer_path).parent}, and the "
          "rest of the file system, which the installer can still read."),
         ("  Display: the X11 or Wayland socket is allowed so the installer window can show, "

@@ -110,13 +110,22 @@ def plan_unattended(prefix_name: str, detection: Detection,
 class UnattendedReport:
     exit_status: int | None
     log_found: bool = False
-    succeeded: bool = False  # Inno's log has "Installation process succeeded."
+    file_list_success_marker: bool = False  # observed in the bounded log read
     files: int = 0  # "Dest filename:" lines in the log
     errors: list[str] = field(default_factory=list)
     log_path: Path | None = None
     folder: Path | None = None
     folder_exists: bool = False
     cancelled: bool = False  # the run was stopped (Stop or Ctrl-C) before Setup ended
+
+    @property
+    def outcome(self) -> str:
+        """Process outcome only: neither the marker nor exit 0 verifies the payload."""
+        if self.cancelled:
+            return "cancelled"
+        if self.exit_status is None:
+            return "unknown_exit"
+        return "zero_exit" if self.exit_status == 0 else "nonzero_exit"
 
     def lines(self) -> list[str]:
         """The report. Inno Setup writes its success line after its own file list; steps the
@@ -133,18 +142,20 @@ class UnattendedReport:
             out.append(f"Inno Setup's log was not found ({self.log_path}); Setup may not have "
                        "started, or the script did not honour /LOG.")
             return out
-        if self.succeeded and self.cancelled:
+        if self.file_list_success_marker and self.cancelled:
             out.append("Inno Setup's log reached its own 'Installation process succeeded.' line "
                        f"(written after Setup's own file list, {self.files} file(s)) before the "
                        "cancel; steps the setup script runs after that line did not finish. "
                        f"Log: {self.log_path}")
-        elif self.succeeded:
+        elif self.file_list_success_marker:
             out.append("Inno Setup's log has its 'Installation process succeeded.' line; it "
                        f"covers Setup's own file list ({self.files} file(s)), not steps the "
                        f"setup script runs after it. Log: {self.log_path}")
         else:
             out.append("Inno Setup's log has no 'Installation process succeeded.' line; it "
                        f"lists {self.files} file(s) written. Log: {self.log_path}")
+        if self.file_list_success_marker and self.outcome == "nonzero_exit":
+            out.append("Setup exited unsuccessfully despite its file-list success marker.")
         out.extend(f"  from the log: {e}" for e in self.errors)
         if self.folder is not None:
             where = "exists" if self.folder_exists else "does not exist"
@@ -171,7 +182,7 @@ def read_report(plan: UnattendedPlan, prefix: Path, exit_status: int | None,
     text = raw.decode("utf-8", errors="replace")
     for line in text.splitlines():
         if _SUCCESS in line:
-            rep.succeeded = True
+            rep.file_list_success_marker = True
         if _DEST_RE.search(line):
             rep.files += 1
         elif _ERROR_RE.search(line) and len(rep.errors) < MAX_ERROR_LINES:

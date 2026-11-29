@@ -113,6 +113,19 @@ class Extracts(Base):
         self.assertEqual(seen[-1], plan.total_size)
         self.assertIn("nothing was installed", "\n".join(res.lines()))
 
+    def test_large_single_file_reports_progress_before_completion(self):
+        data = b"x" * (2 * extract.PROGRESS_BYTES + 17)
+        self.arc("a.arc", make_archive([("storing", [F("large.dat", data)])]))
+        plan = self.plan()
+        seen = []
+        res = extract.extract(plan, on_progress=lambda done, total: seen.append((done, total)))
+        self.assertTrue(res.ok, res.lines())
+        self.assertGreaterEqual(len(seen), 3)
+        self.assertEqual(seen[-1], (len(data), len(data)))
+        self.assertEqual(seen, sorted(set(seen)))
+        self.assertTrue(all(0 < n <= total == len(data) for n, total in seen))
+        self.assertEqual((self.dest / "large.dat").read_bytes(), data)
+
     def test_backslash_folders_and_deep_paths(self):
         deep = "/".join(["d"] * 1500)
         self.arc("a.arc", make_archive([("storing", [F("x\\y\\z.txt", b"z"), F(deep, b"deep")])]))

@@ -629,6 +629,26 @@ class ChangesTests(unittest.TestCase):
             self.assertTrue(any("NewVendor" in k for k in report.keys_new))
             self.assertNotIn("secret contents", text)
 
+    def test_hosts_file_metadata_changes_are_highlighted_without_reading_contents(self):
+        from gitfurl.changes import Snapshot, compare
+
+        prefix = Path("/prefix")
+        hosts = str(prefix / "drive_c/Windows/System32/drivers/etc/HOSTS")
+        unrelated = str(prefix / "drive_c/another/hosts")
+        empty = Snapshot()
+        before = Snapshot(prefix_files={hosts: (1, 1), unrelated: (1, 1)})
+        after = Snapshot(prefix_files={hosts: (1, 2), unrelated: (2, 2)})
+        for a, b, expected in ((empty, before, "created"), (before, after, "modified"),
+                               (after, empty, "removed")):
+            with self.subTest(expected=expected):
+                report = compare(a, b, prefix)
+                self.assertEqual(len(report.hosts_changes), 1)
+                self.assertIn(expected, report.hosts_notice())
+                self.assertIn("Windows hosts file metadata changed", report.describe())
+                self.assertNotIn("/prefix", report.hosts_notice())
+        self.assertEqual(compare(before, before, prefix).hosts_notice(), "")
+        self.assertEqual(compare(before, after).hosts_notice(), "")
+
     def test_no_host_change_is_stated(self):
         from gitfurl.changes import compare, take_snapshot
 

@@ -95,6 +95,15 @@ class ContrastTests(unittest.TestCase):
         # the ring on the orange button has to differ from the button fill itself
         self.assertNotEqual(theme.FOCUS_RING_ON_ACCENT, theme.ORANGE)
 
+    def test_instruction_palette(self):
+        self.assertEqual(theme.PAPER, "#F5EBD9")
+        self.assertEqual(theme.BG, "#222B29")
+        self.assertEqual(theme.ORANGE, "#E9A66C")
+        self.assertEqual(theme.CYAN, "#A4D7C2")
+        self.assertGreaterEqual(theme.contrast_ratio(theme.PAPER_FOCUS_RING, theme.PAPER), 3)
+        for fill in (theme.ORANGE, theme.AMBER):
+            self.assertGreaterEqual(theme.contrast_ratio(theme.FOCUS_RING_ON_ACCENT, fill), 3)
+
     def test_one_scale_each(self):
         self.assertEqual(sorted(theme.SPACE.values()), list(theme.SPACE.values()))
         self.assertEqual(sorted(theme.TYPE.values()), list(theme.TYPE.values()))
@@ -199,7 +208,7 @@ PRELUDE = textwrap.dedent('''
         out = []
         for i in c.find_all():
             if c.type(i) == "polygon" and c.itemcget(i, "outline") in (w.FOCUS_RING,
-                    w.FOCUS_RING_ON_ACCENT) and float(c.itemcget(i, "width")) >= 2:
+                    w.FOCUS_RING_ON_ACCENT, w.theme.PAPER_FOCUS_RING) and float(c.itemcget(i, "width")) >= 2:
                 out.append(i)
         return out
 
@@ -232,7 +241,8 @@ def run_window(body: str, start: str = "library", prefixes=("alpha", "beta")):
         installer = Path(home) / "setup.exe"
         installer.write_bytes(b"MZ not an installer, a test file")
         env = {**os.environ, "PYTHONPATH": SRC, "HOME": home, "XDG_DATA_HOME": home + "/d",
-               "XDG_STATE_HOME": home + "/s", "TEST_INSTALLER": str(installer)}
+               "XDG_STATE_HOME": home + "/s", "XDG_CONFIG_HOME": home + "/c",
+               "TEST_INSTALLER": str(installer)}
         proc = subprocess.run(["xvfb-run", "-a", "-s", "-screen 0 1400x900x24", sys.executable, "-c",
                                script], env=env, capture_output=True, text=True, check=False,
                               timeout=120)
@@ -244,6 +254,27 @@ def run_window(body: str, start: str = "library", prefixes=("alpha", "beta")):
 
 
 class WindowPolishTests(unittest.TestCase):
+    def test_save_and_reset_installation_defaults(self):
+        r = run_window('''
+            from unittest.mock import patch
+            from gitfurl import installprefs
+
+            ui["show"]("settings")
+            ui["changes_var"].set(True)
+            buttons = {x.text: x for x in descendants(ui["pages"]["settings"])
+                       if isinstance(x, w.PillButton)}
+            with patch("tkinter.messagebox.showinfo"):
+                buttons["Save defaults"]._activate()
+                result["saved"] = installprefs.load().show_changes
+                buttons["Reset defaults"]._activate()
+                result["reset"] = installprefs.load() == installprefs.InstallPrefs()
+            result["current"] = ui["changes_var"].get()
+            finish(root)
+        ''')
+        self.assertTrue(r["saved"])
+        self.assertTrue(r["reset"])
+        self.assertFalse(r["current"])
+
     def test_library_arrows_and_enter(self):
         r = run_window('''
             root.focus_force()
@@ -478,6 +509,68 @@ class WindowPolishTests(unittest.TestCase):
         self.assertEqual(r["run_noprefix"], "disabled")
         self.assertIn("Prefix does not exist", r["reason_noprefix"])
         self.assertEqual(r["create_state"], "normal")
+
+    def test_manual_navigation_and_resize(self):
+        r = run_window('''
+            ui["set_view"](reduced_motion=True)
+            ui["wine_path"]["value"] = "/fake/wine"
+            ui["memory_var"].set(False)
+            ui["toggle_manual"]()
+            settle(root)
+            manual = ui["manual"]
+            result["starts_at_first"] = manual.guided and manual.page == 0
+            ui["move_manual"](1)
+            result["refuses_missing_installer"] = manual.page == 0
+            result["cannot_run_on_first"] = ui["run_btn"]._state == "disabled"
+            result["paper"] = ui["canvases"]["details"].cget("bg") == "#F5EBD9"
+            result["run_hidden"] = not ui["run_btn"].winfo_manager()
+            ui["installer_var"].set(os.environ["TEST_INSTALLER"])
+            ui["move_manual"](1)
+            result["space"] = manual.page == 1
+            ui["move_manual"](1)
+            result["choices"] = manual.page == 2
+            ui["move_manual"](-1)
+            result["back"] = manual.page == 1
+            result["kept_installer"] = ui["installer_var"].get() == os.environ["TEST_INSTALLER"]
+            root.geometry("900x620")
+            settle(root, 40)
+            cv = ui["canvases"]["details"]
+            header, action = ui["manual_header"], ui["action"]
+            result["header_visible"] = header.winfo_viewable() and (
+                header.winfo_rooty() + header.winfo_height() <= cv.winfo_rooty())
+            result["action_visible"] = action.winfo_viewable() and (
+                cv.winfo_rooty() + cv.winfo_height() <= action.winfo_rooty())
+            result["no_animation"] = not ui["page_turn"].running
+            ui["toggle_manual"]()
+            settle(root)
+            result["compact"] = not manual.guided
+            finish(root)
+        ''', start="details")
+        self.assertTrue(all(r.values()), r)
+
+    def test_translated_guide_scroll_and_dismissal(self):
+        r = run_window('''
+            from gitfurl.tutorial import show_guide
+            from gitfurl.i18n import tr
+
+            selected = []
+            guide = show_guide(root, "ru", selected.append, scale=1.2)
+            guide.geometry("560x490")
+            settle(root, 30)
+            result["modal"] = guide.grab_current() is guide
+            buttons = [btn for btn in descendants(guide) if isinstance(btn, w.PillButton)]
+            next_btn = next(btn for btn in buttons if btn.text == tr("ru", "next"))
+            result["controls_visible"] = next_btn.winfo_viewable()
+            next_btn._activate()
+            settle(root)
+            result["next_page"] = not selected and guide.winfo_exists()
+            skip = next(btn for btn in buttons if btn.text == tr("ru", "skip"))
+            skip._activate()
+            settle(root)
+            result["dismissal"] = selected == ["ru"] and not guide.winfo_exists()
+            finish(root)
+        ''')
+        self.assertTrue(all(r.values()), r)
 
     def test_resize_wheel_and_sticky_bar_at_minimum_size(self):
         r = run_window('''

@@ -38,7 +38,7 @@ import platform
 import re
 import shlex
 import stat
-from collections import Counter
+from collections import Counter, deque
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -56,7 +56,7 @@ WINDOW_NOTICE = ("This is everything the report contains. Names of the installer
 KEEP_EXT = (".exe", ".dll", ".bin", ".inf", ".iss", ".reg", ".desktop", ".msi", ".cab")
 READ_MAX = 8 << 20  # bytes of one file read (a larger log keeps its start and its end)
 HEAD_KEEP = 1 << 20
-WINE_LINES = 60  # lines of Wine's own output kept (the last ones that look like messages)
+WINE_LINES = 60  # groups of consecutive identical Wine messages kept, last groups in output order
 FILE_NAMES_MAX = 50_000  # names collected from the archives' indexes and the setup header
 LISTDIR_MAX = 1000  # names looked at beside the installer
 PHRASES_MAX = 3000  # names with spaces matched anywhere (more file names: whole tokens only)
@@ -1116,7 +1116,7 @@ def _command_line(s: Scrubber, value: str) -> str:
 
 
 def _log_lines(s: Scrubber, text: str) -> list[str]:
-    """The log, scrubbed. Of Wine's own output only the last WINE_LINES message lines stay."""
+    """Scrub the log; keep the last WINE_LINES groups of consecutive identical messages."""
     lines = text.splitlines()
     sep = lines.index("---") if "---" in lines else -1
     out: list[str] = []
@@ -1124,32 +1124,44 @@ def _log_lines(s: Scrubber, text: str) -> list[str]:
         key, colon, value = line.partition(": ")
         out.append("command: " + _command_line(s, value) if colon and key == "command"
                    else s.scrub(line))
-    wine: list[str] = []
-    dropped = [0]
+    wine: deque[tuple[str, int]] = deque()
+    dropped = 0
+    adjacent = False
 
     def flush():
-        if not wine and not dropped[0]:
+        nonlocal dropped, adjacent
+        if not wine and not dropped:
             return
-        kept = wine[-WINE_LINES:]
-        dropped[0] += len(wine) - len(kept)
-        out.append(f"(Wine's own output: {len(kept)} message lines kept, {dropped[0]} other "
-                   "lines left out)")
-        out.extend("  " + s.scrub(w[:500]) for w in kept)
-        if dropped[0]:
-            s.count("wine-output", dropped[0])
+        repeated = sum(n - 1 for _, n in wine)
+        grouped = f"; {repeated} additional identical lines grouped" if repeated else ""
+        out.append(f"(Wine's own output: {len(wine)} message lines kept, {dropped} other "
+                   f"lines left out{grouped})")
+        for raw, count in wine:
+            suffix = f" [repeated {count} times total]" if count > 1 else ""
+            out.append("  " + s.scrub(raw[:500]) + suffix)
+        if dropped:
+            s.count("wine-output", dropped)
         wine.clear()
-        dropped[0] = 0
+        dropped = 0
+        adjacent = False
 
     for line in lines[sep + 1:]:
         if line.startswith("--- "):
             flush()
             out.append(s.scrub(line))
-        elif not line.strip():
-            continue
         elif _WINE_MSG.search(line):
-            wine.append(line)
+            if adjacent and wine and wine[-1][0] == line:
+                raw, count = wine[-1]
+                wine[-1] = (raw, count + 1)
+            else:
+                if len(wine) == WINE_LINES:
+                    dropped += wine.popleft()[1]
+                wine.append((line, 1))
+            adjacent = True
         else:
-            dropped[0] += 1
+            adjacent = False
+            if line.strip():
+                dropped += 1
     flush()
     return out
 
@@ -1169,7 +1181,9 @@ _EVENT_KEEP = {"start": ("route", "files", "total_bytes", "portable", "unattende
                "memory_limit": ("memory_high", "memory_max", "reserve", "mem_total",
                                 "mem_available"),
                "memory_limit_result": ("oom_kill", "oom_result", "high_events", "changes"),
-               "unattended_result": ("log_found", "succeeded", "files", "cancelled"),
+               "wine_allocation_failures": ("count",),
+               "unattended_result": ("log_found", "file_list_success_marker", "files",
+                                     "cancelled", "outcome", "setup_exit_status"),
                "setup_entries": ()}
 _EVENT_SIZES = ("total_bytes", "bytes_written", "memory_high", "memory_max", "reserve",
                 "mem_total", "mem_available")
@@ -1207,6 +1221,9 @@ def _event_lines(s: Scrubber, text: str) -> list[str]:
         keep = _EVENT_KEEP.get(kind)
         if keep is None:
             continue
+        if kind == "unattended_result" and "succeeded" in ev:
+            # Older logs used this name for the file-list marker, not the process outcome.
+            ev.setdefault("file_list_success_marker", ev.pop("succeeded"))
         parts = [f"{k}={_event_value(s, k, ev[k])}" for k in keep if k in ev]
         if isinstance(ev.get("archives"), list):
             parts.append(f"archives={len(ev['archives'])}")

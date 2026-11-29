@@ -139,6 +139,8 @@ Not tested: third-party Inno Setup installers, installers that are not Inno Setu
 ## FreeArc inspection (2026-11-19)
 `tests/test_farc.py` and the `FreeArcIndexInPlanTests` in `tests/test_gitfurl.py`. Every archive is built in memory by `tests/farc_writer.py` (storing, and raw LZMA1 from Python's own `lzma` module) and written to a temporary folder for the test only. No archive file is in the repository. They cover: storing and lzma blocks, an lzma index, a self-extracting stub in front, the locked flag, a method gitfurl does not handle (its text never appears in the plan), an encrypted index, CRC failures, cut-off and random files, counts and sizes over the caps, blocks outside the archive or overlapping (including one directory block listed many times, refused before it is decoded), index bytes read as well as decoded counting towards the cap, names over 4096 bytes, a long folder name shared by many files (the total length of the joined paths is capped), the index read from the same open file whose signature was checked (each FreeArc file is opened once), names that would not be safe to extract, cleaned names, a FIFO and a symlink, the number of index reads capped by the neighbour cap, the lower 16 MiB index cap for files beside the installer, and the plan text in `describe()` and the CLI dry run. A small fuzz test mutates valid archives and checks that only a result or a refusal comes back. The window's approval dialog uses the same `describe()` text; the window itself was not driven.
 
+A synthetic LZMA directory with a correct CRC for its declared prefix but extra decoded bytes is refused, even with the bad-index-CRC opt-in. The reader allows raw LZMA1 streams without an end marker when the declared output is complete; compressed padding remains permitted.
+
 The test writer and the reader come from the same reading of the format, so the tests alone do not show agreement with FreeArc. As a cross-check, on 2026-11-19 the reader parsed, read-only, 15 archives we built in `tools/sandbox.sh` with seb3773/freearc-c (random data; the archives are not published). It gave the same files, sizes, blocks, methods, stub size and locked flag as the earlier prototype reader, and refused the one with an encrypted index. Through the plan's detection the same day, 13 of them showed "likely" with their summary, the encrypted one showed "possible" with the reason, and the self-extracting one was not read, because it starts with a program rather than the signature. The route was Wine/Proton for all 15. After the review fixes of the same day (name and path-length caps, a read cap that also counts compressed index bytes, header and directory blocks checked for overlap), the 15 archives were parsed again read-only: 14 read and the one with an encrypted index was refused, with the same per-block methods; files, sizes and stub size were not compared again field by field.
 
 Not tested: archives written by the original FreeArc (in particular, whether they store `\` as the folder separator; gitfurl treats `\` as a separator, like `/`), very large real archives (time and memory to read an index close to the caps), and a self-extracting `.exe` whose archive does not start at byte 0 (only files that start with the signature are read).
@@ -516,3 +518,36 @@ Not proven: Fedora, Arch, Wayland-only sessions, older distributions than Ubuntu
 
 ## Not tested
 A complete installation of a third-party installer, running an installed program, progress numbers on a real install, and screen readers. The [container notes](docker.md) describe synthetic Wine runs with Docker Compose, rootless Docker Engine and rootless Podman.
+
+### Bounded FreeArc fuzz targets
+
+`tools/fuzz_farc.py` has a deterministic smoke mode with no extra dependencies. It
+exercises the index reader (with a 64 KiB decoded/read budget), decoded directories
+and footers inside synthetic archives with freshly calculated index CRCs, ROLZ records,
+and arbitrary ROLZ packet payloads inside correctly framed containers. Input is capped
+at 16 KiB and ROLZ output/window at 64 KiB; these are test limits, not changes to the
+application's normal limits. Synthetic archives use Linux memory-backed file descriptors,
+not filesystem archives. With the native extension installed, the ROLZ targets also
+compare Python and Rust acceptance/refusal and the bytes emitted before either outcome.
+
+Run reproducible mutation smoke tests:
+
+    for target in index directory footer rolz rolz-packet; do
+        PYTHONPATH=src:tests python tools/fuzz_farc.py --target "$target" --smoke 1000 --seed 17
+    done
+
+A separate coverage-guided mode uses the optional Atheris development tool (install it
+in a separate local environment; it is not an application dependency). Use a new private
+corpus directory outside the checkout; seed generation refuses to overwrite an existing
+path. For example:
+
+    PYTHONPATH=src:tests python tools/fuzz_farc.py --target directory --seed-dir /tmp/gitfurl-directory-corpus
+    PYTHONPATH=src:tests python tools/fuzz_farc.py --target directory /tmp/gitfurl-directory-corpus -runs=10000 -timeout=10 -rss_limit_mb=1024
+
+Use separate corpora per target and a private working directory for crash artifacts;
+never commit generated corpus files, crash files or user archives. Atheris instruments
+Python code; the optional Rust extension is exercised through its Python binding but
+is not itself coverage-instrumented by this setup. This is not a replacement for a Rust
+sanitizer-enabled fuzz target. Do not claim coverage results from smoke mode. No network,
+installer execution, prefix changes or extraction to a destination are needed. Only
+synthetic input is intended for these targets.

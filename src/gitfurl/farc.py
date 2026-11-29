@@ -40,6 +40,7 @@ from pathlib import Path
 
 SIGNATURE = b"ArC\x01"
 FOOTER_SCAN = 4096  # the footer's descriptor is in the last 4096 bytes
+FOOTER_PROBE_SCAN = 64 * 1024  # diagnostic only, never used to select an index
 MAX_CONTROL_BLOCK = 64 * 1024 * 1024  # cap for one footer or directory block (packed or not)
 MAX_INDEX_TOTAL = 256 * 1024 * 1024  # cap for all index bytes read, and decoded, per archive
 MAX_NAME = 4096  # bytes of one stored string: a file name, folder name or method
@@ -524,14 +525,14 @@ class _Reader:
             raise FarcError("the archive's index is larger than gitfurl reads")
         raw = _pread(self.fd, self.size, pos, compsize)
         if method.lzma:
-            # Output is capped at origsize, so no match can reach further back than that:
-            # a dictionary larger than the output is never needed and is not allocated.
+            # Read at most one byte beyond the declared size to detect overlong output.
+            # A dictionary larger than that bound is not needed.
             opts = dict(method.lzma, dict_size=min(method.lzma["dict_size"],
-                                                   max(4096, origsize)))
+                                                   max(4096, origsize + 1)))
             try:
                 dec = lzma.LZMADecompressor(lzma.FORMAT_RAW,
                                             filters=[{"id": lzma.FILTER_LZMA1, **opts}])
-                data = dec.decompress(raw, max_length=origsize)
+                data = dec.decompress(raw, max_length=origsize + 1)
             except (lzma.LZMAError, ValueError, MemoryError) as exc:
                 raise FarcError("the archive's index could not be decompressed") from exc
         else:
@@ -539,7 +540,7 @@ class _Reader:
                 raise FarcError("archive structure damaged (index sizes do not agree)")
             data = raw
         if len(data) != origsize:
-            raise FarcError("archive structure damaged (index failed its CRC check)")
+            raise FarcError("archive structure damaged (decoded index size does not agree)")
         self.check_crc("index", crc, zlib.crc32(data))
         return _Buf(data)
 
@@ -607,6 +608,65 @@ def read_fd(fd: int, path: Path, index_limit: int | None = None, *,
                          accept_bad_index_crc=accept_bad_index_crc), Path(path))
 
 
+@dataclass(frozen=True)
+class FooterProbe:
+    scanned_bytes: int
+    signature_hits: int
+    eof_crc_matches: int
+    eof_crc_mismatches: int
+    earlier_crc_matches: int
+    nearest_earlier_trailing_bytes: int | None
+    nearest_earlier_start_from_eof: int | None
+
+
+def _probe_footer_tail(tail: bytes, size: int) -> FooterProbe:
+    """Match descriptor CRCs only, not archive contents or block integrity."""
+    hits = eof_ok = eof_bad = earlier_ok = 0
+    nearest = distance = None
+    at = tail.find(SIGNATURE)
+    while at >= 0:
+        hits += 1
+        b = _Buf(tail[at:at + FOOTER_SCAN])
+        try:
+            b.u32()
+            if b.varint() != FOOTER_BLOCK:
+                raise FarcError("not a footer descriptor")
+            b.cstr()
+            orig, comp = b.varint(), b.varint()
+            b.u32()
+            stored = b.u32()
+            if not 0 < comp <= size - len(tail) + at or orig <= 0:
+                raise FarcError("implausible footer sizes")
+        except FarcError:
+            pass
+        else:
+            trailing = len(tail) - at - b.pos
+            matches = zlib.crc32(b.data[:b.pos - 4]) == stored
+            if trailing == 0:
+                eof_ok += int(matches)
+                eof_bad += int(not matches)
+            elif matches:
+                earlier_ok += 1
+                if nearest is None or trailing < nearest:
+                    nearest, distance = trailing, len(tail) - at
+        at = tail.find(SIGNATURE, at + len(SIGNATURE))
+    return FooterProbe(len(tail), hits, eof_ok, eof_bad, earlier_ok, nearest, distance)
+
+
+def probe_footer(path: Path) -> FooterProbe:
+    """Read at most the final 64 KiB of a regular file, without following symlinks."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise FarcError("not a regular file")
+        scan = min(st.st_size, FOOTER_PROBE_SCAN)
+        tail = _pread(fd, st.st_size, st.st_size - scan, scan)
+        return _probe_footer_tail(tail, st.st_size)
+    finally:
+        os.close(fd)
+
+
 def _footer_descriptor(tail: bytes, reader: _Reader | None = None
                        ) -> tuple[int, int, str, int, int, int]:
     """Find the footer's descriptor: the last signature in `tail` whose CRC-32 matches.
@@ -652,8 +712,16 @@ def _footer_descriptor(tail: bytes, reader: _Reader | None = None
                              zlib.crc32(d[:-4]))
             return (at, *fields)
     if seen:
-        raise FarcError("archive structure damaged (footer descriptor failed its CRC check); "
-                        "use --accept-bad-index-crc to read it anyway")
+        probe = _probe_footer_tail(tail, reader.size if reader is not None else len(tail))
+        if probe.eof_crc_mismatches:
+            raise FarcError("archive structure damaged (footer descriptor failed its CRC check); "
+                            "use --accept-bad-index-crc to read it anyway")
+        if probe.earlier_crc_matches:
+            raise FarcError("no FreeArc footer found at the end of the file; an earlier footer "
+                            "descriptor has a matching CRC "
+                            f"({probe.nearest_earlier_trailing_bytes} trailing bytes), not used")
+        raise FarcError("no FreeArc footer found at the end of the file "
+                        "(signature found, but no complete footer descriptor)")
     raise FarcError("no FreeArc footer found at the end of the file")
 
 
