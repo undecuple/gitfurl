@@ -1,7 +1,10 @@
 """Deterministic checked-in manual artwork and source layout."""
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
+from unittest.mock import Mock
 from xml.etree import ElementTree as ET
+
+import pytest
 
 from gitfurl.brick_art import APP_MODEL, MODEL
 
@@ -38,3 +41,25 @@ def test_project_facts_retains_safety_and_four_steps():
         "A successful exit does not prove the program works.",
     ):
         assert text in svg
+
+
+@pytest.mark.parametrize("output", ["0.50.0\n", "resvg 0.50.0\n"])
+def test_social_export_accepts_pinned_renderer_version(monkeypatch, tmp_path, output):
+    g = load_generator()
+    monkeypatch.setattr(g.subprocess, "check_output", lambda *args, **kw: output)
+    run = Mock()
+    monkeypatch.setattr(g.subprocess, "run", run)
+    g.render_social_png(tmp_path)
+    run.assert_called_once()
+    assert "--skip-system-fonts" in run.call_args.args[0]
+
+
+@pytest.mark.parametrize("output", ["0.49.0", "resvg 0.50.1"])
+def test_social_export_rejects_other_renderer_versions(monkeypatch, tmp_path, output):
+    g = load_generator()
+    monkeypatch.setattr(g.subprocess, "check_output", lambda *args, **kw: output)
+    run = Mock()
+    monkeypatch.setattr(g.subprocess, "run", run)
+    with pytest.raises(SystemExit, match="Use resvg 0.50.0"):
+        g.render_social_png(tmp_path)
+    run.assert_not_called()

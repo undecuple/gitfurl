@@ -162,7 +162,7 @@ def render_pngs(root):
 def render_social_png(root):
     """Use the pinned font inputs, not machine-dependent installed font families."""
     version = subprocess.check_output(["resvg", "--version"], text=True).strip()
-    if version != "resvg 0.50.0":
+    if version not in ("0.50.0", "resvg 0.50.0"):
         raise SystemExit(f"Use resvg 0.50.0, not {version}")
     fonts = root / "src" / "gitfurl" / "fonts"
     font_args = ["--skip-system-fonts"]
