@@ -33,3 +33,18 @@ def test_svg_scene_is_parseable_and_deterministic():
 def test_workshop_lights_require_the_complete_model():
     assert scene(len(MODEL)-1, lit=True) == scene(len(MODEL)-1)
     assert scene(len(MODEL), lit=True) != scene(len(MODEL))
+
+
+def test_svg_palette_is_opt_in_and_keeps_layout():
+    original = ET.fromstring("<svg>" + svg_group(len(MODEL), lit=True) + "</svg>")
+    palette = {MODEL[0].color: "#9BC837"}
+    bright = ET.fromstring("<svg>" + svg_group(len(MODEL), lit=True, palette=palette) + "</svg>")
+    def omit_paint(nodes):
+        return [
+            (node.tag, {key: value for key, value in node.attrib.items()
+                        if key not in ("fill", "stroke")}) for node in nodes
+        ]
+    assert omit_paint(bright) == omit_paint(original)
+    assert ET.tostring(bright) != ET.tostring(original)
+    assert ET.tostring(original) == ET.tostring(
+        ET.fromstring("<svg>" + svg_group(len(MODEL), lit=True) + "</svg>"))

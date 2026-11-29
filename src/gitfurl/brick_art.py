@@ -65,7 +65,7 @@ def project(x, y, z):
     return 153 + (x - y) * UNIT * .8660254, 85 + (x + y) * UNIT * .5 - z * UNIT
 
 
-def scene(count, background=theme.PAPER, *, lit=False):
+def scene(count, background=theme.PAPER, *, lit=False, palette=None):
     """Return simple vector primitives, with realistic raised cylindrical studs."""
     pieces = MODEL[:max(0, min(len(MODEL), count))]
     shapes = []
@@ -87,7 +87,7 @@ def scene(count, background=theme.PAPER, *, lit=False):
         x0, y0, x1, y1 = b.x+g, b.y+g, b.x+b.w-g, b.y+b.d-g
         z0, z1 = b.z, b.z+b.h
         p = project
-        color = b.color
+        color = palette.get(b.color, b.color) if palette else b.color
         edge = theme.mix(color, theme.CHARCOAL, .32)
         top = theme.mix(color, "#FFFFFF", .12)
         polygon([p(x0, y1, z0), p(x1, y1, z0), p(x1, y1, z1), p(x0, y1, z1)],
@@ -139,10 +139,10 @@ def draw_canvas(canvas, count, *, lit=False):
         draw(*coords, fill=fill, outline=outline, width=max(.5, scale*.7))
 
 
-def svg_group(count, background=theme.PAPER, *, lit=False):
+def svg_group(count, background=theme.PAPER, *, lit=False, palette=None):
     """Serialize the same scene for generated SVG artwork."""
     out = []
-    for kind, points, fill, outline in scene(count, background, lit=lit):
+    for kind, points, fill, outline in scene(count, background, lit=lit, palette=palette):
         stroke = f' stroke="{outline}" stroke-width=".7" stroke-linejoin="round"' if outline else ""
         if kind == "polygon":
             coords = " ".join(f"{points[i]:.2f},{points[i+1]:.2f}"
