@@ -4,6 +4,8 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-11-29
+
 - Add optional guided installation pages with a responsive two-leaf instruction pamphlet, shaded central crease and guarded drag-to-turn navigation. Page turns respect reduced motion; compact mode remains available. Use a procedural interlocking installer-console model for instructions and measured native extraction progress. Unknown work stays indeterminate.
 - Add a first-run guide in English, Spanish, and Russian, with the language and guide dismissal saved locally. This does not translate the whole application.
 - Give the app, README banner, social cover and Project Facts the same brighter instruction-manual palette and deterministic assembly artwork. Keep the brick-built g as the application icon.
