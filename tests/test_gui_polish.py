@@ -548,6 +548,46 @@ class WindowPolishTests(unittest.TestCase):
         ''', start="details")
         self.assertTrue(all(r.values()), r)
 
+    def test_pamphlet_drag_uses_existing_guards(self):
+        r = run_window('''
+            ui["set_view"](reduced_motion=True)
+            ui["wine_path"]["value"] = "/fake/wine"
+            ui["memory_var"].set(False)
+            ui["toggle_manual"]()
+            settle(root)
+            manual = ui["manual"]
+            pamphlet = ui["pamphlet"]
+
+            def drag(direction, fraction):
+                handle = pamphlet.handles[direction]
+                x = handle.winfo_rootx() + 15
+                y = handle.winfo_rooty() + 15
+                leaf = pamphlet.book.winfo_width() / (2 if pamphlet.wide else 1)
+                end = x - round(direction * leaf * fraction)
+                handle.event_generate("<ButtonPress-1>", x=15, y=15, rootx=x, rooty=y)
+                handle.event_generate("<B1-Motion>", x=end - handle.winfo_rootx(),
+                                      y=15, rootx=end, rooty=y)
+                handle.event_generate("<ButtonRelease-1>", x=end - handle.winfo_rootx(),
+                                      y=15, rootx=end, rooty=y)
+                settle(root)
+
+            result["corners_visible"] = pamphlet.corners.winfo_viewable()
+            drag(1, .8)
+            result["missing_installer_blocks_drag"] = manual.page == 0
+            ui["installer_var"].set(os.environ["TEST_INSTALLER"])
+            drag(1, .2)
+            result["short_drag_returns"] = manual.page == 0
+            drag(1, .8)
+            result["full_drag_advances"] = manual.page == 1
+            result["approval_not_granted"] = not ui["run_btn"].winfo_manager()
+            drag(-1, .8)
+            result["back_drag"] = manual.page == 0
+            result["no_animation"] = not ui["page_turn"].running
+            result["kept_installer"] = ui["installer_var"].get() == os.environ["TEST_INSTALLER"]
+            finish(root)
+        ''', start="details")
+        self.assertTrue(all(r.values()), r)
+
     def test_translated_guide_scroll_and_dismissal(self):
         r = run_window('''
             from gitfurl.tutorial import show_guide

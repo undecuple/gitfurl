@@ -74,10 +74,23 @@ change. Next must never execute an installer. Compact and advanced interfaces
 must use the same planning and approval logic.
 
 ## Motion
-Target a right-to-left forward turn and left-to-right backward turn with subtle
-paper shadows (150–250 ms). Schedule using Tk after(), not blocking loops or
-sleep. Cancel callbacks when destroyed or interrupted. Reduced motion skips
-decorative transitions. Never delay Stop or obscure warnings.
+Guided pages use a two-leaf spread at widths that leave sufficient room for
+the real installer controls: illustration and instruction on the left, controls
+on the right, a stationary shaded central gutter, and fixed action bars.
+At narrow widths use a readable single-page layout rather than clipping controls.
+The current split threshold is 1040 pixels of workspace. Compact mode remains
+the original single-page controls.
+
+Drag the lower right corner left to advance and the lower left corner right
+to return. Release after 45% of the leaf width to commit, otherwise snap back.
+The exact same navigation guards apply to dragging, keyboard and buttons;
+no gesture may approve or start an installer. Rotate the paper leaf around
+the fixed hinge in wide mode; draw the paper face and shaded curl with Tk
+vectors, not screenshots of live controls. A drag does not change live
+controls until navigation is validated. Schedule using Tk after(), not blocking
+loops or sleep. Reduced motion skips decorative transitions. Never delay Stop
+or obscure warnings. The current renderer approximates the leaf projection;
+the printed mockup is the visual target, not a claim of physical paper simulation.
 
 ## First run and localization
 Start with English, Español and Русский selection. Persist selected language and
@@ -159,4 +172,4 @@ and terminal. Tutorial illustrations are instructional, not run status. Native
 output fills actual model pieces, reserving the last piece and bright terminal
 for a successful run; unknown progress stays indeterminate. Failed or cancelled
 runs never show a completed assembly. Exploded placement diagrams and the
-two-leaf draggable layout are the next integration stage.
+parts inventory are the next illustration stage.

@@ -841,7 +841,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     root.minsize(900, 620)
     view = {"prefs": viewprefs.load()}
     root.geometry(view["prefs"].size if view["prefs"].remember_size and view["prefs"].size
-                  else "1080x760")
+                  else "1360x850")
     try:
         icon = Path(__file__).resolve().parent / "icon.png"
         if icon.is_file():
@@ -1035,8 +1035,11 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     content = tk.Frame(root, bg=w.BG)
     content.pack(side="left", fill="both", expand=True)
 
+    from gitfurl.pamphlet import Pamphlet
+
     canvases: dict[str, tk.Canvas] = {}
     inners: dict[str, tk.Frame] = {}
+    pamphlet = None
 
     # The wheel glides the page: each notch adds WHEEL_STEP pixels to a distance still to
     # travel, and every GLIDE_MS the page moves part of what is left, so the motion eases
@@ -1118,14 +1121,21 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     root.bind_all("<FocusIn>", reveal, add="+")
 
     def scroll_page(name):
-        """A scrolling page; details also has fixed navigation and action bars."""
+        """A scrolling page; guided details can occupy the right leaf of a spread."""
+        nonlocal pamphlet
         outer = tk.Frame(content, bg=w.BG)
         content_row = 1 if name == "details" else 0
         outer.grid_rowconfigure(content_row, weight=1)
         outer.grid_columnconfigure(0, weight=1)
         surface = theme.PAPER if name == "details" else w.BG
-        cv = tk.Canvas(outer, bg=surface, highlightthickness=0, bd=0, yscrollincrement=1)
-        cv.grid(row=content_row, column=0, sticky="nsew")
+        if name == "details":
+            pamphlet = Pamphlet(outer)
+        host = pamphlet.right if name == "details" else outer
+        cv = tk.Canvas(host, bg=surface, highlightthickness=0, bd=0, yscrollincrement=1)
+        if name == "details":
+            cv.pack(fill="both", expand=True)
+        else:
+            cv.grid(row=content_row, column=0, sticky="nsew")
         inner = tk.Frame(cv, bg=surface)
         win = cv.create_window(0, 0, window=inner, anchor="nw")
         cv.bind("<Configure>", lambda e: cv.itemconfigure(win, width=e.width))
@@ -1139,6 +1149,8 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     def show(name):
         if busy["on"] and nav_state["page"] == "details" and name != "details":
             return
+        if name != "details" and pamphlet is not None:
+            pamphlet.cancel()
         nav_state["page"] = name
         for page in pages.values():
             page.pack_forget()
@@ -2067,7 +2079,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     manual = ManualPages(
         (installer_group, options_group, choices_group, plan_group, progress_group),
         canvases["details"], warn_label)
-    page_turn = PageTurn(canvases["details"])
+    page_turn = PageTurn(pamphlet.book)
 
     manual_checks = {"rows": []}
 
@@ -2076,7 +2088,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                    if key in ("root", "prefix", "runtime"))
 
     def draw_manual_art():
-        if manual.guided and manual.page < 4:
+        if manual.guided and manual.page < 4 and not pamphlet.wide:
             draw_canvas(manual_art, APP_MILESTONES[manual.page])
 
     def refresh_manual():
@@ -2088,7 +2100,9 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             for i, chip in enumerate(step_labels):
                 chip.set_phase("current" if i == manual.page else
                                "complete" if i < manual.page else "upcoming")
-            if manual.page < 4:
+            pamphlet.set_page(title, note, APP_MILESTONES[manual.page]
+                              if manual.page < 4 else None)
+            if manual.page < 4 and not pamphlet.wide:
                 if not manual_art.winfo_manager():
                     visible = manual.groups[manual.page][0][0]
                     manual_art.pack(fill="x", before=visible)
@@ -2110,6 +2124,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
 
     def apply_manual_mode():
         manual.page = 0
+        pamphlet.set_enabled(manual.guided)
         manual_toggle.text = "Show all controls" if manual.guided else "Guided pages"
         manual_toggle.refit()
         if manual.guided:
@@ -2132,13 +2147,32 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         set_view(guided=manual.guided)
         refresh_plan()
 
-    def move_manual(direction):
+    def can_turn(direction):
+        if not manual.guided or busy["on"]:
+            return False
+        if direction < 0:
+            return manual.page > 0
+        return can_advance(manual.page, not installer_problem(installer_var.get()),
+                           busy["on"], space_ok=manual_space_ok())
+
+    def turn_titles(direction):
+        target = max(0, min(len(STEPS) - 1, manual.page + direction))
+        return STEPS[manual.page][0], STEPS[target][0]
+
+    def move_manual(direction, *, start=0.0):
         if page_turn.running:
             return
+        front, back = turn_titles(direction)
         if manual.move(direction, installer_ok=not installer_problem(installer_var.get()),
                        busy=busy["on"], space_ok=manual_space_ok()):
-            page_turn.play(direction, view["prefs"].reduced_motion, refresh_plan)
+            page_turn.play(direction, view["prefs"].reduced_motion, refresh_plan,
+                           spread=pamphlet.wide, start=start, front=front, back=back)
             refresh_plan()
+
+    pamphlet.on_layout = lambda: refresh_plan()
+    pamphlet.bind_navigation(page_turn, can_turn, move_manual,
+                             lambda: view["prefs"].reduced_motion, turn_titles,
+                             lambda: refresh_plan())
 
     # The action bar stays on screen whatever the scroll position. It is built last so that
     # Tab reaches it after the options, which is also where it is on screen.
@@ -2189,7 +2223,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         old = view["prefs"]
         new = view["prefs"] = replace(old, **changes)
         if new.reduced_motion and page_turn.running:
-            page_turn.cancel()
+            pamphlet.cancel()
             refresh_plan()
         if new.text_size != old.text_size:
             for (size, _bold, _mono), font in fonts.items():
@@ -2534,7 +2568,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         busy["on"] = True
         run["kind"], run["stopping"] = kind, False
         if kind in ("native", "install", "prefix"):
-            page_turn.cancel()
+            pamphlet.cancel()
             manual.start()
             build_progress.set("working")
             if kind == "native":
@@ -3176,7 +3210,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             return
         if view["prefs"].remember_size and root.state() == "normal":
             set_view(size=f"{root.winfo_width()}x{root.winfo_height()}")
-        page_turn.cancel()
+        pamphlet.cancel()
         root.destroy()
 
     def on_exception(exc, val, tb):
@@ -3211,6 +3245,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                     "manual_header": manual_header,
                     "step_labels": step_labels,
                     "page_turn": page_turn,
+                    "pamphlet": pamphlet,
                     "build_progress": build_progress,
                     "advanced_card": advanced_card,
                     "advanced_summary": advanced_summary,
