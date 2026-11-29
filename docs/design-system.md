@@ -151,8 +151,7 @@ be honoured by the route are informational, not editable.
 The application uses an abstract installer console, not a house: studded base,
 side rails, runtime and option pieces, and a printed terminal brick. All parts
 occupy integer stud pitches and plate-height layers, with full support below
-each elevated part. The existing cover house remains only until the branding
-regeneration pass. Use shared projection, lighting and stud geometry; retain
+each elevated part. Repository branding uses the same validated assembly model. Use shared projection, lighting and stud geometry; retain
 the original brick-built g icon. Illustrations supplement, not replace, task
 text or actual run measurements.
 
@@ -167,7 +166,7 @@ text or actual run measurements.
 | brick mint | #83C5A5 |
 | lavender | #B5A0D9 |
 
-The legacy illustration palette above remains for the original cover only.
+The original muted palette is retained for the unchanged icon and legacy control roles, not assembly illustrations.
 Application diagrams use the saturated Workshop colours on a pale-blue stage.
 The manual shows the baseplate, runtime supports, option pieces, review assembly
 and terminal. Tutorial illustrations are instructional, not run status. Native
@@ -175,3 +174,14 @@ output fills actual model pieces, reserving the last piece and bright terminal
 for a successful run; unknown progress stays indeterminate. Failed or cancelled
 runs never show a completed assembly. Exploded placement diagrams and the
 parts inventory are the next illustration stage.
+
+## Deterministic art and Project Facts
+
+All project artwork uses explicit Python/vector source and fixed layout data,
+not diffusion, randomness or externally hosted art. The app, banner, social
+cover and numbered Project Facts pamphlet share the same stud-grid assembly.
+Verify generated SVG bytes and aliases with the canonical generator's
+`--check` mode. Raster exports require pinned renderer versions and the
+bundled upstream fonts; compare repeated exports before publishing. Preserve
+the original icon and the factual safety statements. Browser text fallback
+can affect rendering even when vector source bytes match.

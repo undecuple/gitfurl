@@ -35,43 +35,8 @@ class Brick:
     d: int
     h: float
     color: str
-    window: bool = False
     terminal: bool = False
 
-
-# Legacy cover illustration: retain the original artwork until the branding pass.
-MODEL = (
-    Brick(0, 0, 0, 10, 8, 0.4, theme.BRICK_MINT),
-    Brick(1, 1, 0.4, 8, 6, 0.4, theme.CREAM),
-    Brick(1, 1, 0.8, 8, 1, 1.2, theme.SUNSHINE),
-    Brick(1, 2, 0.8, 1, 4, 1.2, theme.SUNSHINE),
-    Brick(8, 2, 0.8, 1, 4, 1.2, theme.SUNSHINE),
-    Brick(1, 6, 0.8, 3, 1, 1.2, theme.SUNSHINE),
-    Brick(4, 6, 0.8, 2, 1, 1.2, theme.LAVENDER),
-    Brick(6, 6, 0.8, 3, 1, 1.2, theme.SUNSHINE),
-    Brick(1, 1, 2, 8, 1, 1.2, theme.CREAM),
-    Brick(1, 2, 2, 1, 4, 1.2, theme.CREAM),
-    Brick(8, 2, 2, 1, 1, 1.2, theme.SUNSHINE),
-    Brick(8, 3, 2, 1, 2, 1.2, theme.SKY_BLUE, True),
-    Brick(8, 5, 2, 1, 1, 1.2, theme.SUNSHINE),
-    Brick(1, 6, 2, 1, 1, 1.2, theme.SUNSHINE),
-    Brick(2, 6, 2, 2, 1, 1.2, theme.SKY_BLUE, True),
-    Brick(4, 6, 2, 2, 1, 1.2, theme.LAVENDER),
-    Brick(6, 6, 2, 2, 1, 1.2, theme.SKY_BLUE, True),
-    Brick(8, 6, 2, 1, 1, 1.2, theme.SUNSHINE),
-    Brick(1, 1, 3.2, 8, 1, 1.2, theme.SUNSHINE),
-    Brick(1, 2, 3.2, 1, 4, 1.2, theme.SUNSHINE),
-    Brick(8, 2, 3.2, 1, 4, 1.2, theme.CREAM),
-    Brick(1, 6, 3.2, 4, 1, 1.2, theme.CREAM),
-    Brick(5, 6, 3.2, 4, 1, 1.2, theme.CREAM),
-    Brick(1, 1, 4.4, 8, 6, 0.4, theme.BRICK_CORAL),
-    Brick(1, 2, 4.8, 8, 4, 0.4, theme.BRICK_CORAL),
-    Brick(1, 3, 5.2, 8, 2, 0.4, theme.TANGERINE),
-    Brick(7, 3, 5.6, 1, 1, 1.2, theme.LAVENDER),
-    Brick(7, 3, 6.8, 1, 1, 0.4, theme.CREAM),
-)
-# Five instruction-book illustrations; these are not installation percentages.
-MILESTONES = (1, 2, 23, 26, 28)
 
 # Installer console: each piece is on an integer stud grid and plate-height layer.
 # The dark terminal face is a printed brick, not a floating screen or a house.
@@ -88,6 +53,9 @@ APP_MODEL = (
     Brick(3, 0, 4, 4, 2, 0.4, theme.WORKSHOP_BLUE),
 )
 APP_MILESTONES = (1, 4, 7, 8, 10)
+# Both application and branding use exactly the same parts and stage order.
+MODEL = APP_MODEL
+MILESTONES = APP_MILESTONES
 WIDTH, HEIGHT = 340, 260
 UNIT = 18
 
@@ -126,18 +94,6 @@ def scene(count, background=theme.PAPER, *, lit=False, palette=None, model=MODEL
         polygon([p(x1, y0, z0), p(x1, y1, z0), p(x1, y1, z1), p(x1, y0, z1)],
                 theme.mix(color, theme.CHARCOAL, .30), edge)
         polygon([p(x0, y0, z1), p(x1, y0, z1), p(x1, y1, z1), p(x0, y1, z1)], top, edge)
-        # Inset frames and mullions make glazing readable even at small sizes.
-        if b.window:
-            glass = "#FFE8A4" if lit and count >= len(model) else "#C9E8F4"
-            front = b.w > b.d
-            lo, hi = (x0, x1) if front else (y0, y1)
-            for pane in range(2):
-                a = lo + (hi-lo)*pane/2 + .10
-                e = lo + (hi-lo)*(pane+1)/2 - .10
-                bottom, upper = z0+.12, z1-.12
-                corners = ((a, bottom), (e, bottom), (e, upper), (a, upper))
-                polygon([p(u, y1, v) if front else p(x1, u, v)
-                         for u, v in corners], glass, "#466B82")
         if b.terminal:
             # A printed inset panel on a standard brick face.
             y = y1 + .001
@@ -150,10 +106,6 @@ def scene(count, background=theme.PAPER, *, lit=False, palette=None, model=MODEL
                      p(x0+1.03, y, z0+.6), p(x0+.65, y, z0+.74)], ink)
             polygon([p(x0+1.7, y, z0+.3), p(x0+2.5, y, z0+.3),
                      p(x0+2.5, y, z0+.42), p(x0+1.7, y, z0+.42)], ink)
-        # The door spans two courses; a small handle distinguishes it from a window.
-        if b.color == theme.LAVENDER and b.y == 6 and b.z == 2:
-            cx, cy = p(x1-.24, y1, z0+.35)
-            ellipse(cx, cy, 2.1, 2.1, theme.SAND, "#755D3D")
         studs = ((i, j) for i in range(b.x, b.x+b.w) for j in range(b.y, b.y+b.d))
         for i, j in sorted(studs, key=lambda ij: sum(ij)):
             if any(abs(other.z-z1) < .01 and other.x <= i < other.x+other.w
@@ -183,17 +135,24 @@ def draw_canvas(canvas, count, *, lit=False):
         draw(*coords, fill=fill, outline=outline, width=max(.5, scale*.7))
 
 
+def _decimal(value):
+    """Fixed two decimals, with a stable tie rule for generated vectors."""
+    units = int(value * 100 + .500000001)
+    return f"{units // 100}.{units % 100:02d}"
+
+
 def svg_group(count, background=theme.PAPER, *, lit=False, palette=None, model=MODEL):
     """Serialize the same scene for generated SVG artwork."""
     out = []
     for kind, points, fill, outline in scene(count, background, lit=lit, palette=palette, model=model):
         stroke = f' stroke="{outline}" stroke-width=".7" stroke-linejoin="round"' if outline else ""
         if kind == "polygon":
-            coords = " ".join(f"{points[i]:.2f},{points[i+1]:.2f}"
+            coords = " ".join(f"{_decimal(points[i])},{_decimal(points[i+1])}"
                               for i in range(0, len(points), 2))
             out.append(f'<polygon points="{coords}" fill="{fill}"{stroke}/>')
         else:
             x, y, x1, y1 = points
-            out.append(f'<ellipse cx="{(x+x1)/2:.2f}" cy="{(y+y1)/2:.2f}" '
-                       f'rx="{(x1-x)/2:.2f}" ry="{(y1-y)/2:.2f}" fill="{fill}"{stroke}/>')
+            out.append(f'<ellipse cx="{_decimal((x+x1)/2)}" cy="{_decimal((y+y1)/2)}" '
+                       f'rx="{_decimal((x1-x)/2)}" ry="{_decimal((y1-y)/2)}" '
+                       f'fill="{fill}"{stroke}/>')
     return "".join(out)
