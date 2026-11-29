@@ -823,7 +823,9 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         return 1
     from gitfurl import theme
     from gitfurl import widgets as w
+    from gitfurl.fonts_local import register_fonts
 
+    register_fonts()
     try:
         # The class names the window to the desktop: WM_CLASS becomes "gitfurl", "Gitfurl"
         # (Tk's default is "Tk"), which docks and task bars match to gitfurl.desktop and its icon.
@@ -852,12 +854,14 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
 
     fonts: dict = {}  # named fonts update the widgets that already use them
 
-    def F(size=10, bold=False, *, mono=False):
-        key = (size, bold, mono)
+    def F(size=10, bold=False, *, mono=False, step=False):
+        key = (size, bold, mono, step)
         if key not in fonts:
             family, _s, weight = w.pick_font(root, size, bold)
             if mono:
                 family = "monospace"
+            elif step and "Press Start 2P" in tkfont.families(root):
+                family, weight = "Press Start 2P", "normal"
             fonts[key] = tkfont.Font(root, family=family, weight=weight,
                                      size=round(size * view["prefs"].scale))
         return fonts[key]
@@ -1129,7 +1133,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         outer.grid_columnconfigure(0, weight=1)
         surface = theme.PAPER if name == "details" else w.BG
         if name == "details":
-            pamphlet = Pamphlet(outer)
+            pamphlet = Pamphlet(outer, F(T["title"], True), F(T["body"]))
         host = pamphlet.right if name == "details" else outer
         cv = tk.Canvas(host, bg=surface, highlightthickness=0, bd=0, yscrollincrement=1)
         if name == "details":
@@ -1355,7 +1359,8 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     step_strip = tk.Frame(manual_header, bg=theme.PAPER)
     step_labels = []
     for i in range(len(STEPS)):
-        chip = w.StepMarker(step_strip, i + 1, F(T["caption"], True))
+        chip = w.StepMarker(step_strip, i + 1, F(T["caption"], True),
+                            number_font=F(T["caption"], step=True))
         chip.grid(row=0, column=i, sticky="ew", padx=2)
         step_strip.grid_columnconfigure(i, weight=1, uniform="step")
         step_labels.append(chip)
@@ -2226,7 +2231,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             pamphlet.cancel()
             refresh_plan()
         if new.text_size != old.text_size:
-            for (size, _bold, _mono), font in fonts.items():
+            for (size, _bold, _mono, _step), font in fonts.items():
                 font.configure(size=round(size * new.scale))
             for wd in walk_widgets(root):
                 if isinstance(wd, w.PillButton):

@@ -267,10 +267,11 @@ class PillButton(tk.Canvas):
 
 class StepMarker(tk.Canvas):
     """A non-interactive numbered brick; the adjacent page title gives the full step."""
-    def __init__(self, master, number, font):
+    def __init__(self, master, number, font, *, number_font=None):
         super().__init__(master, height=30, width=42, bg=theme.PAPER,
                          highlightthickness=0, takefocus=False)
         self.number, self.font, self.phase = number, font, "upcoming"
+        self.number_font = number_font or font
         self.bind("<Configure>", lambda _event: self.redraw())
 
     def set_phase(self, phase):
@@ -290,7 +291,7 @@ class StepMarker(tk.Canvas):
             self.create_rectangle(x-5, 1, x+5, 6, fill=fill, outline="")
         brick(self, 1, 6, width-1, 29, fill, with_studs=False)
         self.create_text(width/2, 17, text="✓" if self.phase == "complete" else self.number,
-                         fill=ink, font=self.font)
+                         fill=ink, font=self.font if self.phase == "complete" else self.number_font)
 
 
 class Switch(tk.Canvas):

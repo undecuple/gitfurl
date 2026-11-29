@@ -12,7 +12,7 @@ MIN_SPREAD = 1040
 
 
 class Pamphlet:
-    def __init__(self, parent):
+    def __init__(self, parent, heading_font=None, body_font=None):
         self.frame = tk.Frame(parent, bg=theme.PAPER)
         self.frame.grid(row=1, column=0, sticky="nsew")
         self.frame.grid_rowconfigure(0, weight=1)
@@ -22,9 +22,11 @@ class Pamphlet:
         self.book.grid_rowconfigure(0, weight=1)
         self.left = tk.Frame(self.book, bg=theme.PAPER, padx=16, pady=16)
         self.heading = tk.Label(self.left, bg=theme.PAPER, fg=theme.PAPER_TEXT,
-                                font=("sans-serif", 15, "bold"), justify="left", anchor="w")
+                                font=heading_font or ("sans-serif", 15, "bold"),
+                                justify="left", anchor="w")
         self.heading.pack(fill="x")
         self.note = tk.Label(self.left, bg=theme.PAPER, fg=theme.PAPER_MUTED,
+                             font=body_font or ("sans-serif", 10),
                              justify="left", anchor="w")
         self.note.pack(fill="x", pady=(6, 10))
         self.art = tk.Canvas(self.left, bg=theme.WORKSHOP_STAGE, highlightthickness=0)
@@ -37,7 +39,8 @@ class Pamphlet:
         self.corners = tk.Frame(self.frame, bg=theme.PAPER)
         self.corners.grid_columnconfigure(1, weight=1)
         self.hint = tk.Label(self.corners, text="Drag a corner to turn the page",
-                             bg=theme.PAPER, fg=theme.PAPER_MUTED)
+                             bg=theme.PAPER, fg=theme.PAPER_MUTED,
+                             font=body_font or ("sans-serif", 10))
         self.hint.grid(row=0, column=1, sticky="ew")
         self.enabled = False
         self.wide = False

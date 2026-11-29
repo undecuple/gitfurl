@@ -56,6 +56,7 @@ jobs:
           pyinstaller --onefile --noconfirm --name gitfurl --paths src \
             --hidden-import tkinter --hidden-import gitfurl._codecs \
             --add-data "src/gitfurl/icon.png:gitfurl" \
+            --add-data "src/gitfurl/fonts:gitfurl/fonts" \
             src/gitfurl/__main__.py
       - name: smoke test the built program
         run: |
@@ -82,6 +83,9 @@ jobs:
             pyi-archive_viewer -l -r -b dist/gitfurl
           } > bundled.txt
           grep -q "_codecs" bundled.txt || { echo "the native module is not in the bundle list"; exit 1; }
+          for font in Exo2.ttf OpenSans.ttf PressStart2P.ttf Exo2-OFL.txt OpenSans-OFL.txt PressStart2P-OFL.txt; do
+            grep -Fq "gitfurl/fonts/$font" bundled.txt || { echo "missing $font"; exit 1; }
+          done
       - name: name the files and write checksums
         run: |
           ref="${GITHUB_REF_NAME:-dev}"

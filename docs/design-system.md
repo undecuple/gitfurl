@@ -17,10 +17,12 @@ warning, success and error roles separate. The existing brick-built g icon
 retains its original colours. Do not substitute artwork colours for status.
 
 Prefer installed Exo 2 for headings and Open Sans for body and controls,
-followed by Noto Sans, Roboto and readable system fallbacks. The initial
-implementation selects installed fonts only. Bundling pinned upstream font
-files with their licences, private registration, and matching repository
-artwork is a separate task; never download fonts at application runtime.
+followed by Noto Sans, Roboto and readable system fallbacks. The application packages original Exo 2, Open Sans and Press Start 2P
+files with their upstream OFL notices and registers them process-locally on
+Linux before Tk starts. Use Press Start 2P only for numbered brick markers,
+not paragraphs or critical instructions. Noto Sans and Roboto are installed
+fallbacks. Never download or install fonts system-wide at runtime. Verify
+font resolution and variable-font weights on the actual release bundle.
 
 
 | Role | Colour |
