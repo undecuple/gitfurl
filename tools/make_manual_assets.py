@@ -78,7 +78,7 @@ def banner():
     for i, color in enumerate(BANNER_COLORS):
         y = 34 + 51 * i
         body += rect(32, y, 11, 42, color, 4)
-    body += rect(56, 39, 240, 33, BRICK_YELLOW, 7)
+    body += rect(56, 39, 272, 33, BRICK_YELLOW, 7)
     body += text(70, 61, "LINUX / INSTALLATION GUIDE", 14, t.CHARCOAL, 700)
     body += text(51, 145, "gitfurl", 79, t.PAPER_TEXT, 700)
     body += text(56, 183, "Your installer. Your build.", 24, t.PAPER_TEXT, 700)
