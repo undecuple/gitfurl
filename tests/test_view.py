@@ -49,6 +49,18 @@ class ViewPrefsTests(unittest.TestCase):
         self.assertEqual(viewprefs.load(self.path).scale, 1.2)
         self.assertFalse(self.path.with_name("view.json.tmp").exists())
 
+    def test_save_ignores_stale_temp_file_and_keeps_private_mode(self):
+        self.path.parent.mkdir(parents=True)
+        stale = self.path.with_name("view.json.tmp")
+        stale.write_text("left behind")
+        stale.chmod(0o644)
+        prefs = viewprefs.ViewPrefs(language="es", tutorial_seen=True)
+        self.assertIsNone(viewprefs.save(prefs, self.path))
+        self.assertEqual(stat.S_IMODE(self.path.stat().st_mode), 0o600)
+        self.assertEqual(viewprefs.load(self.path), prefs)
+        self.assertEqual(stale.read_text(), "left behind")
+        self.assertEqual(list(self.path.parent.glob(".view-*")), [])
+
     def test_size_is_not_kept_when_remember_is_off(self):
         viewprefs.save(viewprefs.ViewPrefs(size="1200x800"), self.path)
         self.assertEqual(json.loads(self.path.read_text())["size"], "")
