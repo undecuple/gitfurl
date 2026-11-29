@@ -133,11 +133,13 @@ The running page keeps Stop available. A build space must satisfy the existing
 prefix and runtime checklist before advancing. Installer choices that cannot
 be honoured by the route are informational, not editable.
 
-The shared model is the Gitfurl Workshop: a small house with a foundation,
-colorful walls, blue windows, lavender door, stepped coral roof and chimney.
-Use its projection, lighting and stud geometry throughout. The brick-built g
-remains the application icon; the workshop is the illustration, not the logo. The
-illustrations supplement, not replace, task text or actual run measurements.
+The application uses an abstract installer console, not a house: studded base,
+side rails, runtime and option pieces, and a printed terminal brick. All parts
+occupy integer stud pitches and plate-height layers, with full support below
+each elevated part. The existing cover house remains only until the branding
+regeneration pass. Use shared projection, lighting and stud geometry; retain
+the original brick-built g icon. Illustrations supplement, not replace, task
+text or actual run measurements.
 
 ## Workshop palette and stages
 
@@ -150,11 +152,11 @@ illustrations supplement, not replace, task text or actual run measurements.
 | brick mint | #83C5A5 |
 | lavender | #B5A0D9 |
 
-The legacy illustration palette above remains until the shared assembly model
-is replaced. Cream and charcoal remain the foundation; the new yellow and
-blue control roles are distinct from semantic success/warning/error roles. The manual
-shows a baseplate, foundation, walls/windows, roof and a finished workshop.
-Tutorial illustrations are instructional, not run status. Native output fills
-actual model pieces, reserving the last piece and lit windows for a successful
-run; unknown progress stays indeterminate. Failed or cancelled runs never light
-the windows. Branding may show the complete workshop as an illustration.
+The legacy illustration palette above remains for the original cover only.
+Application diagrams use the saturated Workshop colours on a pale-blue stage.
+The manual shows the baseplate, runtime supports, option pieces, review assembly
+and terminal. Tutorial illustrations are instructional, not run status. Native
+output fills actual model pieces, reserving the last piece and bright terminal
+for a successful run; unknown progress stays indeterminate. Failed or cancelled
+runs never show a completed assembly. Exploded placement diagrams and the
+two-leaf draggable layout are the next integration stage.

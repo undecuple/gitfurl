@@ -1232,9 +1232,9 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         if not existing:
             welcome = tk.Frame(list_area, bg=theme.PAPER)
             welcome.pack(fill="x", pady=(0, SP["md"]))
-            baseplate = tk.Canvas(welcome, bg=theme.PAPER, height=110, highlightthickness=0)
+            baseplate = tk.Canvas(welcome, bg=theme.WORKSHOP_STAGE, height=110, highlightthickness=0)
             baseplate.pack(fill="x")
-            baseplate.bind("<Configure>", lambda _e: draw_canvas(baseplate, MILESTONES[0]))
+            baseplate.bind("<Configure>", lambda _e: draw_canvas(baseplate, APP_MILESTONES[0]))
             hint = tk.Label(welcome, text="Your first build starts here. Choose a prefix below.",
                             bg=theme.PAPER, fg=theme.PAPER_TEXT, font=F(T["body"]),
                             wraplength=320, justify="center")
@@ -1331,7 +1331,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
 
     from gitfurl.manual import STEPS, ManualPages, can_advance, may_run
     from gitfurl.page_turn import PageTurn
-    from gitfurl.brick_art import MILESTONES, draw_canvas
+    from gitfurl.brick_art import APP_MILESTONES, draw_canvas
 
     manual_header = tk.Frame(pages["details"], bg=theme.PAPER, padx=12, pady=8)
     manual_header.grid(row=0, column=0, sticky="ew", padx=SP["md"], pady=(SP["sm"], 0))
@@ -1356,7 +1356,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                                  "plain", F(T["body"]), outer=w.BG)
     next_step = w.PillButton(manual_controls, "Next", lambda: move_manual(1),
                              "accent", F(T["body"]), outer=w.BG)
-    manual_art = tk.Canvas(det, bg=theme.PAPER, height=156, highlightthickness=0)
+    manual_art = tk.Canvas(det, bg=theme.WORKSHOP_STAGE, height=156, highlightthickness=0)
     manual_art.pack(fill="x")
     manual_art.bind("<Configure>", lambda _e: draw_manual_art())
     manual_start = len(det.pack_slaves())
@@ -2077,7 +2077,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
 
     def draw_manual_art():
         if manual.guided and manual.page < 4:
-            draw_canvas(manual_art, MILESTONES[manual.page])
+            draw_canvas(manual_art, APP_MILESTONES[manual.page])
 
     def refresh_manual():
         locked = busy["on"] or page_turn.running

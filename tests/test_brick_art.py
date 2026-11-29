@@ -53,16 +53,49 @@ def test_svg_palette_is_opt_in_and_keeps_layout():
 def test_tk_workshop_uses_bright_art_palette():
     from unittest.mock import Mock, call
 
-    from gitfurl.brick_art import WORKSHOP_PALETTE, draw_canvas
+    from gitfurl import theme
+    from gitfurl.brick_art import APP_MILESTONES, APP_MODEL, draw_canvas
 
     canvas = Mock()
     canvas.winfo_width.return_value = WIDTH
     canvas.winfo_height.return_value = HEIGHT
-    draw_canvas(canvas, MILESTONES[-1], lit=True)
+    draw_canvas(canvas, APP_MILESTONES[-1], lit=True)
 
-    shapes = scene(MILESTONES[-1], lit=True, palette=WORKSHOP_PALETTE)
+    shapes = scene(APP_MILESTONES[-1], theme.WORKSHOP_STAGE, lit=True, model=APP_MODEL)
     for kind, method in (("polygon", canvas.create_polygon), ("oval", canvas.create_oval)):
         assert method.call_args_list == [
             call(*points, fill=fill, outline=outline, width=.7)
             for shape, points, fill, outline in shapes if shape == kind
         ]
+
+
+def test_app_model_has_full_support_and_no_overlaps():
+    from gitfurl.brick_art import APP_MILESTONES, APP_MODEL
+
+    occupied = set()
+    tops = set()
+    assert len(APP_MILESTONES) == 5
+    assert APP_MILESTONES[-1] == len(APP_MODEL)
+    for b in APP_MODEL:
+        z, h = round(b.z / .4), round(b.h / .4)
+        assert abs(b.z - z * .4) < .001
+        assert h in (1, 3) and abs(b.h - h * .4) < .001
+        assert 0 <= b.x < b.x + b.w <= 10
+        assert 0 <= b.y < b.y + b.d <= 8
+        for x in range(b.x, b.x + b.w):
+            for y in range(b.y, b.y + b.d):
+                if z:
+                    assert (x, y, z) in tops
+                for k in range(z, z + h):
+                    assert (x, y, k) not in occupied
+                    occupied.add((x, y, k))
+                tops.add((x, y, z + h))
+    for count in range(len(APP_MODEL) + 1):
+        for kind, points, _fill, _outline in scene(count, model=APP_MODEL):
+            assert kind in ("polygon", "oval")
+            assert all(0 <= x <= WIDTH for x in points[::2])
+            assert all(0 <= y <= HEIGHT for y in points[1::2])
+    assert scene(len(APP_MODEL)-1, lit=True, model=APP_MODEL) == scene(
+        len(APP_MODEL)-1, model=APP_MODEL)
+    assert scene(len(APP_MODEL), lit=True, model=APP_MODEL) != scene(
+        len(APP_MODEL), model=APP_MODEL)
