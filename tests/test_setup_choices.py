@@ -499,7 +499,10 @@ class WindowTests(Base):
             import tkinter  # noqa: F401
         except ImportError:
             self.skipTest("tkinter not installed")
-        self.write()
+        sp = spec()
+        sp.tasks.extend([("hosts", 0, "Modify Windows hosts file"),
+                         ("redist", 0, "Download redistributables")])
+        self.write(sp)
         other = self.base / "other" / "setup.exe"
         other.parent.mkdir()
         shutil.copy(self.setup, other)
