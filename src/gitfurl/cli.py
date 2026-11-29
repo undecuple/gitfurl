@@ -73,10 +73,10 @@ def build_parser() -> argparse.ArgumentParser:
     inst.add_argument("--proton-path", metavar="DIR",
                       default=os.environ.get("PROTONPATH"),
                       help="a Proton folder you already have (or set PROTONPATH); never downloaded")
-    inst.add_argument("--portable", action="store_true",
-                      help="run the installer inside bwrap with only the prefix writable, no "
-                           "network and no menu entries (reduces changes outside the prefix; "
-                           "not a guarantee); default: off")
+    inst.add_argument("--portable", "--offline", action="store_true",
+                      help="run Setup inside bwrap with its network namespace isolated and "
+                           "reduced host writes (Wine only; prefix creation runs outside "
+                           "bwrap). Downloads may fail; not a security boundary; default: off")
     inst.add_argument("--route", choices=ROUTE_CHOICES, default="auto",
                       help="auto (default): gitfurl picks the route and says why. native: "
                            "gitfurl unpacks the FreeArc archives beside an Inno Setup installer "

@@ -432,20 +432,6 @@ def theme_facts(svg: str) -> str:
 
 
 if __name__ == "__main__":
-    root = Path(__file__).resolve().parent.parent
-    out = root / "assets"
-    out.mkdir(exist_ok=True)
-    (out / "banner.svg").write_text(banner())
-    (out / "social-preview.svg").write_text(social())
-    (out / "icon.svg").write_text(icon())
-    docs = root / "docs" / "assets"
-    docs.mkdir(exist_ok=True)
-    (docs / "divider-frame.svg").write_text(divider_frame())
-    (docs / "divider-rule.svg").write_text(divider_rule())
-    (docs / "divider-stripe.svg").write_text(divider_stripe())
-    facts = root / "docs" / "project-facts.svg"
-    facts.write_text(theme_facts(facts.read_text()))
-    if "--png" in sys.argv[1:]:
-        render_pngs(root)
-    print("wrote", *sorted(p.name for p in out.glob("*.svg")),
-          *sorted(p.name for p in docs.glob("*.svg")), facts.name)
+    from make_manual_assets import main
+
+    main()

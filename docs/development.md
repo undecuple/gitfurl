@@ -47,6 +47,19 @@ Without Nix: a Rust toolchain (CI pins 1.99.1) and `pip install maturin==1.15.0`
 
 CI runs these in its `native` job, builds the module and runs the Python suite with it. Keep local builds to a few threads (`CARGO_BUILD_JOBS=4`, `nice -n 19`). `examples/cmcheck.rs` is a manual checksum tool for the real-data check in [testing.md](testing.md): it prints CRC-32s and SHA-256s and writes no decoded data.
 
+## FreeArc footer diagnostics
+
+For a user-owned archive that fails index detection, run:
+
+    PYTHONPATH=src python tools/probe_farc_footer.py /path/to/archive.bin
+
+The probe reads at most the final 64 KiB per regular file and does not follow symlinks.
+It emits signature counts, plausible descriptor CRC matches/mismatches at EOF and the
+nearest earlier matching descriptor distance. No paths, names, raw bytes, method text
+or CRC values are emitted. Review the output before sharing. A matching descriptor
+CRC does not prove block, directory or file integrity. The normal reader still searches
+the last 4096 bytes and does not accept earlier descriptors. No extraction is attempted.
+
 ## Release build dry run
 `.github/workflows/release.yml` builds the single-file program. A pushed `v*` tag builds it and attaches it to a draft release; started by hand, it is a build-only dry run:
 
@@ -69,3 +82,42 @@ Use only installers you are authorised to use. Do not copy logs, screenshots or 
 
 ## Assets
 `tools/make_assets.py` generates `assets/*.svg` from `src/gitfurl/pixelfont.py`, which the app's wordmark also uses. It also makes the README's dividers (`docs/assets/divider-*.svg`) and recolours `docs/project-facts.svg` (made as a black-on-white label) to the same palette; running it again changes nothing. With `--png` it also renders the PNG sizes, `src/gitfurl/icon.png` (the window and menu-entry icon, 64 pixels) and the favicon, with resvg and ImageMagick from PATH (for example `nix shell nixpkgs#resvg nixpkgs#imagemagick`); the favicon's 16, 32 and 48 pixel images are drawn on the pixel grid, with the tiles shown only at 48. The social preview's tagline uses Exo 2 when it is installed.
+
+## Decoder correctness and timing
+
+`tools/check_farc_block.py` checks a single stored data block against an independently
+obtained size, CRC-32 and SHA-256. Use an authorised local block and an oracle produced
+by an independent reference decoder, not by gitfurl itself. The existing CM per-job
+and ROLZ external-vector tests in [testing.md](testing.md) remain available.
+
+    PYTHONPATH=src python tools/check_farc_block.py "$LOCAL_FILE" \
+        --method "$METHOD" --offset "$OFFSET" --packed-size "$PACKED_SIZE" \
+        --size "$DECODED_SIZE" --crc32 "$REFERENCE_CRC" --sha256 "$REFERENCE_SHA" \
+        --repeat 3
+
+The tool reads one regular file without following the final symlink, checks the block
+bounds, uses the normal streaming decoder, and hashes output without saving it. It
+requires exact size and both checksums; a mismatch returns a nonzero status. It reports
+wall/CPU times, median decoded MiB/s and planned decoder memory, not actual peak RSS.
+No file names, raw decoded bytes or checksums are printed. Keep local reference metadata
+private. The default 768 MiB cap is a decoder-plan estimate, not a hard process limit;
+raise `--memory-mib` deliberately if needed. Use a separate process with a bounded
+runtime and actual OS memory limits for untrusted or large inputs. The tool is not a
+sandbox or a complete archive-integrity check. It tests a block, not installer actions.
+For a single ROLZ stage `--backend both` compares both implementations with the same
+oracle; both must be installed and pass. For a single CM stage `--threads 1` through
+`--threads 4` selects job parallelism; increase the planned-memory cap accordingly.
+
+For repeatable development baselines without external files:
+
+    PYTHONPATH=src:tests python tools/bench_farc_synthetic.py lzma --kib 1024
+    PYTHONPATH=src:tests python tools/bench_farc_synthetic.py rolz --backend python
+    PYTHONPATH=src:tests python tools/bench_farc_synthetic.py rolz --backend both
+    PYTHONPATH=src:tests python tools/bench_farc_synthetic.py cm --kib 8192 --threads 1
+    PYTHONPATH=src:tests python tools/bench_farc_synthetic.py cm --kib 8192 --threads 2 --memory-mib 1200
+
+The last three commands require the native module. Synthetic ROLZ records use literals
+and synthetic CM streams use stored segments; they exercise wiring and streaming but
+are not representative compression workloads. Fixture generation is outside the timed
+region. Compare medians on the same machine, same block, chunk size, build profile and
+warm-cache conditions. Do not use these runs to claim real-installer speedups.

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shlex
 import signal
 import subprocess
@@ -427,6 +428,7 @@ class ExecResult:
     memory: object = None  # gitfurl.memlimit.MemoryReport when the memory limit was on
     crash_seen_s: float | None = None  # seconds into the run when Wine's crash handler was seen
     unattended: object = None  # gitfurl.unattended.UnattendedReport for an unattended run
+    wine_allocation_failures: int = field(default=0, kw_only=True)  # observed in output tail
 
     def as_tuple(self):
         return (self.status, self.log_path)
@@ -474,6 +476,8 @@ def describe_result(result) -> str | None:
         text += "\n" + "\n".join(result.unattended.lines())
     if result.memory is not None:
         text += "\n" + "\n".join(result.memory.lines())
+    if result.wine_allocation_failures:
+        text += "\n" + _allocation_note(result.wine_allocation_failures)
     return text
 
 
@@ -650,6 +654,7 @@ def execute(plan: InstallPlan, wine: str, env: dict[str, str] | None = None, run
         scope.on_note = options.on_note
     memory_report = None
     unattended_report = None
+    allocation_failures = 0
     fd = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
         with os.fdopen(fd, "w") as log:
@@ -699,6 +704,8 @@ def execute(plan: InstallPlan, wine: str, env: dict[str, str] | None = None, run
             if memory_report is not None and proc.returncode != 0 and not control.cancelled \
                     and not memory_report.hit_limit:
                 memory_report.start_failure = _start_failure(log, log_path, output_start)
+            if started:
+                allocation_failures = _wine_allocation_failures(log, log_path, output_start)
             if control.cancelled and plan.portable:
                 control.notes.append("portable run: bwrap's process group was stopped and the "
                                      "sandbox ended with it (--die-with-parent); "
@@ -723,14 +730,22 @@ def execute(plan: InstallPlan, wine: str, env: dict[str, str] | None = None, run
             if memory_report is not None:
                 for line in memory_report.lines():
                     log.write(f"--- {line}\n")
+            if allocation_failures:
+                log.write(f"--- {_allocation_note(allocation_failures)}\n")
         if final is not None:
             event("progress_final", line=final.line())
         _tl_exit(options.timeline, proc.returncode, control, started, crash["seen_s"],
                  unattended_report, memory_report)
+        if allocation_failures:
+            _tl_add(options.timeline, "note",
+                    f"Wine reported {allocation_failures} virtual memory allocation failure(s)",
+                    "count in the final 2 MiB of Setup output; not proof of a kernel OOM kill")
+            event("wine_allocation_failures", count=allocation_failures)
         if unattended_report is not None:
             event("unattended_result", log_found=unattended_report.log_found,
-                  succeeded=unattended_report.succeeded, files=unattended_report.files,
-                  cancelled=unattended_report.cancelled)
+                  file_list_success_marker=unattended_report.file_list_success_marker,
+                  files=unattended_report.files, cancelled=unattended_report.cancelled,
+                  outcome=unattended_report.outcome, setup_exit_status=unattended_report.exit_status)
         if memory_report is not None:
             event("memory_limit_result", unit=scope.unit, oom_kill=memory_report.oom_kill,
                   oom_result=memory_report.oom_result, high_events=memory_report.high,
@@ -750,7 +765,8 @@ def execute(plan: InstallPlan, wine: str, env: dict[str, str] | None = None, run
         if events:
             events.close()
     return ExecResult(CANCELLED_STATUS if control.cancelled else proc.returncode, log_path,
-                      memory=memory_report, unattended=unattended_report, **facts)
+                      memory=memory_report, unattended=unattended_report,
+                      wine_allocation_failures=allocation_failures, **facts)
 
 
 def run_with_prefix(plan: InstallPlan, wine: str, create_if_missing: bool,
@@ -835,6 +851,51 @@ def run_with_prefix(plan: InstallPlan, wine: str, create_if_missing: bool,
     if on_ready is not None:
         on_ready()  # the prefix exists; e.g. take a "before" snapshot
     return execute(plan, wine, env, run, options)
+
+
+# Keep the diagnostic bounded even if an installer floods its output. This is a count of
+# messages observed, not a count of unique allocations or a measure of physical RAM use.
+_ALLOCATION_TAIL = 2 << 20
+_ALLOCATION_ERROR = re.compile(
+    rb"(?im)^(?:[0-9a-f]{4}:){0,2}err:virtual:allocate_virtual_memory "
+    rb"out of memory for allocation\b")
+
+
+def _wine_allocation_failures(log, log_path: Path, start: int) -> int:
+    """Count Wine allocation errors in the final 2 MiB of the run's own output.
+
+    Never read a replacement log or follow a symlink; diagnostics must not break the run.
+    A partial first line is ignored when the tail is clipped.
+    """
+    try:
+        log.flush()
+        with os.fdopen(os.open(log_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK),
+                       "rb") as fh:
+            actual = os.fstat(fh.fileno())
+            expected = os.fstat(log.fileno())
+            if (actual.st_dev, actual.st_ino) != (expected.st_dev, expected.st_ino):
+                return 0
+            end = actual.st_size
+            offset = max(start, end - _ALLOCATION_TAIL)
+            if offset > start:
+                fh.seek(offset - 1)
+                partial = fh.read(1) != b"\n"
+            else:
+                partial = False
+            fh.seek(offset)
+            data = fh.read(max(0, end - offset))
+        if partial:
+            data = data.partition(b"\n")[2]
+        return sum(1 for _ in _ALLOCATION_ERROR.finditer(data))
+    except OSError:
+        return 0
+
+
+def _allocation_note(count: int) -> str:
+    return (f"Wine reported {count} virtual memory allocation failure(s) in the final 2 MiB "
+            "of Setup output. This can happen with address-space or allocation limits even "
+            "when physical RAM is available; it does not establish a kernel OOM kill or the "
+            "cause of Setup's exit. See the log and memory limit report (if enabled).")
 
 
 def _start_failure(log, log_path: Path, start: int) -> str | None:
@@ -988,7 +1049,11 @@ def _tl_exit(tl, status, control, started, crash_s, unattended, memory) -> None:
     if unattended is not None:
         lines = unattended.lines()
         if lines:
-            tl.add("note", lines[0], "read from Inno Setup's own log")
+            tl.add("note", lines[0], "Inno Setup run result")
+        if unattended.log_found:
+            marker = "seen" if unattended.file_list_success_marker else "not seen"
+            tl.add("note", f"Inno Setup file-list success marker: {marker}",
+                   "the log tail only; not proof of the whole installation's success")
     if memory is not None:
         lines = memory.lines()
         if lines:

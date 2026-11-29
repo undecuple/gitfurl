@@ -124,6 +124,13 @@ class ChangeReport:
     host_removed: list = field(default_factory=list)
     keys_new: list = field(default_factory=list)
     executables: list = field(default_factory=list)  # (path, size), best guess first
+    hosts_changes: list = field(default_factory=list)  # (action, prefix-relative path)
+
+    def hosts_notice(self) -> str:
+        if not self.hosts_changes:
+            return ""
+        return "Windows hosts file metadata changed: " + ", ".join(
+            f"{action} ({path})" for action, path in self.hosts_changes)
 
     def describe_executables(self, prefix: Path | None = None) -> str:
         if not self.executables:
@@ -156,6 +163,8 @@ class ChangeReport:
                      f"{len(self.prefix_new)} new, {len(self.prefix_changed)} changed, "
                      f"{len(self.prefix_removed)} removed files; "
                      f"{len(self.keys_new)} new registry keys.")
+        if self.hosts_changes:
+            lines.append(self.hosts_notice())
         lines += part("new registry keys", self.keys_new)
         lines.append("This is best effort: it names files and registry keys, not their contents, "
                      "and does not see the rest of the disk.")
@@ -176,4 +185,16 @@ def compare(before: Snapshot, after: Snapshot, prefix: Path | None = None) -> Ch
     r.keys_new = sorted(after.keys - before.keys)
     if prefix is not None:
         r.executables = find_game_executables(prefix, r.prefix_new)
+        # Compare names in the existing snapshots; do not open hosts files or follow links.
+        target = "drive_c/windows/system32/drivers/etc/hosts"
+        for action, paths in (("created", r.prefix_new), ("modified", r.prefix_changed),
+                              ("removed", r.prefix_removed)):
+            for path in paths:
+                try:
+                    relative = Path(path).relative_to(prefix).as_posix()
+                except ValueError:
+                    continue
+                if relative.casefold() == target:
+                    # Fixed spelling avoids disclosing untrusted path text in this notice.
+                    r.hosts_changes.append((action, target))
     return r

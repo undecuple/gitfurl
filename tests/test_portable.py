@@ -288,6 +288,30 @@ class CliTests(unittest.TestCase):
         self.assertEqual(list(Path(self._data.name).iterdir()), [])
         self.assertEqual(list(Path(self._state.name).iterdir()), [])
 
+    def test_offline_alias_uses_portable_setup_and_warns_about_prefix_creation(self):
+        with mock.patch.dict("os.environ", self.env), \
+                mock.patch("gitfurl.portable.find_bwrap", return_value=BWRAP), \
+                mock.patch("subprocess.run") as run, mock.patch("subprocess.Popen") as popen:
+            code, out, _ = run_cli("install", str(self.f), "--dry-run", "--offline",
+                                   "--prefix", "p1")
+        self.assertEqual(code, 0)
+        self.assertIn("--unshare-net", out)
+        self.assertIn("Downloads may fail rather than be skipped", out)
+        self.assertIn("that step runs outside this wrapper", out)
+        run.assert_not_called()
+        popen.assert_not_called()
+        self.assertEqual(list(Path(self._data.name).iterdir()), [])
+
+    def test_offline_alias_does_not_fall_back_without_bwrap(self):
+        with mock.patch.dict("os.environ", self.env), \
+                mock.patch("gitfurl.portable.find_bwrap", return_value=None), \
+                mock.patch("subprocess.run") as run, mock.patch("subprocess.Popen") as popen:
+            code, _, err = run_cli("install", str(self.f), "--dry-run", "--offline")
+        self.assertEqual(code, 1)
+        self.assertIn("bwrap", err)
+        run.assert_not_called()
+        popen.assert_not_called()
+
     def test_dry_run_without_bwrap_is_an_error(self):
         with mock.patch.dict("os.environ", self.env), \
                 mock.patch("gitfurl.portable.find_bwrap", return_value=None):

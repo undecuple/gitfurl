@@ -55,6 +55,7 @@ from gitfurl.prefixes import prefix_path, validate_prefix_name
 MAX_ARCHIVES = 64  # FreeArc files beside the installer that are read
 MAX_DIR_ENTRIES = 10_000  # directory entries looked at when searching for them
 CHUNK = 1 << 20  # bytes read or decoded at a time (also how often Stop is checked)
+PROGRESS_BYTES = 8 * CHUNK  # also report progress inside large files
 NAME_MAX = 255  # bytes of one path part (Linux)
 PATH_MAX = 4000  # bytes of one relative path
 MAX_FOLDERS = 1_000_000  # distinct folders in one extraction (all archives together)
@@ -892,6 +893,7 @@ def _write_all(plan, opened, root, cancel, on_progress, on_event=None,
                     current[:] = [shown]
                     act.file_start(shown)
                     crc, left = 0, entry.size
+                    next_report = PROGRESS_BYTES
                     try:
                         while left:
                             if at == len(buf):
@@ -902,6 +904,11 @@ def _write_all(plan, opened, root, cancel, on_progress, on_event=None,
                             crc = zlib.crc32(piece, crc)
                             while piece:
                                 piece = piece[os.write(out, piece):]
+                            written = entry.size - left
+                            if on_progress is not None and left and written >= next_report:
+                                on_progress(done + written, plan.total_size)
+                                next_report = written + PROGRESS_BYTES
+                                stop()
                         try:  # through the open file: never another file of that name
                             os.utime(out, (entry.mtime, entry.mtime))
                         except (OSError, OverflowError, ValueError):

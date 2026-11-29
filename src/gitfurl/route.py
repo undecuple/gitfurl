@@ -511,7 +511,7 @@ def _rate_text(done: int, total: int, elapsed: float) -> str:
         left = int((total - done) / rate)
         m, s = divmod(left, 60)
         h, m = divmod(m, 60)
-        eta = f", ETA {h}h{m:02d}m" if h else f", ETA {m}m{s:02d}s"
+        eta = f", estimated ETA {h}h{m:02d}m" if h else f", estimated ETA {m}m{s:02d}s"
     return (f"native unpack: {farc._size(done)} of {farc._size(total)} ({pct:.1f}%), "
             f"{farc._size(int(rate))}/s{eta}")
 

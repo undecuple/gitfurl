@@ -41,6 +41,7 @@ class ChoicesPanel:
                                 font=small)
         self.silent.pack(side="left")
         self.wizard.pack(side="left", padx=(6, 0))
+        self.frame.bind("<Configure>", self._wrap)
         self.body = tk.Frame(self.frame, bg=bg)
         self.body.pack(fill="x")
         self.key = None
@@ -48,6 +49,12 @@ class ChoicesPanel:
         self.loaded = None  # (Setup, Choices) or None
         self.values: dict = {}
         self.vars: dict = {}
+
+    def _wrap(self, event):
+        self.note.configure(wraplength=max(80, event.width - 12))
+        for child in self.body.winfo_children():
+            if isinstance(child, self.tk.Label):
+                child.configure(wraplength=max(80, event.width - 48))
 
     # -- state --
 
@@ -127,7 +134,8 @@ class ChoicesPanel:
                 tk.Checkbutton(self.body, text=r.text, variable=var, command=self._changed,
                                bg=self.bg, fg=self.fg, selectcolor=self.bg,
                                activebackground=self.bg, activeforeground=self.fg,
-                               font=self.font, anchor="w", highlightthickness=0,
+                               font=self.font, anchor="w", highlightthickness=1, highlightcolor=self.fg,
+                               highlightbackground=self.bg, disabledforeground=self.muted,
                                state="normal" if r.enabled and applied else "disabled"
                                ).pack(fill="x", padx=(pad, 0))
             else:  # radio
@@ -142,6 +150,7 @@ class ChoicesPanel:
                                    command=self._changed, bg=self.bg, fg=self.fg,
                                    selectcolor=self.bg, activebackground=self.bg,
                                    activeforeground=self.fg, font=self.font, anchor="w",
-                                   highlightthickness=0,
+                                   highlightthickness=1, highlightcolor=self.fg,
+                               highlightbackground=self.bg, disabledforeground=self.muted,
                                    state="normal" if r.enabled and applied else "disabled"
                                    ).pack(fill="x", padx=(18, 0))
