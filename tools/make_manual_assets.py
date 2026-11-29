@@ -10,11 +10,13 @@ from pathlib import Path
 from xml.sax.saxutils import escape
 
 from gitfurl import theme as t
-from gitfurl.brick_art import MODEL, MILESTONES, svg_group
+from gitfurl.brick_art import (BRICK_YELLOW, MILESTONES, MODEL, WORKSHOP_COLORS,
+                               WORKSHOP_PALETTE, svg_group)
 from gitfurl.pixelfont import BIG
 
 ROOT = Path(__file__).resolve().parent.parent
 FONT = "DejaVu Sans, Liberation Sans, sans-serif"
+BANNER_STAGE = "#E4F2F6"
 
 
 def rect(x, y, w, h, fill, radius=0):
@@ -32,10 +34,11 @@ def svg(w, h, title, body):
             f'font-family="{FONT}"><title id="title">{escape(title)}</title>{body}</svg>\n')
 
 
-def steps(x, y, size, active=0):
+def steps(x, y, size, active=0, *, colors=None):
     result = []
     for i in range(5):
-        fill = t.MINT_SAGE if i < active else t.APRICOT if i == active else t.FOREST_SLATE
+        fill = (colors[i] if colors else t.MINT_SAGE if i < active
+                else t.APRICOT if i == active else t.FOREST_SLATE)
         px = x + i * (size + 7)
         result.extend((rect(px+size*.2, y, size*.23, size*.15, fill, 1),
                        rect(px+size*.57, y, size*.23, size*.15, fill, 1),
@@ -43,7 +46,7 @@ def steps(x, y, size, active=0):
     return "".join(result)
 
 
-def animated_model():
+def animated_model(background=t.PAPER, palette=None):
     css = [".build-stage{opacity:0}.build-final{opacity:1}",
            "@media (prefers-reduced-motion:no-preference){"]
     groups = []
@@ -56,23 +59,31 @@ def animated_model():
         css.append(f"@keyframes {name}{{0%{{opacity:{int(i == 0)}}}"
                    f"{start}%{{opacity:1}}{end}%{{opacity:{int(final)}}}}}")
         klass = f"build-stage {name}" + (" build-final" if final else "")
-        groups.append(f'<g class="{klass}">{svg_group(count, lit=final)}</g>')
+        art = svg_group(count, background, lit=final, palette=palette)
+        groups.append(f'<g class="{klass}">{art}</g>')
     css.append("}")
     return "<style>" + "".join(css) + "</style>" + "".join(groups)
 
 
 def banner():
-    body = rect(0, 0, 960, 320, t.CHARCOAL, 12)
-    body += rect(14, 14, 932, 292, t.PAPER, 7)
-    body += rect(32, 32, 6, 256, t.APRICOT, 2)
-    body += text(56, 63, "LINUX / INSTALLATION GUIDE", 14, t.PAPER_MUTED, 700)
-    body += text(51, 133, "gitfurl", 70, t.PAPER_TEXT, 700)
-    body += text(56, 174, "Your installer. Your build.", 22, t.PAPER_TEXT, 700)
-    body += text(56, 203, "Review the plan before anything runs.", 15)
-    body += text(56, 229, "Wine / Proton / supported native extraction", 13, t.PAPER_MUTED)
-    body += steps(56, 254, 31, 2)
-    body += rect(525, 46, 1, 228, t.PAPER_BORDER)
-    body += '<g transform="translate(545 20) scale(1.11)">' + animated_model() + "</g>"
+    body = rect(0, 0, 960, 320, t.CHARCOAL, 14)
+    body += rect(14, 14, 932, 292, t.PAPER, 8)
+    body += rect(515, 27, 417, 266, BANNER_STAGE, 10)
+    # Studded edge pieces frame the illustration without sitting behind the text.
+    for i, color in enumerate(WORKSHOP_COLORS):
+        y = 34 + 51 * i
+        body += rect(32, y, 11, 42, color, 4)
+    body += rect(56, 39, 272, 33, BRICK_YELLOW, 7)
+    body += text(70, 61, "LINUX / INSTALLATION GUIDE", 14, t.CHARCOAL, 700)
+    body += text(51, 145, "gitfurl", 79, t.PAPER_TEXT, 700)
+    body += text(56, 183, "Your installer. Your build.", 24, t.PAPER_TEXT, 700)
+    body += text(56, 213, "Review the plan before anything runs.", 17)
+    body += text(56, 240, "Wine / Proton / supported native extraction", 14, t.PAPER_MUTED)
+    body += steps(56, 258, 37, colors=WORKSHOP_COLORS)
+    body += '<g transform="translate(538 21) scale(1.07)">'
+    body += animated_model(BANNER_STAGE, WORKSHOP_PALETTE) + "</g>"
+    body += rect(770, 35, 146, 29, BRICK_YELLOW, 6)
+    body += text(780, 54, "BUILD WITH A PLAN", 12, t.CHARCOAL, 700)
     return svg(960, 320, "gitfurl — your installer, your build", body)
 
 
@@ -137,7 +148,8 @@ def facts():
     body += text(34, 113, "Build with a plan.", 36, t.PAPER_TEXT, 700)
     body += text(36, 144, "A Linux helper for software you already have.", 18)
     body += rect(36, 167, 588, 1, t.PAPER_BORDER)
-    body += '<g transform="translate(370 183) scale(.69)">' + svg_group(len(MODEL), lit=True) + "</g>"
+    art = svg_group(len(MODEL), lit=True, palette=WORKSHOP_PALETTE)
+    body += '<g transform="translate(370 183) scale(.69)">' + art + "</g>"
     entries = (
         ("01", "Choose an installer", "Use a local Windows installer.", "Keep its archives nearby."),
         ("02", "Prepare a space", "Use a dedicated Wine prefix.", "It is not a security sandbox."),
@@ -148,8 +160,8 @@ def facts():
         y = 193 + i*82
         body += rect(36, y, 40, 31, t.APRICOT, 3)
         body += text(44, y+22, number, 16, t.CHARCOAL, 700)
-        body += text(90, y+19, title, 18, t.PAPER_TEXT, 700)
-        body += text(90, y+41, line1, 14) + text(90, y+60, line2, 14)
+        body += text(90, y+22, title, 21, t.PAPER_TEXT, 700)
+        body += text(90, y+46, line1, 18) + text(90, y+68, line2, 18)
     body += rect(36, 536, 588, 150, t.FOREST_SLATE, 5)
     body += text(52, 568, "KNOW THE LIMITS", 17, t.SAND, 700)
     for i, line in enumerate((
@@ -158,7 +170,7 @@ def facts():
         "Compatibility with particular installers is unverified.",
         "A successful exit does not prove the program works.",
     )):
-        body += text(52, 595+i*22, line, 14, t.CREAM)
+        body += text(52, 595+i*22, line, 17, t.CREAM)
     body += text(36, 726, "Linux x86-64 release / Python 3.11+ / GPL-3.0-or-later", 14)
     body += text(36, 752, "See the user guide and status page for current evidence.", 14)
     body += text(36, 780, "github.com/undecuple/gitfurl", 13, t.PAPER_MUTED)
