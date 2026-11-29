@@ -49,6 +49,7 @@ class ChoicesPanel:
         self.loaded = None  # (Setup, Choices) or None
         self.values: dict = {}
         self.vars: dict = {}
+        self.controls: dict = {}
 
     def _wrap(self, event):
         self.note.configure(wraplength=max(80, event.width - 12))
@@ -108,14 +109,22 @@ class ChoicesPanel:
     def _rebuild(self) -> None:
         if not self.frame.winfo_exists():
             return
+        # Rebuilding dependent choices destroys their widgets. Preserve keyboard
+        # position for the same choice without taking focus from other controls.
+        focused = self.frame.focus_get()
+        key = next((key for key, widget in self.controls.items() if widget is focused), None)
         self._build()
         self.on_change()
+        replacement = self.controls.get(key)
+        if replacement is not None and replacement.cget("state") == "normal":
+            replacement.focus_set()
 
     def _build(self) -> None:
         tk = self.tk
         for child in self.body.winfo_children():
             child.destroy()
         self.vars = {}
+        self.controls = {}
         if self.loaded is None:
             return
         ch = self.loaded[1]
@@ -131,13 +140,16 @@ class ChoicesPanel:
             elif r.kind == "check":
                 var = tk.BooleanVar(value=bool(r.value))
                 self.vars[r.key] = var
-                tk.Checkbutton(self.body, text=r.text, variable=var, command=self._changed,
-                               bg=self.bg, fg=self.fg, selectcolor=self.bg,
-                               activebackground=self.bg, activeforeground=self.fg,
-                               font=self.font, anchor="w", highlightthickness=1, highlightcolor=self.fg,
-                               highlightbackground=self.bg, disabledforeground=self.muted,
-                               state="normal" if r.enabled and applied else "disabled"
-                               ).pack(fill="x", padx=(pad, 0))
+                control = tk.Checkbutton(
+                    self.body, text=r.text, variable=var, command=self._changed,
+                    bg=self.bg, fg=self.fg, selectcolor=self.bg,
+                    activebackground=self.bg, activeforeground=self.fg,
+                    font=self.font, anchor="w", highlightthickness=1, highlightcolor=self.fg,
+                    highlightbackground=self.bg, disabledforeground=self.muted,
+                    state="normal" if r.enabled and applied else "disabled",
+                )
+                control.pack(fill="x", padx=(pad, 0))
+                self.controls[r.key, None] = control
             else:  # radio
                 var = tk.StringVar(value=str(r.value))
                 self.vars[r.key] = var
@@ -146,11 +158,13 @@ class ChoicesPanel:
                 tk.Label(box, text=r.text, bg=self.bg, fg=self.fg, font=self.font,
                          anchor="w").pack(fill="x")
                 for value, text in r.options:
-                    tk.Radiobutton(box, text=text, value=value, variable=var,
-                                   command=self._changed, bg=self.bg, fg=self.fg,
-                                   selectcolor=self.bg, activebackground=self.bg,
-                                   activeforeground=self.fg, font=self.font, anchor="w",
-                                   highlightthickness=1, highlightcolor=self.fg,
-                               highlightbackground=self.bg, disabledforeground=self.muted,
-                                   state="normal" if r.enabled and applied else "disabled"
-                                   ).pack(fill="x", padx=(18, 0))
+                    control = tk.Radiobutton(
+                        box, text=text, value=value, variable=var,
+                        command=self._changed, bg=self.bg, fg=self.fg,
+                        selectcolor=self.bg, activebackground=self.bg, activeforeground=self.fg,
+                        font=self.font, anchor="w", highlightthickness=1, highlightcolor=self.fg,
+                        highlightbackground=self.bg, disabledforeground=self.muted,
+                        state="normal" if r.enabled and applied else "disabled",
+                    )
+                    control.pack(fill="x", padx=(18, 0))
+                    self.controls[r.key, value] = control

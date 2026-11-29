@@ -48,9 +48,14 @@ def main() -> int:
         assert panel.vars["t:hosts"].get() and panel.vars["t:redist"].get()
         panel.vars["t:hosts"].set(False)
         panel.vars["t:redist"].set(False)
-        panel.vars["t:quicklaunch"].set(True)
-        panel._changed()
+        quicklaunch = panel.controls["t:quicklaunch", None]
+        quicklaunch.focus_force()
+        pump(root, lambda: root.focus_get() is quicklaunch, "keyboard focus on the choice")
+        quicklaunch.invoke()
         pump(root, lambda: "/TASKS=desktopicon,quicklaunch" in plan(), "the changed answer")
+        assert panel.controls["t:quicklaunch", None] is not quicklaunch
+        pump(root, lambda: root.focus_get() is panel.controls["t:quicklaunch", None],
+             "keyboard focus restored after rebuilding the choices")
         assert "tasks desktopicon, quicklaunch" in plan(), plan()
         assert ",!hosts,!redist" in plan(), plan()
         panel.wizard.invoke()
