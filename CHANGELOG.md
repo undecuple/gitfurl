@@ -4,6 +4,11 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+- Add optional guided installation pages with Workshop illustrations, measured native extraction progress, and page turns that respect the reduced-motion setting. Compact mode is still available.
+- Add a first-run guide in English, Spanish, and Russian, with the language and guide dismissal saved locally. This does not translate the whole application.
+- Give the README and Project Facts the instruction-manual visual style. Keep the brick-built g as the application icon.
+- Improve the run log's scrolling and live follow behavior. Expose supported Inno tasks and the silent or interactive Setup choice near the installer field.
+
 - Nix: package the application with tkinter, native decoders, desktop entry and icons. The default flake package and app now launch/build Gitfurl; `.#codecs` remains available.
 - Report Wine virtual memory allocation failures separately from kernel OOM kills, using a bounded sample of Setup output.
 - Group consecutive identical Wine messages in scrubbed support reports, preserving repetition counts and leaving raw logs unchanged.

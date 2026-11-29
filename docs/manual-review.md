@@ -1,47 +1,26 @@
-# Manual redesign review and validation
+# Manual redesign validation
 
-The manual redesign is a stack of draft changes; do not treat it as released or
-merge-ready. The earlier installer behavior PRs overlap with gui.py and view
-preferences and should be reconciled before integrating the manual stack.
+The Workshop redesign is integrated on main through [#116](https://github.com/undecuple/gitfurl/pull/116).
+That PR brought the earlier installer improvements and the full UI stack together.
+The [main CI run](https://github.com/undecuple/gitfurl/actions/runs/46208801443)
+passed the Python 3.11, Python 3.12, native, and secret-check jobs;
+[CodeQL](https://github.com/undecuple/gitfurl/actions/runs/46208801444) passed.
+Those checks do not verify particular Windows installers, physical-desktop
+accessibility or the packaged application.
 
-## Review order
+## Checks for a release candidate
 
-1. #104 — theme and design system.
-2. #105 — onboarding and translation catalogs.
-3. #106 — guided installation pages.
-4. #107 — paper turns.
-5. #108 — measured progress and outcomes.
-6. #109 — advanced overrides and view preference.
-7. #110 — shared isometric model.
-8. #111 — README and SVG artwork.
-9. Layout and validation — fixed navigation, scrolling guide and window tests.
-
-The repository uses squash merges; after each approved parent lands, bring
-the updated main into the next branch or prepare a fresh branch containing
-only its unique commits, resolve overlaps, verify the diff, and retarget to
-main. Do not force-push or assume a stacked PR has passed main-targeted CI.
-Keep original branches until their changes have been reviewed.
-
-## Required checks on the integrated source
-
-```sh
-nix shell nixpkgs#uv -c uvx --from ruff==0.11.13 ruff check .
-nix develop -c env PYTHONPATH=src python -m pytest -q
-nix flake check
-nix build .#gitfurl
-```
-
-Verify pytest 8.3.5 is used for CI parity. Run graphical tests with Xvfb
-installed, then manually inspect a physical desktop at 900x620 and 1300x860,
-all supported text sizes, English, Spanish and Russian, and reduced motion.
-Review keyboard navigation, page transitions, dialog focus, small-screen
-wrapping, active override visibility, run approval, Stop, logs, and failure
-results. Use synthetic installers only; do not start Wine or a real installer
-for a presentation test. Verify asset regeneration and inspect the README
-and social preview on a narrow viewport.
-
-Existing screenshot and icon assets still show the prior design. Capture
-new screenshots with synthetic data only after the integrated UI passes.
-Full main-window localization, physical-desktop accessibility, release artwork,
-new application icons and the actual GitHub social-preview setting remain
-follow-up work. No integration or CI success is claimed by this document.
+- Run the pinned lint and source test suite. Run GUI tests under Xvfb, then
+  inspect real desktop layouts at 900×620 and 1300×860 and every text scale.
+- Verify keyboard navigation, reduced motion, scrollable onboarding in English,
+  Spanish and Russian, active overrides, explicit run approval, Stop, and the
+  final status and log. Use synthetic fixtures, not a real installer.
+- Run `nix flake check` and `nix build .#gitfurl`, and note the architecture.
+- Run the existing artifact-only release build for the candidate. On a fresh
+  configuration, check that the packaged app opens the onboarding language picker.
+  The current window smoke check only verifies process survival under Xvfb.
+- Compare the committed assets with the generator output. Check the rendered
+  README animation and reduced-motion fallback. Verify GitHub's live social
+  preview separately from the tracked PNG.
+- Replace older screenshots only with captures from the validated UI using
+  synthetic data. Full-window localization remains out of scope.
