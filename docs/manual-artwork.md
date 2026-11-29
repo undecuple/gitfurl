@@ -12,10 +12,10 @@ PYTHONPATH=src python tools/make_manual_assets.py --check
 PYTHONPATH=src python tools/make_manual_assets.py --social-png
 ```
 
-The optional raster export uses resvg, with only the three bundled upstream
-fonts loaded for the social card. Use a fixed resvg version and environment
-when verifying raster bytes; browser SVG text can fall back to installed
-fonts. The full `--png` export also requires ImageMagick and regenerates the
+The social PNG export requires resvg 0.50.0, with only the three bundled
+upstream fonts loaded. The Linux x86-64 CI renderer is pinned by SHA-256;
+two exports must agree byte-for-byte and match the tracked PNG. Browser SVG
+text can fall back to installed fonts. The full `--png` export also requires ImageMagick and regenerates the
 icon sizes and favicon. Use `--social-png` for a cover-only change to avoid
 changing the existing icons. SVG aliases must be byte-identical.
 

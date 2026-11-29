@@ -151,7 +151,8 @@ be honoured by the route are informational, not editable.
 The application uses an abstract installer console, not a house: studded base,
 side rails, runtime and option pieces, and a printed terminal brick. All parts
 occupy integer stud pitches and plate-height layers, with full support below
-each elevated part. Repository branding uses the same validated assembly model. Use shared projection, lighting and stud geometry; retain
+each elevated part. Repository branding uses the same validated assembly model. Use shared
+projection, lighting and stud geometry; retain
 the original brick-built g icon. Illustrations supplement, not replace, task
 text or actual run measurements.
 
@@ -159,14 +160,14 @@ text or actual run measurements.
 
 | Decorative brick | Colour |
 |---|---|
-| tangerine | #F4A261 |
-| sunshine | #F6CF57 |
-| brick coral | #E77C73 |
-| sky blue | #79ADD9 |
-| brick mint | #83C5A5 |
-| lavender | #B5A0D9 |
+| red | #E23839 |
+| yellow | #FACC30 |
+| blue | #158FC2 |
+| orange | #F65A1D |
+| lime | #9BC837 |
 
-The original muted palette is retained for the unchanged icon and legacy control roles, not assembly illustrations.
+The original muted palette is retained for the unchanged icon and legacy
+control roles, not assembly illustrations.
 Application diagrams use the saturated Workshop colours on a pale-blue stage.
 The manual shows the baseplate, runtime supports, option pieces, review assembly
 and terminal. Tutorial illustrations are instructional, not run status. Native

@@ -588,6 +588,21 @@ class WindowPolishTests(unittest.TestCase):
         ''', start="details")
         self.assertTrue(all(r.values()), r)
 
+    def test_bundled_fonts_resolve_in_tk(self):
+        r = run_window('''
+            from tkinter import font as tkfont
+            from gitfurl.fonts_local import register_fonts
+
+            result["registered"] = register_fonts()
+            families = {name.casefold() for name in tkfont.families(root)}
+            for name in ("Exo 2", "Open Sans", "Press Start 2P"):
+                result[name] = name.casefold() in families
+            result["heading"] = w.pick_font(root, 22, True)[0] == "Exo 2"
+            result["body"] = w.pick_font(root, 10)[0] == "Open Sans"
+            finish(root)
+        ''', start="details")
+        self.assertTrue(all(r.values()), r)
+
     def test_translated_guide_scroll_and_dismissal(self):
         r = run_window('''
             from gitfurl.tutorial import show_guide

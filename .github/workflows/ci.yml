@@ -73,6 +73,47 @@ jobs:
           PYTHONPATH=src python -c "from gitfurl import farc_codecs as f; assert f.cm_available()"
           PYTHONPATH=src python -m pytest -q
 
+  artwork:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: check deterministic vector sources and raster social card
+        run: |
+          set -eu
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          curl -sSfL -o "$tmp/resvg.tgz" https://github.com/linebender/resvg/releases/download/v0.50.0/resvg-linux-x86_64.tar.gz
+          echo "5d1c9ffd43c82fb802d92cef8100055c612cd3e248d5a787c20079293a456e21  $tmp/resvg.tgz" | sha256sum -c -
+          tar -xzf "$tmp/resvg.tgz" -C "$tmp"
+          renderer="$(find "$tmp" -type f -name resvg -print -quit)"
+          test -n "$renderer"
+          export PATH="$(dirname "$renderer"):$PATH"
+          PYTHONPATH=src python tools/make_manual_assets.py --check
+          cp assets/social-preview.png "$tmp/tracked.png"
+          PYTHONPATH=src python tools/make_manual_assets.py --social-png
+          cp assets/social-preview.png "$tmp/first.png"
+          PYTHONPATH=src python tools/make_manual_assets.py --social-png
+          cmp "$tmp/first.png" assets/social-preview.png
+          sha256sum assets/social-preview.png
+          if ! cmp -s "$tmp/tracked.png" assets/social-preview.png; then
+            echo "::group::Regenerated social preview for this draft (public image data)"
+            base64 -w76 assets/social-preview.png | sed 's/^/ARTWORK_PNG /'
+            echo "::endgroup::"
+            echo "::error::Regenerate and commit the social preview PNG"
+            exit 1
+          fi
+          git diff --exit-code -- '*.svg' assets/social-preview.png
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: gitfurl-branding-preview
+          path: assets/social-preview.png
+          if-no-files-found: error
+
   secrets:
     runs-on: ubuntu-latest
     timeout-minutes: 10
