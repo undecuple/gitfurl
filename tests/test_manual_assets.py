@@ -47,7 +47,7 @@ def test_project_facts_retains_safety_and_four_steps():
 def test_social_export_accepts_pinned_renderer_version(monkeypatch, tmp_path, output):
     g = load_generator()
     monkeypatch.setattr(g.subprocess, "check_output", lambda *args, **kw: output)
-    run = Mock()
+    run = Mock(return_value=Mock(stderr=""))
     monkeypatch.setattr(g.subprocess, "run", run)
     g.render_social_png(tmp_path)
     run.assert_called_once()
@@ -63,3 +63,21 @@ def test_social_export_rejects_other_renderer_versions(monkeypatch, tmp_path, ou
     with pytest.raises(SystemExit, match="Use resvg 0.50.0"):
         g.render_social_png(tmp_path)
     run.assert_not_called()
+
+
+def test_brand_fonts_use_quoted_css_family_names():
+    g = load_generator()
+    for brand in (g.banner(), g.social(), g.facts()):
+        root = ET.fromstring(brand)
+        for node in root.iter("{http://www.w3.org/2000/svg}text"):
+            family = node.attrib["font-family"]
+            assert family.startswith(("'Exo 2', ", "'Open Sans', "))
+
+
+def test_social_export_refuses_renderer_diagnostics(monkeypatch, tmp_path):
+    g = load_generator()
+    monkeypatch.setattr(g.subprocess, "check_output", lambda *args, **kw: "0.50.0")
+    run = Mock(return_value=Mock(stderr="Warning: No match for font-family"))
+    monkeypatch.setattr(g.subprocess, "run", run)
+    with pytest.raises(SystemExit, match="Unexpected social artwork renderer diagnostics"):
+        g.render_social_png(tmp_path)

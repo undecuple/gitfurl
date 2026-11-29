@@ -16,6 +16,7 @@ from gitfurl.pixelfont import BIG
 
 ROOT = Path(__file__).resolve().parent.parent
 FONT = "DejaVu Sans, Liberation Sans, sans-serif"
+BRAND_FONT = "'DejaVu Sans', 'Liberation Sans', sans-serif"
 
 
 def rect(x, y, w, h, fill, radius=0):
@@ -34,9 +35,9 @@ def svg(w, h, title, body):
 
 
 def _layout_text(x, y, value, size, ink, weight):
-    family = "Exo 2" if weight >= 700 else "Open Sans"
+    family = "'Exo 2'" if weight >= 700 else "'Open Sans'"
     return (f'<text x="{x}" y="{y}" font-size="{size}" font-weight="{weight}" '
-            f'font-family="{family}, {FONT}" fill="{ink}">{escape(value)}</text>')
+            f'font-family="{family}, {BRAND_FONT}" fill="{ink}">{escape(value)}</text>')
 
 
 def _animation(x, y, scale, background):
@@ -168,8 +169,13 @@ def render_social_png(root):
     font_args = ["--skip-system-fonts"]
     for name in ("Exo2.ttf", "OpenSans.ttf", "PressStart2P.ttf"):
         font_args += ["--use-font-file", str(fonts / name)]
-    subprocess.run(["resvg", *font_args, str(root / "assets" / "social-preview.svg"),
-                    str(root / "assets" / "social-preview.png")], check=True)
+    result = subprocess.run(
+        ["resvg", *font_args, str(root / "assets" / "social-preview.svg"),
+         str(root / "assets" / "social-preview.png")],
+        check=True, capture_output=True, text=True,
+    )
+    if result.stderr.strip():
+        raise SystemExit(f"Unexpected social artwork renderer diagnostics:\n{result.stderr}")
 
 
 def main():
