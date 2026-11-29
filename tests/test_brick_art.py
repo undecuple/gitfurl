@@ -48,3 +48,21 @@ def test_svg_palette_is_opt_in_and_keeps_layout():
     assert ET.tostring(bright) != ET.tostring(original)
     assert ET.tostring(original) == ET.tostring(
         ET.fromstring("<svg>" + svg_group(len(MODEL), lit=True) + "</svg>"))
+
+
+def test_tk_workshop_uses_bright_art_palette():
+    from unittest.mock import Mock, call
+
+    from gitfurl.brick_art import WORKSHOP_PALETTE, draw_canvas
+
+    canvas = Mock()
+    canvas.winfo_width.return_value = WIDTH
+    canvas.winfo_height.return_value = HEIGHT
+    draw_canvas(canvas, MILESTONES[-1], lit=True)
+
+    shapes = scene(MILESTONES[-1], lit=True, palette=WORKSHOP_PALETTE)
+    for kind, method in (("polygon", canvas.create_polygon), ("oval", canvas.create_oval)):
+        assert method.call_args_list == [
+            call(*points, fill=fill, outline=outline, width=.7)
+            for shape, points, fill, outline in shapes if shape == kind
+        ]

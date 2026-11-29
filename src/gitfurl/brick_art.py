@@ -11,6 +11,20 @@ from dataclasses import dataclass
 from gitfurl import theme
 
 
+# Decorative only: used by Workshop art, never by controls or status indicators.
+BRICK_RED, BRICK_YELLOW, BRICK_BLUE, BRICK_ORANGE, BRICK_LIME = (
+    "#E23839", "#FACC30", "#158FC2", "#F65A1D", "#9BC837")
+WORKSHOP_COLORS = (BRICK_RED, BRICK_YELLOW, BRICK_BLUE, BRICK_ORANGE, BRICK_LIME)
+WORKSHOP_PALETTE = {
+    theme.BRICK_CORAL: BRICK_RED,
+    theme.TANGERINE: "#F35A48",
+    theme.SUNSHINE: BRICK_YELLOW,
+    theme.SKY_BLUE: BRICK_BLUE,
+    theme.LAVENDER: BRICK_ORANGE,
+    theme.BRICK_MINT: BRICK_LIME,
+}
+
+
 @dataclass(frozen=True)
 class Brick:
     x: int
@@ -133,7 +147,7 @@ def draw_canvas(canvas, count, *, lit=False):
     scale = min(width/WIDTH, height/HEIGHT)
     ox, oy = (width-WIDTH*scale)/2, (height-HEIGHT*scale)/2
     canvas.delete("all")
-    for kind, points, fill, outline in scene(count, lit=lit):
+    for kind, points, fill, outline in scene(count, lit=lit, palette=WORKSHOP_PALETTE):
         coords = [v*scale+(ox if i % 2 == 0 else oy) for i, v in enumerate(points)]
         draw = canvas.create_polygon if kind == "polygon" else canvas.create_oval
         draw(*coords, fill=fill, outline=outline, width=max(.5, scale*.7))

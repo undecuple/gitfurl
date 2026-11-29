@@ -10,17 +10,12 @@ from pathlib import Path
 from xml.sax.saxutils import escape
 
 from gitfurl import theme as t
-from gitfurl.brick_art import MODEL, MILESTONES, svg_group
+from gitfurl.brick_art import (BRICK_YELLOW, MILESTONES, MODEL, WORKSHOP_COLORS,
+                               WORKSHOP_PALETTE, svg_group)
 from gitfurl.pixelfont import BIG
 
 ROOT = Path(__file__).resolve().parent.parent
 FONT = "DejaVu Sans, Liberation Sans, sans-serif"
-BRICK_RED, BRICK_YELLOW, BRICK_BLUE, BRICK_ORANGE, BRICK_LIME = (
-    "#E23839", "#FACC30", "#158FC2", "#F65A1D", "#9BC837")
-BANNER_COLORS = (BRICK_RED, BRICK_YELLOW, BRICK_BLUE, BRICK_ORANGE, BRICK_LIME)
-BANNER_PALETTE = {t.BRICK_CORAL: BRICK_RED, t.TANGERINE: "#F35A48",
-                  t.SUNSHINE: BRICK_YELLOW, t.SKY_BLUE: BRICK_BLUE,
-                  t.LAVENDER: BRICK_ORANGE, t.BRICK_MINT: BRICK_LIME}
 BANNER_STAGE = "#E4F2F6"
 
 
@@ -75,7 +70,7 @@ def banner():
     body += rect(14, 14, 932, 292, t.PAPER, 8)
     body += rect(515, 27, 417, 266, BANNER_STAGE, 10)
     # Studded edge pieces frame the illustration without sitting behind the text.
-    for i, color in enumerate(BANNER_COLORS):
+    for i, color in enumerate(WORKSHOP_COLORS):
         y = 34 + 51 * i
         body += rect(32, y, 11, 42, color, 4)
     body += rect(56, 39, 272, 33, BRICK_YELLOW, 7)
@@ -84,9 +79,9 @@ def banner():
     body += text(56, 183, "Your installer. Your build.", 24, t.PAPER_TEXT, 700)
     body += text(56, 213, "Review the plan before anything runs.", 17)
     body += text(56, 240, "Wine / Proton / supported native extraction", 14, t.PAPER_MUTED)
-    body += steps(56, 258, 37, colors=BANNER_COLORS)
+    body += steps(56, 258, 37, colors=WORKSHOP_COLORS)
     body += '<g transform="translate(538 21) scale(1.07)">'
-    body += animated_model(BANNER_STAGE, BANNER_PALETTE) + "</g>"
+    body += animated_model(BANNER_STAGE, WORKSHOP_PALETTE) + "</g>"
     body += rect(770, 35, 146, 29, BRICK_YELLOW, 6)
     body += text(780, 54, "BUILD WITH A PLAN", 12, t.CHARCOAL, 700)
     return svg(960, 320, "gitfurl — your installer, your build", body)
@@ -153,7 +148,7 @@ def facts():
     body += text(34, 113, "Build with a plan.", 36, t.PAPER_TEXT, 700)
     body += text(36, 144, "A Linux helper for software you already have.", 18)
     body += rect(36, 167, 588, 1, t.PAPER_BORDER)
-    art = svg_group(len(MODEL), lit=True, palette=BANNER_PALETTE)
+    art = svg_group(len(MODEL), lit=True, palette=WORKSHOP_PALETTE)
     body += '<g transform="translate(370 183) scale(.69)">' + art + "</g>"
     entries = (
         ("01", "Choose an installer", "Use a local Windows installer.", "Keep its archives nearby."),
