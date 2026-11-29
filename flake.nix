@@ -1,5 +1,5 @@
 {
-  description = "gitfurl dev shell: Python with tkinter, pytest, ruff, Xvfb, and Wine and bubblewrap for manual testing";
+  description = "gitfurl application, native decoders and development shells";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
@@ -23,7 +23,68 @@
           nativeBuildInputs = with pkgs.rustPlatform; [ cargoSetupHook maturinBuildHook ];
           doCheck = false; # the Rust tests run in the native dev shell and in CI
         };
-        default = codecs;
+        gitfurl = pkgs.python3Packages.buildPythonApplication {
+          pname = "gitfurl";
+          version = (builtins.fromTOML (builtins.readFile ./pyproject.toml)).project.version;
+          src = pkgs.lib.cleanSource ./.;
+          pyproject = true;
+          build-system = [ pkgs.python3Packages.setuptools ];
+          dependencies = [ pkgs.python3Packages.tkinter ];
+          nativeBuildInputs = [ pkgs.copyDesktopItems ];
+
+          # The decoder wheel shares the gitfurl namespace. A separate entry on
+          # PYTHONPATH cannot extend the application's regular Python package.
+          postInstall = ''
+            cp ${codecs}/${pkgs.python3.sitePackages}/gitfurl/_codecs*.so \
+              "$out/${pkgs.python3.sitePackages}/gitfurl/"
+            cp ${codecs}/${pkgs.python3.sitePackages}/gitfurl/_codecs.pyi \
+              "$out/${pkgs.python3.sitePackages}/gitfurl/"
+            install -Dm644 assets/icon-256.png "$out/share/icons/hicolor/256x256/apps/gitfurl.png"
+            install -Dm644 assets/icon.svg "$out/share/icons/hicolor/scalable/apps/gitfurl.svg"
+            install -Dm644 THIRD_PARTY.md "$out/share/doc/gitfurl/THIRD_PARTY.md"
+          '';
+          desktopItems = [ (pkgs.makeDesktopItem {
+            name = "gitfurl";
+            desktopName = "gitfurl";
+            comment = "Run a Windows installer you already have in a Wine or Proton prefix";
+            exec = "gitfurl";
+            icon = "gitfurl";
+            startupWMClass = "Gitfurl";
+            categories = [ "Utility" ];
+          }) ];
+
+          # The full suite (including GUI tests) is run upstream in CI.
+          doCheck = false;
+          pythonImportsCheck = [ "gitfurl" "gitfurl._codecs" "tkinter" ];
+          meta = {
+            description = "Run user-supplied Windows installers on Linux";
+            homepage = "https://github.com/undecuple/gitfurl";
+            license = pkgs.lib.licenses.gpl3Plus;
+            mainProgram = "gitfurl";
+            platforms = pkgs.lib.platforms.linux;
+          };
+        };
+        default = gitfurl;
+      });
+      apps = forAll (pkgs: rec {
+        gitfurl = {
+          type = "app";
+          program = "${self.packages.${pkgs.stdenv.hostPlatform.system}.gitfurl}/bin/gitfurl";
+          meta.description = "Run user-supplied Windows installers on Linux";
+        };
+        default = gitfurl;
+      });
+      checks = forAll (pkgs: {
+        application = pkgs.runCommand "gitfurl-package-smoke" {
+          nativeBuildInputs = [ self.packages.${pkgs.stdenv.hostPlatform.system}.gitfurl ];
+        } ''
+          export HOME="$TMPDIR"
+          gitfurl cli doctor > report
+          grep -Fx 'native decoders: cm, rolz' report
+          test -f ${self.packages.${pkgs.stdenv.hostPlatform.system}.gitfurl}/share/applications/gitfurl.desktop
+          test -f ${self.packages.${pkgs.stdenv.hostPlatform.system}.gitfurl}/share/icons/hicolor/256x256/apps/gitfurl.png
+          touch "$out"
+        '';
       });
       devShells = forAll (pkgs: {
         default = pkgs.mkShell {

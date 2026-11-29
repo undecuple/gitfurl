@@ -63,6 +63,10 @@ With `--run` you can try a plan without installing gitfurl:
 
     sh install.sh --version v1.5.0 --run cli install /path/to/setup.exe --dry-run
 
+### Nix (source checkout)
+
+From the repository directory, `nix run .` launches the application, `nix build .` builds it, and `nix profile install .` installs it into your profile. The package includes tkinter, the native cm and rolz decoders, icons and a desktop entry. Wine, umu-run and optional tools such as bubblewrap remain separate; put the ones you need on PATH. To check the packaged decoders without running an installer, use `nix run . -- cli doctor`.
+
 ### Use it
 
 1. Run `gitfurl cli doctor` to check the environment. Wine is the default for Setup and prefix creation. Proton and the other runtime tools have separate requirements in the [user guide](docs/user-guide.md).
