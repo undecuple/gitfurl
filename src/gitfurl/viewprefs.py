@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import tempfile
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
@@ -76,15 +77,22 @@ def save(prefs: ViewPrefs, path: Path | None = None) -> str | None:
     data = asdict(prefs)
     if not prefs.remember_size:
         data["size"] = ""
+    tmp = None
     try:
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         if path.is_symlink():
             return f"{path} is a symbolic link; the view settings were not saved"
-        tmp = path.with_name(path.name + ".tmp")
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                         prefix=".view-", delete=False) as fh:
+            tmp = Path(fh.name)
             json.dump(data, fh, indent=1)
         os.replace(tmp, path)
     except OSError as exc:
         return f"the view settings were not saved: {exc}"
+    finally:
+        if tmp is not None:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
     return None
