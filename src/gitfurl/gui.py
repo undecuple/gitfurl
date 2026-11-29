@@ -134,8 +134,8 @@ MEMORY_NOTE = ("On by default. Runs the installer in a systemd user scope with a
 
 UNATTENDED_TITLE = "Install without the installer's windows (Inno Setup only)"
 UNATTENDED_NOTE = ("Off by default. For Inno Setup installers, gitfurl starts Setup with its own "
-                   "silent switches: no wizard, no installer windows, every choice left at the "
-                   "script's default, and the files go to C:\\Games\\<prefix> inside the prefix. "
+                   "silent switches: no wizard or installer windows; the installer choices start at the "
+                   "script's defaults, and the files go to C:\\Games\\<prefix> inside the prefix. "
                    "The installer still unpacks its own files. Afterwards gitfurl reads the log "
                    "Setup wrote. A setup script can still show its own windows or ignore the "
                    "switches. Refused for installers that are not Inno Setup.")
@@ -1303,6 +1303,24 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     w.PillButton(ir, "Browse...", browse, "plain", F(T["body"]), outer=w.PANEL
                  ).pack(side="left", padx=(10, 0))
 
+    # Put installer choices next to the selected file, before the other options.
+    from gitfurl.choices_panel import ChoicesPanel
+    from gitfurl.setup_choices import window_mode
+
+    def choose_setup_mode(silent):
+        setup_var.set(True)
+        unattended_var.set(silent)
+        refresh_plan()
+
+    heading(det, "Installer steps and choices (Inno Setup)")
+    c = w.RoundCard(det)
+    c.pack(fill="x")
+    choices_panel = ChoicesPanel(c.body, bg=w.PANEL, fg=FG, muted=w.MUTED, font=F(T["body"]),
+                                 small=F(T["caption"]), on_change=lambda: refresh_plan(),
+                                 on_silent=lambda: choose_setup_mode(True),
+                                 on_wizard=lambda: choose_setup_mode(False))
+    choices_panel.frame.pack(fill="x")
+
     def segmented_for(var, choices, after=None):
         def build(parent):
             f = tk.Frame(parent, bg=w.PANEL)
@@ -1466,17 +1484,6 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     c.pack(fill="x")
     plan_box = text_box(c.body, 5)
     plan_box.pack(fill="x")
-
-    # ---- Setup's choices: the questions Setup's wizard would ask (gitfurl.choices_panel) ----
-    from gitfurl.choices_panel import ChoicesPanel
-    from gitfurl.setup_choices import window_mode
-
-    heading(det, "Setup's choices  (Inno Setup; the script's defaults are set)")
-    c = w.RoundCard(det)
-    c.pack(fill="x")
-    choices_panel = ChoicesPanel(c.body, bg=w.PANEL, fg=FG, muted=w.MUTED, font=F(T["body"]),
-                                 small=F(T["caption"]), on_change=lambda: refresh_plan())
-    choices_panel.frame.pack(fill="x")
 
     heading(det, "Progress")
     c = w.RoundCard(det)

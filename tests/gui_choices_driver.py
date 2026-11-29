@@ -33,28 +33,44 @@ def main() -> int:
         plan = lambda: ui["plan_box"].get("1.0", "end")  # noqa: E731
         panel = ui["choices_panel"]
         root.update()
+        ui["memory_var"].set(False)  # the test does not have a systemd user session
         button(root, "Browse...")._click(None)
         pump(root, lambda: panel.loaded is not None, "the setup's questions")
         assert "For information only" in panel.note.cget("text"), panel.note.cget("text")
         assert panel.vars["t:quicklaunch"].get() is False  # unchecked in the script
         assert panel.vars["t:desktopicon"].get() is True
-        ui["unattended_var"].set(True)
-        ui["refresh_plan"]()
+        from tkinter import Checkbutton
+        checks = [w for w in panel.body.winfo_children() if isinstance(w, Checkbutton)]
+        assert checks and all(w.cget("state") == "disabled" for w in checks)
+        panel.silent.invoke()
         settle(root)
         assert "/TASKS=desktopicon,!quicklaunch" in plan(), plan()
+        assert panel.vars["t:hosts"].get() and panel.vars["t:redist"].get()
+        panel.vars["t:hosts"].set(False)
+        panel.vars["t:redist"].set(False)
         panel.vars["t:quicklaunch"].set(True)
         panel._changed()
         pump(root, lambda: "/TASKS=desktopicon,quicklaunch" in plan(), "the changed answer")
         assert "tasks desktopicon, quicklaunch" in plan(), plan()
+        assert ",!hosts,!redist" in plan(), plan()
+        panel.wizard.invoke()
+        settle(root)
+        assert "/TASKS=" not in plan(), plan()
+        assert not ui["unattended_var"].get()
+        panel.silent.invoke()
+        settle(root)
+        assert ",!hosts,!redist" in plan(), plan()
         ui["wine_path"]["value"] = "/nonexistent/wine"  # never started: the approval is declined
         ui["run_clicked"]()
-        assert messages and "/TASKS=desktopicon,quicklaunch" in messages[-1], messages
+        assert messages and "/TASKS=desktopicon,quicklaunch" in messages[-1], (messages, errors)
         assert "choices: " in messages[-1]
+        assert ",!hosts,!redist" in messages[-1], (messages, errors)
         chosen["path"] = other
         button(root, "Browse...")._click(None)
         pump(root, lambda: panel.key is not None and panel.key[0] == other, "the other installer")
         settle(root)
         assert panel.vars["t:quicklaunch"].get() is False, "not reset for another installer"
+        assert panel.vars["t:hosts"].get() and panel.vars["t:redist"].get()
         assert "/TASKS=desktopicon,!quicklaunch" in plan(), plan()
         result["ok"] = True
         root.destroy()

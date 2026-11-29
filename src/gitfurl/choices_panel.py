@@ -14,14 +14,16 @@ from pathlib import Path
 from gitfurl import setup_choices as sc
 
 NO_QUESTIONS = ("No questions to show: the installer is not an Inno Setup installer gitfurl "
-                "can read, or its setup asks for no language, setup type, component or task.")
+                "can read, or its setup asks for no language, setup type, component or task. "
+                "Use the installer wizard for custom questions.")
 
 
 class ChoicesPanel:
     """Builds its widgets into `parent`; `on_change()` is called after the user changes an
     answer (the window refreshes its plan then)."""
 
-    def __init__(self, parent, *, bg: str, fg: str, muted: str, font, small, on_change):
+    def __init__(self, parent, *, bg: str, fg: str, muted: str, font, small, on_change,
+                 on_silent, on_wizard):
         import tkinter as tk
 
         self.tk = tk
@@ -31,6 +33,14 @@ class ChoicesPanel:
         self.note = tk.Label(self.frame, bg=bg, fg=muted, font=small, justify="left",
                              anchor="w", wraplength=640)
         self.note.pack(fill="x")
+        actions = tk.Frame(self.frame, bg=bg)
+        actions.pack(fill="x", pady=(6, 0))
+        self.silent = tk.Button(actions, text="Choose tasks here (silent)", command=on_silent,
+                                font=small)
+        self.wizard = tk.Button(actions, text="Use installer wizard", command=on_wizard,
+                                font=small)
+        self.silent.pack(side="left")
+        self.wizard.pack(side="left", padx=(6, 0))
         self.body = tk.Frame(self.frame, bg=bg)
         self.body.pack(fill="x")
         self.key = None
@@ -49,13 +59,19 @@ class ChoicesPanel:
             key = (installer, st.st_mtime_ns, st.st_size) if st else None
         except OSError:
             key = None
+        changed = key != self.key or mode != self.mode
+        self.mode = mode
         if key != self.key:
             self.key = key
             got = sc.load(Path(installer)) if key else None
             self.loaded = got if got is not None and got[1].asks else None
             self.values = {}
+        if changed:
             self._build()
-        self.mode = mode
+        self.silent.configure(state="normal" if self.loaded and mode != sc.MODE_SWITCHES
+                              else "disabled")
+        self.wizard.configure(state="normal" if key and mode != sc.MODE_WIZARD
+                              else "disabled")
         text = sc.MODE_TEXT[mode]
         self.note.configure(text=text[:1].upper() + text[1:] + "."
                             if self.loaded else NO_QUESTIONS)
@@ -96,7 +112,8 @@ class ChoicesPanel:
         if self.loaded is None:
             return
         ch = self.loaded[1]
-        for r in sc.window_rows(ch, self.choice()):
+        applied = self.mode in sc.APPLIED
+        for r in sc.window_rows(ch, self.choice() if applied else ch.defaults()):
             pad = 18 * r.indent
             if r.kind in ("heading", "text"):
                 tk.Label(self.body, text=r.text, bg=self.bg,
@@ -111,7 +128,7 @@ class ChoicesPanel:
                                bg=self.bg, fg=self.fg, selectcolor=self.bg,
                                activebackground=self.bg, activeforeground=self.fg,
                                font=self.font, anchor="w", highlightthickness=0,
-                               state="normal" if r.enabled else "disabled"
+                               state="normal" if r.enabled and applied else "disabled"
                                ).pack(fill="x", padx=(pad, 0))
             else:  # radio
                 var = tk.StringVar(value=str(r.value))
@@ -126,5 +143,5 @@ class ChoicesPanel:
                                    selectcolor=self.bg, activebackground=self.bg,
                                    activeforeground=self.fg, font=self.font, anchor="w",
                                    highlightthickness=0,
-                                   state="normal" if r.enabled else "disabled"
+                                   state="normal" if r.enabled and applied else "disabled"
                                    ).pack(fill="x", padx=(18, 0))

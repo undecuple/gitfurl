@@ -46,15 +46,17 @@ HEADING = "Setup's choices"
 SECTIONS = {MODE_ENTRIES: ("[Icons]", "[Registry]"), MODE_FILES: ("[Files]",)}
 
 MODE_TEXT = {
-    MODE_SWITCHES: "the answers are passed to Setup with Inno's own switches",
+    MODE_SWITCHES: ("the answers are passed to Setup with Inno's own switches. Uncheck optional "
+                    "tasks to skip them; custom script steps may ignore these choices"),
     MODE_ENTRIES: ("the answers decide which of the setup's registry entries and shortcuts "
                    "that name components, tasks or languages are added"),
     MODE_FILES: ("the answers decide which of Inno Setup's own files that name components, "
                  "tasks or languages are extracted"),
     MODE_WIZARD: ("for information only: Setup shows its own wizard and asks these itself "
-                  "(turn on the unattended install to answer them here)"),
+                  "(choose tasks here to use a silent install)"),
     MODE_NATIVE: ("for information only: on this route the answers change nothing (gitfurl "
-                  "unpacks every archive and does not apply Setup's own entries)"),
+                  "unpacks every archive and does not apply Setup's own entries). Setup's "
+                  "script, including any redistributable or hosts-file steps, does not run"),
 }
 
 
