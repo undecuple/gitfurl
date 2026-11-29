@@ -2817,12 +2817,12 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         pending["cleanup"] = clean
         cleanup_var.set("none")  # one run at a time; choose again for the next
         if plan.unattended is not None:
-            busy = ("Preparing the prefix, then running the installer without its windows."
-                    if missing else "Installer running without its windows.")
+            message = ("Preparing the prefix, then running the installer without its windows."
+                       if missing else "Installer running without its windows.")
         else:
-            busy = ("Preparing the prefix, then running the installer. Close its window when done."
-                    if missing else "Installer running. Close its window when it is done.")
-        start_busy(busy, "install")
+            message = ("Preparing the prefix, then running the installer. Close its window when done."
+                       if missing else "Installer running. Close its window when it is done.")
+        start_busy(message, "install")
         create, track = create_var.get(), changes_var.get() or find_var.get()
         ctx = {"prefix": selected_prefix_path(), "changes": changes_var.get(), "find": find_var.get(),
                "portable": plan.portable, "staging": staging}
