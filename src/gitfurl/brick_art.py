@@ -1,8 +1,8 @@
 """Original interlocking construction model for the instruction manual and branding.
 
 Coordinates are stud pitches, with a consistent orthographic isometric projection.
-A brick is 1.2 pitches tall; a plate is 0.4. The painter draws bottom to top and
-omits studs hidden by the next layer.
+A brick is 1.2 pitches tall; a plate is 0.4. The painter orders non-overlapping
+volumes from far to near and omits studs hidden by the next layer.
 """
 from __future__ import annotations
 
@@ -64,6 +64,32 @@ def project(x, y, z):
     return 153 + (x - y) * UNIT * .8660254, 85 + (x + y) * UNIT * .5 - z * UNIT
 
 
+def _behind(a, b):
+    """True when a is unambiguously behind b along the projection's viewing ray.
+
+    The ray points toward increasing x, y and z. Opposing separating axes
+    imply that the volumes cannot occlude one another along that ray.
+    """
+    axes = ((a.x, a.x + a.w, b.x, b.x + b.w),
+            (a.y, a.y + a.d, b.y, b.y + b.d),
+            (a.z, a.z + a.h, b.z, b.z + b.h))
+    far = any(a_end <= b_start + 1e-8 for _, a_end, b_start, _ in axes)
+    near = any(b_end <= a_start + 1e-8 for a_start, _, _, b_end in axes)
+    return far and not near
+
+
+def paint_order(pieces):
+    """Stable topological painter order; assembly order breaks unrelated ties."""
+    remaining = list(pieces)
+    while remaining:
+        for i, brick in enumerate(remaining):
+            if not any(_behind(other, brick) for other in remaining if other is not brick):
+                yield remaining.pop(i)
+                break
+        else:
+            raise ValueError("brick model has an ambiguous painter cycle")
+
+
 def scene(count, background=theme.PAPER, *, lit=False, palette=None, model=MODEL):
     """Return simple vector primitives, with realistic raised cylindrical studs."""
     pieces = model[:max(0, min(len(model), count))]
@@ -81,7 +107,7 @@ def scene(count, background=theme.PAPER, *, lit=False, palette=None, model=MODEL
         polygon([project(x, y, 0) for x, y in ((0, 0), (10, 0), (10, 8), (0, 8))],
                 theme.mix(background, theme.PAPER_BORDER, .2), theme.PAPER_BORDER)
         return shapes
-    for b in sorted(pieces, key=lambda b: (b.z, b.x + b.y)):
+    for b in paint_order(pieces):
         g = .025
         x0, y0, x1, y1 = b.x+g, b.y+g, b.x+b.w-g, b.y+b.d-g
         z0, z1 = b.z, b.z+b.h

@@ -99,3 +99,33 @@ def test_app_model_has_full_support_and_no_overlaps():
         len(APP_MODEL)-1, model=APP_MODEL)
     assert scene(len(APP_MODEL), lit=True, model=APP_MODEL) != scene(
         len(APP_MODEL), model=APP_MODEL)
+
+
+def test_painter_draws_foreground_rail_after_adjacent_option_brick():
+    from gitfurl.brick_art import APP_MODEL, paint_order
+
+    # The orange piece ends at x=8. The red rail begins there and is
+    # closer to the camera, despite its lower x+y origin.
+    rail, option = APP_MODEL[2], APP_MODEL[5]
+    assert option.x + option.w == rail.x
+    assert option.z == rail.z
+    for count in range(1, len(APP_MODEL) + 1):
+        pieces = APP_MODEL[:count]
+        ordered = list(paint_order(pieces))
+        assert len(ordered) == len(pieces)
+        assert set(ordered) == set(pieces)
+        assert ordered == list(paint_order(pieces))
+        if option in pieces:
+            assert ordered.index(option) < ordered.index(rail)
+
+
+def test_painter_keeps_supports_before_supported_bricks():
+    from gitfurl.brick_art import APP_MODEL, paint_order
+
+    ordered = list(paint_order(APP_MODEL))
+    for brick in APP_MODEL:
+        for support in APP_MODEL:
+            if (abs(support.z + support.h - brick.z) < .01
+                    and support.x < brick.x + brick.w and brick.x < support.x + support.w
+                    and support.y < brick.y + brick.d and brick.y < support.y + support.d):
+                assert ordered.index(support) < ordered.index(brick)
