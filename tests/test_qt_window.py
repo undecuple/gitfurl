@@ -229,6 +229,39 @@ class ApprovalTests(QtBase):
         self.assertFalse(self.win.footer.isVisibleTo(self.win))
 
 
+class RailTests(QtBase):
+    def test_tabs_switch_pages(self):
+        self.assertEqual([t.text() for t in self.win.nav.values()],
+                         ["Build", "History", "Settings"])
+        self.assertIs(self.win.stack.currentWidget(), self.win.pages["build"])
+        self.assertTrue(self.win.nav["build"].isChecked())
+        for key in ("history", "settings", "build"):
+            self.win.nav[key].click()
+            self.assertIs(self.win.stack.currentWidget(), self.win.pages[key])
+            self.assertEqual([k for k, t in self.win.nav.items() if t.isChecked()], [key])
+
+    def test_selected_tab_is_bold_and_every_tab_has_a_block(self):
+        self.win.show()
+        self.win.show_page("history")
+        QTest.qWait(20)
+        for key, tab in self.win.nav.items():
+            self.assertFalse(tab.icon().isNull(), key)
+            self.assertEqual(tab.font().bold(), key == "history", key)
+
+    def test_rail_labels_are_readable(self):
+        """At least 14 px, and at least 4.5:1 against the rail and the selected tab."""
+        theme = qw.theme
+        self.win.show()
+        QTest.qWait(20)
+        for tab in self.win.nav.values():
+            tab.ensurePolished()
+            self.assertGreaterEqual(tab.font().pixelSize(), 14)
+            ink = tab.palette().color(tab.foregroundRole()).name().upper()
+            self.assertEqual(ink, theme.CREAM.upper())
+            for ground in (theme.CHARCOAL, theme.FOREST_SLATE):
+                self.assertGreaterEqual(theme.contrast_ratio(ink, ground), 4.5)
+
+
 class RunTests(QtBase):
     def test_native_unpack_end_to_end_shows_what_happened(self):
         self.win.set_installer(str(self.setup))

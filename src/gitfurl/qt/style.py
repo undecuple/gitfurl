@@ -8,7 +8,7 @@ from gitfurl import theme as t
 
 S = t.SPACE
 RATIOS = {"body": 14, "small": 12, "heading": 18, "title": 26, "numeral": 44, "mono": 12,
-          "wordmark": 26, "dialoglead": 15}
+          "wordmark": 26, "dialoglead": 15, "nav": 15}
 
 
 def sizes(app_px: float | None = None) -> dict[str, int]:
@@ -44,6 +44,18 @@ QMainWindow, #page {{ background: {t.PAPER}; }}
 #wordmark {{ font-size: {z['wordmark']}px; font-weight: bold; }}
 #version {{ font-size: {z['small']}px; }}
 #side #version {{ color: {t.PAPER_BORDER}; }}
+QPushButton#navtab {{ color: {t.CREAM}; background: transparent; border: none;
+                      border-left: 5px solid transparent; text-align: left;
+                      font-size: {z['nav']}px; padding: {S['sm']}px {S['md']}px;
+                      min-height: 30px; }}
+QPushButton#navtab:hover {{ background: {t.FOREST_SLATE}; }}
+QPushButton#navtab:focus {{ border-right: {t.FOCUS_WIDTH}px solid {t.CREAM}; }}
+QPushButton#navtab:checked {{ background: {t.FOREST_SLATE}; }}
+QPushButton#navtab[selected="true"] {{ font-weight: bold; }}
+QPushButton#navtab[accent="build"]:checked {{ border-left-color: {t.WORKSHOP_BLUE}; }}
+QPushButton#navtab[accent="history"]:checked {{ border-left-color: {t.WORKSHOP_LIME}; }}
+QPushButton#navtab[accent="settings"]:checked {{ border-left-color: {t.WORKSHOP_YELLOW}; }}
+#pagetitle {{ font-size: {z['title']}px; font-weight: bold; color: {t.CHARCOAL}; }}
 #muted, #houselabel {{ color: {t.PAPER_MUTED}; font-size: {z['small']}px; }}
 #houselabel[failed="true"] {{ color: {t.PAPER_ERROR}; font-weight: bold; }}
 #lead {{ font-size: {z['body']}px; }}

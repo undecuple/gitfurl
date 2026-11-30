@@ -14,8 +14,19 @@ from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QRectF, Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QFontDatabase, QGuiApplication, QPainter, QPen, QTextOption
+from PySide6.QtCore import QRectF, QSize, Qt, QThread, QTimer, Signal
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QFontDatabase,
+    QGuiApplication,
+    QIcon,
+    QKeySequence,
+    QPainter,
+    QPen,
+    QShortcut,
+    QTextOption,
+)
 from PySide6.QtWidgets import (
     QApplication,
     QBoxLayout,
@@ -35,6 +46,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QRadioButton,
     QScrollArea,
+    QStackedWidget,
     QTabWidget,
     QVBoxLayout,
     QWidget,
@@ -46,6 +58,7 @@ from gitfurl import summary as whatmod
 from gitfurl import timeline as tlmod
 from gitfurl.prefixes import list_prefixes, prefixes_root
 from gitfurl.qt import art, model
+from gitfurl.qt.blocks import BlockBand, block_pixmap
 from gitfurl.qt.planbox import PlanView
 from gitfurl.qt.style import S, sizes, stylesheet
 from gitfurl.runner import describe_result, logs_root
@@ -66,6 +79,9 @@ WINE_STOP_TEXT = ("Stop sends a polite stop to the installer gitfurl started and
                   "cancelled and the log is kept.")
 EMPTY_LEAD = "Pick a setup.exe to start building"
 HOUSE_WIDE, HOUSE_NARROW = 280, 150  # the house's side in pixels
+NAV = (("build", "Build", theme.WORKSHOP_BLUE, 2),  # the rail's tabs: key, word, block, knobs
+       ("history", "History", theme.WORKSHOP_LIME, 2),
+       ("settings", "Settings", theme.WORKSHOP_YELLOW, 1))
 
 
 def build_text(summary: str) -> str:
@@ -124,6 +140,28 @@ def step_header(number: int, title: str) -> QWidget:
     row.addWidget(label(str(number), "numeral", wrap=False))
     row.addWidget(label(title, "steptitle", wrap=False), 1, Qt.AlignVCenter)
     return box
+
+
+def scroll_page(title: str, lead: str = "") -> tuple[QWidget, QVBoxLayout]:
+    """A rail page: a scroll area with a centred column, its title and a short lead. Returns
+    the page and the column's layout."""
+    scroll = QScrollArea(objectName="pagescroll")
+    scroll.setWidgetResizable(True)
+    scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+    body = QWidget(objectName="page")
+    centre = QHBoxLayout(body)
+    centre.setContentsMargins(S["xl"], S["xl"], S["xl"], S["lg"])
+    column = QWidget(objectName="page")
+    column.setMaximumWidth(CONTENT_MAX)
+    centre.addWidget(column, 1)
+    lay = QVBoxLayout(column)
+    lay.setContentsMargins(0, 0, 0, 0)
+    lay.setSpacing(S["md"])
+    lay.addWidget(label(title, "pagetitle"))
+    if lead:
+        lay.addWidget(label(lead, "lead"))
+    scroll.setWidget(body)
+    return scroll, lay
 
 
 class HouseView(QWidget):
@@ -255,11 +293,33 @@ class BookletWindow(QMainWindow):
         side = QFrame(objectName="side")
         side.setFixedWidth(200)
         sl = QVBoxLayout(side)
-        sl.setContentsMargins(S["lg"], S["xl"], S["lg"], S["lg"])
-        sl.addWidget(label("gitfurl", "wordmark"))
+        sl.setContentsMargins(0, 0, 0, S["lg"])
+        sl.setSpacing(S["xs"])
+        sl.addWidget(BlockBand())
+        mark = label("gitfurl", "wordmark")
+        mark.setContentsMargins(S["lg"], S["lg"], S["lg"], S["lg"])
+        sl.addWidget(mark)
+        self.nav: dict[str, QPushButton] = {}
+        group = QButtonGroup(side)
+        group.setExclusive(True)
+        for key, text, accent, knobs in NAV:
+            tab = QPushButton(text, objectName="navtab")
+            tab.setProperty("accent", key)
+            tab.setCheckable(True)
+            tab.setIcon(QIcon(block_pixmap(accent, knobs, 22, outline=theme.CREAM)))
+            tab.setIconSize(QSize(22, 22))
+            tab.setCursor(Qt.PointingHandCursor)
+            tab.clicked.connect(lambda _on=False, k=key: self.show_page(k))
+            group.addButton(tab)
+            sl.addWidget(tab)
+            self.nav[key] = tab
         sl.addStretch(1)
-        sl.addWidget(label(f"v{__version__}", "version"))
+        version = label(f"v{__version__}", "version")
+        version.setContentsMargins(S["lg"], 0, S["lg"], 0)
+        sl.addWidget(version)
         outer.addWidget(side)
+        self.stack = QStackedWidget()
+        outer.addWidget(self.stack, 1)
 
         page = QWidget(objectName="page")
         pl = QVBoxLayout(page)
@@ -281,8 +341,15 @@ class BookletWindow(QMainWindow):
         lay.setSpacing(S["lg"])
         self.scroll.setWidget(body)
         pl.addWidget(self.scroll, 1)
-        outer.addWidget(page, 1)
+        self.pages = {"build": page, "history": self._history_page(),
+                      "settings": self._settings_page()}
+        for widget in self.pages.values():
+            self.stack.addWidget(widget)
         self.setCentralWidget(root)
+        for seq, key in (("Ctrl+1", "build"), ("Ctrl+2", "history"), ("Ctrl+3", "settings"),
+                         ("Ctrl+,", "settings")):
+            QShortcut(QKeySequence(seq), self, activated=lambda k=key: self.show_page(k))
+        self.show_page("build")
 
         # 1 Pick your installer: the needed box, beside the house
         header = QHBoxLayout()
@@ -424,6 +491,27 @@ class BookletWindow(QMainWindow):
         fl.addWidget(self.stop)
         self.footer.hide()
         pl.addWidget(self.footer)
+
+    # --- the rail's pages ------------------------------------------------------------------
+    def show_page(self, key: str) -> None:
+        self.stack.setCurrentWidget(self.pages[key])
+        self.nav[key].setChecked(True)
+        for k, tab in self.nav.items():
+            restyle(tab, selected="true" if k == key else "false")
+        self.current_page = key
+        entered = getattr(self.pages[key], "entered", None)
+        if callable(entered):
+            entered()
+
+    def _history_page(self) -> QWidget:
+        page, lay = scroll_page("History", "Past runs appear here.")
+        lay.addStretch(1)
+        return page
+
+    def _settings_page(self) -> QWidget:
+        page, lay = scroll_page("Settings", "Settings appear here.")
+        lay.addStretch(1)
+        return page
 
     def _row(self, lay, widget, note):
         lay.addWidget(widget)
