@@ -1,16 +1,13 @@
 from unittest.mock import Mock
-from xml.etree import ElementTree as ET
 
 from gitfurl.assembly_art import (
     APP_MILESTONES,
     APP_MODEL,
     HEIGHT,
     WIDTH,
-    _decimal,
     draw_canvas,
     paint_order,
     scene,
-    svg_group,
 )
 
 
@@ -45,22 +42,6 @@ def test_every_stage_stays_inside_the_picture():
 def test_terminal_highlight_requires_the_complete_model():
     assert scene(len(APP_MODEL) - 1, lit=True) == scene(len(APP_MODEL) - 1)
     assert scene(len(APP_MODEL), lit=True) != scene(len(APP_MODEL))
-
-
-def test_svg_scene_is_parseable_and_deterministic():
-    for count in range(len(APP_MODEL) + 1):
-        art = svg_group(count)
-        assert art == svg_group(count)
-        assert len(ET.fromstring("<svg>" + art + "</svg>")) == len(scene(count))
-
-
-def test_decimal_rounds_half_away_from_zero_for_both_signs():
-    assert _decimal(1.234) == "1.23"
-    assert _decimal(-1.234) == "-1.23"
-    assert _decimal(1.235) == "1.24"
-    assert _decimal(-1.235) == "-1.24"
-    assert _decimal(-0.001) == "0.00"
-    assert _decimal(12) == "12.00"
 
 
 def test_canvas_drawing_is_cleared_and_fits_any_canvas_size():

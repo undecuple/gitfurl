@@ -1,4 +1,4 @@
-"""Original interlocking construction model for the instruction manual and branding.
+"""Original interlocking construction model for the app's instruction pages.
 
 Coordinates are grid pitches, with a consistent orthographic isometric projection.
 A block is 1.2 pitches tall; a plate is 0.4. The painter orders non-overlapping
@@ -140,27 +140,3 @@ def draw_canvas(canvas, count, *, lit=False):
         coords = [v*scale+(ox if i % 2 == 0 else oy) for i, v in enumerate(points)]
         draw = canvas.create_polygon if kind == "polygon" else canvas.create_oval
         draw(*coords, fill=fill, outline=outline, width=max(.5, scale*.7))
-
-
-def _decimal(value):
-    """Fixed two decimals, ties away from zero, for generated vectors."""
-    units = int(abs(value) * 100 + .500000001)
-    sign = "-" if value < 0 and units else ""
-    return f"{sign}{units // 100}.{units % 100:02d}"
-
-
-def svg_group(count, background=theme.PAPER, *, lit=False, model=APP_MODEL):
-    """Serialize the same scene for generated SVG artwork."""
-    out = []
-    for kind, points, fill, outline in scene(count, background, lit=lit, model=model):
-        stroke = f' stroke="{outline}" stroke-width=".7" stroke-linejoin="round"' if outline else ""
-        if kind == "polygon":
-            coords = " ".join(f"{_decimal(points[i])},{_decimal(points[i+1])}"
-                              for i in range(0, len(points), 2))
-            out.append(f'<polygon points="{coords}" fill="{fill}"{stroke}/>')
-        else:
-            x, y, x1, y1 = points
-            out.append(f'<ellipse cx="{_decimal((x+x1)/2)}" cy="{_decimal((y+y1)/2)}" '
-                       f'rx="{_decimal((x1-x)/2)}" ry="{_decimal((y1-y)/2)}" '
-                       f'fill="{fill}"{stroke}/>')
-    return "".join(out)

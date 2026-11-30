@@ -71,7 +71,13 @@ Rules:
 - When the amount of work is unknown (for example Setup under Wine), no pieces are added. The illustration never invents a percentage.
 
 ## Artwork
-The app, the README banner, the social preview and the Project Facts pamphlet use one model, defined in `src/gitfurl/assembly_art.py`. Every piece sits on whole grid steps and on full support below it. The layouts are in `tools/manual_layouts.json`. All artwork is generated from Python and fixed data: no randomness, no diffusion-generated images, no external images, no timestamps or machine paths.
+The README banner, the social preview and the Project Facts sheet are drawn as pages of a building-instruction booklet, in gitfurl's own subject: a house assembled in gitfurl's stages. The app's progress pictures still use the model in `src/gitfurl/assembly_art.py`.
+
+- One flat page (`theme.PAPER`), white boxes (`theme.PAPER_INPUT`) and colours only from `theme.py`.
+- One large, light step number per step; a small white "needed" box with a thin dark border and counts ("2x"); a thin red outline (`theme.WORKSHOP_RED`) around what a step adds; hollow arrows between stages; a thin progress bar with a small page number along the bottom.
+- The subject is one house built in gitfurl's stages: the prefix is a `FOREST_SLATE` foundation, the game's files are flat `WORKSHOP_BLUE` and `WORKSHOP_LIME` wall panels, and a `WORKSHOP_ORANGE` roof with an open `WORKSHOP_YELLOW` door and a window with a play triangle means it is ready to play. The pieces are chunky blocks in simple 30-degree isometric: each shows a lit top face (its colour mixed 35 % toward `PAPER_INPUT`), the front face in the colour itself and a shaded side (mixed 25 % toward `CHARCOAL`), derived in code by `lit_face()` and `shaded_face()`. Every piece has short round knobs on its top face, on a regular grid (the foundation 6 x 4, each wall block 2 x 2, one row on the roof's flat ridge cap); each knob is a small cylinder with a lit top and a shaded side band. A hovering piece shows dashed sockets over the knobs it will sit on, and knobs under a seated piece are not drawn, so only the top piece and the foundation's ledge show them. In each step the new piece hovers just above its place with a small down-arrow, and a red line about 1.75 times the normal weight traces its outer edge (inner edges stay `CHARCOAL`); earlier pieces sit in place. Until the roof is on, a faint dashed outline previews the finished house; the walls already have their door and window openings. Each step number sits directly above-left of its drawing. The cover's main line is the tagline "Windows installers on Linux, made child’s play", with the subline "Your installer. Your plan. Snap it together." The "needed" box shows the installer and archives in `WORKSHOP_BLUE` and the prefix folder in `FOREST_SLATE`. `WORKSHOP_RED` is only for the "what's new" outlines; step numbers stay muted.
+- Almost no text, square corners and no decoration. Only the README banner moves.
+- All artwork is generated from Python and fixed data: no randomness, no diffusion-generated images, no external images, no timestamps or machine paths.
 
     PYTHONPATH=src python tools/make_manual_assets.py              # write the SVG files
     PYTHONPATH=src python tools/make_manual_assets.py --check      # check the tracked SVG files
@@ -79,11 +85,12 @@ The app, the README banner, the social preview and the Project Facts pamphlet us
     PYTHONPATH=src python tools/make_manual_assets.py --png        # also the icon PNGs, src/gitfurl/icon.png and the favicon
 
 - `tools/make_assets.py` runs the same generator.
-- The SVG files written are `assets/banner.svg`, `assets/social-preview.svg`, `assets/icon.svg` and `docs/project-facts.svg`, plus identical copies named `manual-*`.
+- The SVG files written are `assets/banner.svg`, `assets/social-preview.svg`, `assets/icon.svg` and `docs/project-facts.svg`.
+- The same generator writes the app's house stages to `src/gitfurl/art/`: `house-1.svg` to `house-3.svg` (the new piece hovering with a red outline) and `house-1-plain.svg` to `house-3-plain.svg` (every piece seated, no red). They are square (viewBox 0 0 100 100), transparent and have no text; they ship as package data and `--check` covers them.
 - The PNG exports need resvg 0.50.0. The social PNG is rendered with only the three bundled fonts. `--png` also needs ImageMagick (`magick`) for the favicon. Use `--social-png` when only the cover changed, so the icons stay as they are.
 - CI's `artwork` job checks the SVG files, renders the social PNG twice with a pinned resvg and fails if either render differs from the tracked PNG.
-- The banner plays a fixed build animation; with reduced motion it shows the finished picture.
-- Project Facts is a numbered, two-page pamphlet. Keep every safety statement on it.
+- The banner has a 7.5-second CSS animation (no script, no SMIL; only transform and opacity): the foundation, walls and roof land in turn, each red trace shows while its piece falls, the hover arrows fade, the door swings open, the progress bar fills in three steps, the finished house holds and the loop restarts. Without animation (resvg, `prefers-reduced-motion`) it shows the static state: each new piece hovering with its red trace and arrow. The social preview, Project Facts and the app SVGs are static. The cover (banner and social preview) is page 1 and Project Facts page 2. Keep every safety statement on Project Facts.
+- The icon is the block-letter g in flat apricot tiles on a forest-slate plate.
 - Browsers may show SVG text in another installed font, even when the SVG bytes match.
 - The GitHub social-preview setting is separate from the tracked PNG and must be changed by hand.
 - Screenshots come from the real app with synthetic data and no private paths. Label mock-ups as mock-ups.

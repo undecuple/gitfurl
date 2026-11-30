@@ -38,4 +38,4 @@ line-length = 100
 target-version = "py311"
 
 [tool.setuptools.package-data]
-gitfurl = ["icon.png", "fonts/*.ttf", "fonts/*.txt"]
+gitfurl = ["icon.png", "fonts/*.ttf", "fonts/*.txt", "art/*.svg"]

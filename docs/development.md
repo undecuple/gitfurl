@@ -80,9 +80,7 @@ This wrapper is a manual script, **tested on NixOS only**: it binds `/nix` and `
 Use only installers you are authorised to use. Do not copy logs, screenshots or output from such a run off the machine.
 
 ## Assets
-`tools/make_manual_assets.py` writes the banner, the social preview, the icon SVG and Project Facts; `tools/make_assets.py` runs the same generator. Commands, options and rules are in [design-system.md](design-system.md#artwork). `--png` renders the icon sizes, `src/gitfurl/icon.png` (the window and menu-entry icon, 64 pixels) and the favicon with resvg 0.50.0 and ImageMagick from PATH.
-
-The README dividers (`docs/assets/divider-*.svg`) are tracked files; the current generator does not write them.
+`tools/make_manual_assets.py` writes the banner, the social preview, the icon SVG and Project Facts; `tools/make_assets.py` is a wrapper that runs the same generator. Commands, options and rules are in [design-system.md](design-system.md#artwork). `--png` renders the icon sizes, `src/gitfurl/icon.png` (the window and menu-entry icon, 64 pixels) and the favicon with resvg 0.50.0 and ImageMagick from PATH.
 
 ## Decoder correctness and timing
 
