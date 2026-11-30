@@ -40,7 +40,6 @@ from pathlib import Path
 
 SIGNATURE = b"ArC\x01"
 FOOTER_SCAN = 4096  # the footer's descriptor is in the last 4096 bytes
-FOOTER_PROBE_SCAN = 64 * 1024  # diagnostic only, never used to select an index
 MAX_CONTROL_BLOCK = 64 * 1024 * 1024  # cap for one footer or directory block (packed or not)
 MAX_INDEX_TOTAL = 256 * 1024 * 1024  # cap for all index bytes read, and decoded, per archive
 MAX_NAME = 4096  # bytes of one stored string: a file name, folder name or method
@@ -609,62 +608,45 @@ def read_fd(fd: int, path: Path, index_limit: int | None = None, *,
 
 
 @dataclass(frozen=True)
-class FooterProbe:
-    scanned_bytes: int
-    signature_hits: int
-    eof_crc_matches: int
-    eof_crc_mismatches: int
-    earlier_crc_matches: int
-    nearest_earlier_trailing_bytes: int | None
-    nearest_earlier_start_from_eof: int | None
+class _FooterCandidate:
+    at: int  # offset of its signature in the tail
+    fields: tuple[int, str, int, int, int]  # type, method, origsize, compsize, block CRC
+    trailing: int  # bytes after the descriptor's own CRC-32; 0 when it ends the file
+    stored_crc: int
+    computed_crc: int
 
 
-def _probe_footer_tail(tail: bytes, size: int) -> FooterProbe:
-    """Match descriptor CRCs only, not archive contents or block integrity."""
-    hits = eof_ok = eof_bad = earlier_ok = 0
-    nearest = distance = None
+def _descriptor_fields(data: bytes) -> tuple[tuple[int, str, int, int, int], int]:
+    """The fields of the descriptor at the start of `data` (its signature first) and where
+    they end; the descriptor's own CRC-32 follows. Raises FarcError if `data` ends too soon."""
+    b = _Buf(data)
+    b.u32()
+    fields = b.varint(), b.cstr(), b.varint(), b.varint(), b.u32()
+    return fields, b.pos
+
+
+def _footer_candidates(tail: bytes, size: int) -> list[_FooterCandidate]:
+    """Every signature in `tail`, the last bytes of a `size`-byte file, whose descriptor parses
+    completely, names a footer block and has plausible sizes, in file order.
+
+    Only descriptor CRCs are computed, not archive contents or block integrity.
+    """
+    found = []
     at = tail.find(SIGNATURE)
     while at >= 0:
-        hits += 1
-        b = _Buf(tail[at:at + FOOTER_SCAN])
+        data = tail[at:at + FOOTER_SCAN]
         try:
-            b.u32()
-            if b.varint() != FOOTER_BLOCK:
-                raise FarcError("not a footer descriptor")
-            b.cstr()
-            orig, comp = b.varint(), b.varint()
-            b.u32()
-            stored = b.u32()
-            if not 0 < comp <= size - len(tail) + at or orig <= 0:
-                raise FarcError("implausible footer sizes")
+            fields, pos = _descriptor_fields(data)
+            stored = _Buf(data[pos:pos + 4]).u32()
         except FarcError:
             pass
         else:
-            trailing = len(tail) - at - b.pos
-            matches = zlib.crc32(b.data[:b.pos - 4]) == stored
-            if trailing == 0:
-                eof_ok += int(matches)
-                eof_bad += int(not matches)
-            elif matches:
-                earlier_ok += 1
-                if nearest is None or trailing < nearest:
-                    nearest, distance = trailing, len(tail) - at
+            kind, _, orig, comp, _ = fields
+            if kind == FOOTER_BLOCK and 0 < comp <= size - len(tail) + at and orig > 0:
+                found.append(_FooterCandidate(at, fields, len(tail) - at - pos - 4, stored,
+                                              zlib.crc32(data[:pos])))
         at = tail.find(SIGNATURE, at + len(SIGNATURE))
-    return FooterProbe(len(tail), hits, eof_ok, eof_bad, earlier_ok, nearest, distance)
-
-
-def probe_footer(path: Path) -> FooterProbe:
-    """Read at most the final 64 KiB of a regular file, without following symlinks."""
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
-    try:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode):
-            raise FarcError("not a regular file")
-        scan = min(st.st_size, FOOTER_PROBE_SCAN)
-        tail = _pread(fd, st.st_size, st.st_size - scan, scan)
-        return _probe_footer_tail(tail, st.st_size)
-    finally:
-        os.close(fd)
+    return found
 
 
 def _footer_descriptor(tail: bytes, reader: _Reader | None = None
@@ -682,47 +664,29 @@ def _footer_descriptor(tail: bytes, reader: _Reader | None = None
         seen = True
         d = tail[at:]
         if len(d) >= 8 and zlib.crc32(d[:-4]) == int.from_bytes(d[-4:], "little"):
-            b = _Buf(d[:-4])
-            b.u32()
-            return at, b.varint(), b.cstr(), b.varint(), b.varint(), b.u32()
+            return (at, *_descriptor_fields(d[:-4])[0])
         end = at + len(SIGNATURE) - 1
-    if seen and reader is not None and reader.accept_bad_index_crc:
-        # Prefer a CRC-valid descriptor exactly as before. Only if there is none, take
-        # the last signature whose complete descriptor fields parse. Do not try another
-        # candidate if reading its blocks later fails.
-        end = len(tail) - 4
-        while True:
-            at = tail.rfind(SIGNATURE, 0, end)
-            if at < 0:
-                break
-            d = tail[at:]
-            try:
-                b = _Buf(d[:-4])
-                b.u32()
-                fields = b.varint(), b.cstr(), b.varint(), b.varint(), b.u32()
-                kind, _, orig, comp, _ = fields
-                dpos = reader.size - len(tail) + at
-                if b.pos != len(b.data) or kind != FOOTER_BLOCK or not 0 < comp <= dpos \
-                        or orig <= 0:
-                    raise FarcError("archive structure damaged (unexpected footer descriptor)")
-            except FarcError:
-                end = at + len(SIGNATURE) - 1
-                continue
-            reader.check_crc("footer descriptor", int.from_bytes(d[-4:], "little"),
-                             zlib.crc32(d[:-4]))
-            return (at, *fields)
-    if seen:
-        probe = _probe_footer_tail(tail, reader.size if reader is not None else len(tail))
-        if probe.eof_crc_mismatches:
-            raise FarcError("archive structure damaged (footer descriptor failed its CRC check); "
-                            "use --accept-bad-index-crc to read it anyway")
-        if probe.earlier_crc_matches:
-            raise FarcError("no FreeArc footer found at the end of the file; an earlier footer "
-                            "descriptor has a matching CRC "
-                            f"({probe.nearest_earlier_trailing_bytes} trailing bytes), not used")
-        raise FarcError("no FreeArc footer found at the end of the file "
-                        "(signature found, but no complete footer descriptor)")
-    raise FarcError("no FreeArc footer found at the end of the file")
+    if not seen:
+        raise FarcError("no FreeArc footer found at the end of the file")
+    candidates = _footer_candidates(tail, reader.size if reader is not None else len(tail))
+    at_eof = [c for c in candidates if c.trailing == 0]
+    if at_eof and reader is not None and reader.accept_bad_index_crc:
+        # Prefer a CRC-valid descriptor exactly as before. Only if there is none, take the
+        # last one that ends the file and whose fields parse and are plausible. Do not try
+        # another candidate if reading its blocks later fails.
+        chosen = at_eof[-1]
+        reader.check_crc("footer descriptor", chosen.stored_crc, chosen.computed_crc)
+        return (chosen.at, *chosen.fields)
+    if any(c.stored_crc != c.computed_crc for c in at_eof):
+        raise FarcError("archive structure damaged (footer descriptor failed its CRC check); "
+                        "use --accept-bad-index-crc to read it anyway")
+    earlier = [c for c in candidates if c.trailing and c.stored_crc == c.computed_crc]
+    if earlier:
+        nearest = min(c.trailing for c in earlier)
+        raise FarcError("no FreeArc footer found at the end of the file; an earlier footer "
+                        f"descriptor has a matching CRC ({nearest} trailing bytes), not used")
+    raise FarcError("no FreeArc footer found at the end of the file "
+                    "(signature found, but no complete footer descriptor)")
 
 
 def _read(r: _Reader, path: Path) -> Archive:
