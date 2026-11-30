@@ -64,6 +64,13 @@ WINE_STOP_TEXT = ("Stop sends a polite stop to the installer gitfurl started and
                   "runtime's own container, may keep running. The run is reported as "
                   "cancelled and the log is kept.")
 EMPTY_LEAD = "Pick a setup.exe to start building"
+HOUSE_WIDE, HOUSE_NARROW = 280, 150  # the house's side in pixels
+
+
+def build_text(summary: str) -> str:
+    """Build it's text: the approval summary without its first line, which says how (Check
+    already does): where the files go, and the Wine note when there is one."""
+    return "\n".join(summary.splitlines()[1:])
 
 
 def label(text="", name=None, wrap=True) -> QLabel:
@@ -301,7 +308,7 @@ class BookletWindow(QMainWindow):
         header.addLayout(left, 1)
         right = QVBoxLayout()
         right.setSpacing(S["xs"])
-        self.house = HouseView()
+        self.house = HouseView(HOUSE_WIDE)
         right.addWidget(self.house, 0, Qt.AlignHCenter)
         self.house_label = label("", "houselabel", wrap=False)
         self.house_label.setAlignment(Qt.AlignHCenter)
@@ -334,8 +341,8 @@ class BookletWindow(QMainWindow):
         self.crc_box.toggled.connect(lambda on: self._set(accept_bad_index_crc=on))
         cl.addWidget(self.crc_lead)
         cl.addWidget(self.crc_box)
-        cl.addStretch(1)
-        check_col.addWidget(check, 1)
+        check_col.addWidget(check)
+        check_col.addStretch(1)
         build_col = QVBoxLayout()
         build_col.setSpacing(S["sm"])
         build_col.addWidget(step_header(3, "Build it"))
@@ -361,11 +368,11 @@ class BookletWindow(QMainWindow):
         self.advanced.setWidget(self._advanced_rows())
         self.advanced.hide()
         al.addWidget(self.advanced)
-        al.addStretch(1)
-        build_col.addWidget(approve, 1)
+        build_col.addWidget(approve)
+        build_col.addStretch(1)
         self.sections.addWidget(self.check_col, 1)
         self.sections.addLayout(build_col, 1)
-        lay.addLayout(self.sections, 1)
+        lay.addLayout(self.sections)
 
         # What happened
         self.what = QFrame(objectName="section")
@@ -396,7 +403,7 @@ class BookletWindow(QMainWindow):
         wrow0.addLayout(wl, 1)
         self.what.hide()
         lay.addWidget(self.what)
-        self.tail = lay.addStretch(0)
+        lay.addStretch(1)  # the free space stays below What happened
 
         self.footer = QFrame(objectName="footer")
         fl = QHBoxLayout(self.footer)
@@ -555,7 +562,7 @@ class BookletWindow(QMainWindow):
         self._fill_checks(page)
         self.crc_lead.setVisible(page.crc_offer or self.opts.accept_bad_index_crc)
         self.crc_box.setVisible(page.crc_offer or self.opts.accept_bad_index_crc)
-        self.summary.setText(page.summary or ("Pick an installer first; the plan shows here."
+        self.summary.setText(build_text(page.summary) or ("Pick an installer first; the plan shows here."
                                               if page.installer is None else ""))
         busy = self.run is not None
         self.install.setEnabled(page.ready and not busy)
@@ -637,8 +644,7 @@ class BookletWindow(QMainWindow):
             self._fit()
             self.refresh()
         self.sections.setDirection(QBoxLayout.LeftToRight if wide else QBoxLayout.TopToBottom)
-        self.house.set_side(220 if wide else 150)
-        self.body.setStretchFactor(self.sections, 1 if wide else 0)
+        self.house.set_side(HOUSE_WIDE if wide else HOUSE_NARROW)
         self.body.setSpacing(S["lg"] if wide else S["md"])
 
     def _fit(self):

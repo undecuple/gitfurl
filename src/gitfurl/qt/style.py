@@ -28,7 +28,9 @@ def sizes(app_px: float | None = None) -> dict[str, int]:
         except ImportError:
             app_px = None
     base = max(14.0, app_px or 14.0)
-    return {k: round(base * v / 14) for k, v in RATIOS.items()}
+    out = {k: round(base * v / 14) for k, v in RATIOS.items()}
+    out["mono"] = max(12, round(base * 0.75))  # the plan box stays small beside the text
+    return out
 
 
 def stylesheet(app_px: float | None = None) -> str:

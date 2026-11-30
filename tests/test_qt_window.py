@@ -101,6 +101,9 @@ class PageTests(QtBase):
                                          "→ Games/name-game"])
         self.assertEqual(page.needed()[1][0], "2x")
         self.assertTrue(self.win.install.isEnabled(), page.problems)
+        build = self.win.summary.text()
+        self.assertTrue(build.startswith('Into Games/name-game in prefix "name-game"'), build)
+        self.assertNotIn(self.win.how.text(), build)  # Check says how; Build it does not
         self.assertNotIn("drive_c", " ".join(texts(self.win)))
 
     def test_auto_prefix_skips_a_taken_name(self):

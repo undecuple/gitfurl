@@ -96,6 +96,7 @@ class TypeScaleTests(unittest.TestCase):
                          (12, 18, 26))
         self.assertGreaterEqual(sizes(14)["numeral"], 44)
         self.assertEqual(sizes(21)["body"], 21)
+        self.assertEqual((sizes(14)["mono"], sizes(16)["mono"]), (12, 12))
 
 
 if __name__ == "__main__":
