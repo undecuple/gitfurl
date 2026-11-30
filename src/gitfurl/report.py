@@ -101,7 +101,8 @@ KEEP_QUOTED = (re.compile(r"(?:My )?Inno Setup(?: Extensions)? Setup Data \(\d+(
                re.compile(r"Program Error|Wine Mono Installer|Wine Gecko Installer|ArC"),
                # Inno Setup's own success line, which gitfurl quotes in its run result
                re.compile(r"Installation process succeeded\."))
-STAGES = ("storing", "lzma", "exe", "x86", "delta", "rep", "4x4", "srep", "cm", "rolz")
+STAGES = ("storing", "lzma", "exe", "x86", "delta", "rep", "4x4", "srep", "cm", "rolz", "tor",
+          "grzip")
 TOOLS = ("wine", "wine64", "umu-run", "bwrap", "systemd-run", "wineserver", "wineboot", "env",
          "clamscan")
 ENV_KEEP_VALUE = frozenset(["WINEDLLOVERRIDES", "WINEDEBUG", "GAMEID", "TMPDIR"])
@@ -757,7 +758,10 @@ def environment(wine_version: str | None = None, umu: bool | None = None,
     distro = " ".join(x for x in (rel.get("ID"), rel.get("VERSION_ID")) if x) or "not known"
     native = "not present"
     if farc_codecs.cm_available():
-        native = "present (cm stage" + (", rolz" if farc_codecs.rolz_native() else "") + ")"
+        extra = [n for n, there in (("rolz", farc_codecs.rolz_native()),
+                                    ("tor", farc_codecs.tor_native()),
+                                    ("grzip", farc_codecs.grzip_native())) if there]
+        native = "present (cm stage" + "".join(f", {n}" for n in extra) + ")"
     m = re.match(r"wine-[\w.\-]+(?: \([\w .\-]+\))?", wine_version or "")
     lines = [f"gitfurl: {__version__}",
              f"python: {platform.python_version()}",

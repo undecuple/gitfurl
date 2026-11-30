@@ -1,8 +1,8 @@
 """Native extraction of FreeArc archives, without running the installer.
 
-Methods decoded: storing, lzma, exe, x86, delta, rep, 4x4 (with lzma inside), srep, rolz and
-the cm stage (with gitfurl's optional native module), alone or chained (farc_codecs.py,
-farc_rolz.py).
+Methods decoded: storing, lzma, exe, x86, delta, rep, 4x4 (with lzma or tor inside), srep,
+rolz, and the cm, tor and grzip stages (with gitfurl's optional native module), alone or
+chained (farc_codecs.py, farc_rolz.py).
 
 Off unless asked for, per run, after an approval that shows the plan. gitfurl reads each
 FreeArc archive beside the installer itself (gitfurl.farc) and writes the files into a new
@@ -363,7 +363,7 @@ class ExtractPlan:
     def describe(self) -> list[str]:
         lines = [
             ("NATIVE EXTRACTION (FreeArc: storing, lzma, exe, x86, delta, rep, 4x4, srep, "
-             "cm and rolz): "
+             "cm, rolz, tor and grzip): "
             "gitfurl reads the archives itself."),
         ]
         if self.keep_bad_file_crc:
@@ -497,11 +497,12 @@ def plan_extract(installer: Path, prefix_name: str,
             raise ExtractRefused(f"{name} uses {farc.KIND_OTHER} "
                                  f"({len(arc.unsupported)} of {len(arc.blocks)} data blocks); "
                                  "only storing, lzma, exe, x86, delta, rep, 4x4 (with "
-                                 "lzma inside), srep, cm and rolz, alone or chained, can be "
-                                 "extracted")
-        if not farc_codecs.cm_available() and any(
-                st.name == "cm" for blk in arc.blocks for st in blk.method.stages):
-            raise ExtractRefused(f"{name}: {farc_codecs.CM_MISSING}")
+                                 "lzma or tor inside), srep, cm, rolz, tor and grzip, alone "
+                                 "or chained, can be extracted")
+        missing = next((m for m in (farc_codecs.native_missing(blk.method)
+                                    for blk in arc.blocks) if m), None)
+        if missing:
+            raise ExtractRefused(f"{name}: {missing}")
         ap = ArchivePlan(path, arc, [], [])
         for entry in arc.entries:
             parts = farc.relative_parts(entry.path)

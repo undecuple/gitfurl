@@ -6,6 +6,15 @@
 //! packet at a time) and `stop()` with it held. Refusals raise `RolzError` with the same text
 //! as gitfurl.farc_rolz; an exception from `read` or `stop` is raised as it is.
 //!
+//! tor: `tor_stream(read, window_cap, chunk, limit, exact)` gives an iterator of a Tornado
+//! stream's output pieces; it decodes with the interpreter released and calls `read(n)` (which
+//! returns up to n bytes, b"" at the end of the input) with it held. Refusals raise
+//! `TorError`; an exception from `read` is raised as it is.
+//!
+//! grzip: `grzip_header(head)` checks a 28-byte block header and gives (decoded size,
+//! payload length); `grzip_block(data)` decodes one whole block (header and payload) with the
+//! interpreter released. Refusals raise `GrzipError`.
+//!
 //! cm:
 //! Decoding runs with the interpreter released, on up to `threads` threads (one job each).
 //! The compressed bytes come either from a `bytes` object, or through a Python callable
@@ -24,6 +33,7 @@ use pyo3::types::PyBytes;
 use crate::cm::input::Fetch;
 use crate::cm::{self, CmError as Error, JobSpan};
 use crate::rolz::{self, RolzError as RzError};
+use crate::{grzip, tor};
 
 create_exception!(
     _codecs,
@@ -37,6 +47,20 @@ create_exception!(
     RolzError,
     PyValueError,
     "Damaged rolz-stage data, or more than gitfurl allows (the text says which)."
+);
+
+create_exception!(
+    _codecs,
+    TorError,
+    PyValueError,
+    "Damaged tor-stage data, or more than gitfurl allows (the text says which)."
+);
+
+create_exception!(
+    _codecs,
+    GrzipError,
+    PyValueError,
+    "Damaged grzip-stage data, or more than gitfurl allows (the text says which)."
 );
 
 /// Jobs one cm_decode_jobs call may decode (each holds up to 512 MiB of output).
@@ -340,8 +364,159 @@ fn rolz_memory_for(window: u64) -> u64 {
     rolz::memory_for(window)
 }
 
+// --- tor ----------------------------------------------------------------------------------------
+
+/// The stream's compressed bytes through a Python callable, with the first Python error kept.
+struct PyInput<'a> {
+    read: &'a Py<PyAny>,
+    n: usize,
+    err: &'a mut Option<PyErr>,
+}
+
+impl tor::Input for PyInput<'_> {
+    fn more(&mut self) -> Result<Vec<u8>, tor::TorError> {
+        let got = Python::attach(|py| -> PyResult<Vec<u8>> {
+            let got = self.read.call1(py, (self.n,))?;
+            let b = got.bind(py).cast::<PyBytes>().map_err(PyErr::from)?;
+            Ok(b.as_bytes().to_vec())
+        });
+        got.map_err(|e| {
+            self.err.get_or_insert(e);
+            tor::TorError::External
+        })
+    }
+}
+
+fn tor_err(e: tor::TorError, kept: Option<PyErr>) -> PyErr {
+    match e {
+        tor::TorError::Data(m) => TorError::new_err(m.into_owned()),
+        tor::TorError::Memory => {
+            pyo3::exceptions::PyMemoryError::new_err("not enough memory for the tor stage")
+        }
+        tor::TorError::External => kept.unwrap_or_else(|| TorError::new_err(e.to_string())),
+    }
+}
+
+/// The output of one Tornado stream, a piece at a time (an iterator of bytes).
+#[pyclass(module = "gitfurl._codecs")]
+struct TorStream {
+    inner: tor::Stream,
+    read: Py<PyAny>,
+    n: usize,
+}
+
+#[pymethods]
+impl TorStream {
+    fn __iter__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
+        slf
+    }
+
+    fn __next__<'py>(&mut self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyBytes>>> {
+        let mut kept = None;
+        let inner = &mut self.inner;
+        let (read, n) = (&self.read, self.n);
+        let r = py.detach(|| {
+            let mut src = PyInput {
+                read,
+                n,
+                err: &mut kept,
+            };
+            inner.next_piece(&mut src)
+        });
+        match r {
+            Ok(Some(piece)) => Ok(Some(PyBytes::new(py, &piece))),
+            Ok(None) => Ok(None),
+            Err(e) => Err(tor_err(e, kept)),
+        }
+    }
+
+    /// Compressed bytes taken so far (up to the end code, once the stream has ended).
+    #[getter]
+    fn taken(&self) -> u64 {
+        self.inner.taken()
+    }
+}
+
+/// The Tornado stream read through `read(n)`; `window_cap` is the largest window accepted,
+/// `limit` the most output wanted (with `exact`, the stream must give exactly that much).
+#[pyfunction]
+#[pyo3(signature = (read, window_cap, chunk = 1 << 20, limit = None, exact = false))]
+fn tor_stream(
+    read: Py<PyAny>,
+    window_cap: u64,
+    chunk: usize,
+    limit: Option<u64>,
+    exact: bool,
+) -> TorStream {
+    TorStream {
+        inner: tor::Stream::new(window_cap, chunk, limit, exact),
+        read,
+        n: chunk.clamp(1, 1 << 26),
+    }
+}
+
+/// The whole output of a Tornado stream held in memory.
+#[pyfunction]
+#[pyo3(signature = (data, window_cap, limit = None, exact = false))]
+fn tor_decode<'py>(
+    py: Python<'py>,
+    data: &[u8],
+    window_cap: u64,
+    limit: Option<u64>,
+    exact: bool,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let out = py
+        .detach(|| tor::decode(data, window_cap, limit, exact))
+        .map_err(|e| tor_err(e, None))?;
+    Ok(PyBytes::new(py, &out))
+}
+
+// --- grzip --------------------------------------------------------------------------------------
+
+fn grz_err(e: grzip::GrzipError) -> PyErr {
+    match e {
+        grzip::GrzipError::Data(m) => GrzipError::new_err(m.into_owned()),
+        grzip::GrzipError::Memory => {
+            pyo3::exceptions::PyMemoryError::new_err("not enough memory for the grzip stage")
+        }
+    }
+}
+
+/// Checks a block header; returns (decoded size, payload length).
+#[pyfunction]
+fn grzip_header(head: &[u8]) -> PyResult<(usize, usize)> {
+    let h = grzip::parse_header(head).map_err(grz_err)?;
+    Ok((h.orig, h.plen))
+}
+
+/// Decodes one whole block (its header and payload, nothing more).
+#[pyfunction]
+fn grzip_block<'py>(py: Python<'py>, data: &[u8]) -> PyResult<Bound<'py, PyBytes>> {
+    let out = py.detach(|| grzip::decode_block(data)).map_err(grz_err)?;
+    Ok(PyBytes::new(py, &out))
+}
+
+/// Decodes a whole stream held in memory.
+#[pyfunction]
+fn grzip_decode<'py>(py: Python<'py>, data: &[u8]) -> PyResult<Bound<'py, PyBytes>> {
+    let out = py.detach(|| grzip::decode(data)).map_err(grz_err)?;
+    Ok(PyBytes::new(py, &out))
+}
+
 #[pymodule]
 fn _codecs(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add("TorError", m.py().get_type::<TorError>())?;
+    m.add("TOR_HEADER_LEN", tor::HEADER_LEN)?;
+    m.add_class::<TorStream>()?;
+    m.add_function(wrap_pyfunction!(tor_stream, m)?)?;
+    m.add_function(wrap_pyfunction!(tor_decode, m)?)?;
+    m.add("GrzipError", m.py().get_type::<GrzipError>())?;
+    m.add("GRZIP_HEADER_LEN", grzip::HEADER_LEN)?;
+    m.add("GRZIP_MAX_BLOCK", grzip::MAX_BLOCK)?;
+    m.add("GRZIP_MAX_PAYLOAD", grzip::MAX_PAYLOAD)?;
+    m.add_function(wrap_pyfunction!(grzip_header, m)?)?;
+    m.add_function(wrap_pyfunction!(grzip_block, m)?)?;
+    m.add_function(wrap_pyfunction!(grzip_decode, m)?)?;
     m.add("CmError", m.py().get_type::<CmError>())?;
     m.add("RolzError", m.py().get_type::<RolzError>())?;
     m.add("ROLZ_WINDOW_CAP", rolz::WINDOW_CAP)?;

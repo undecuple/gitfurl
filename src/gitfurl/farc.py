@@ -4,8 +4,9 @@ What it reads: the footer block at the end of the file and the directory blocks 
 to (the archive's own index), with bounded reads. From those it reports the files, their
 sizes, where the archive starts (the size of a self-extracting program before it, if any),
 whether the archive is locked, and for each data block whether its method is one gitfurl
-decodes (a chain of `storing`, `lzma`, `exe`, `x86`, `delta`, `rep`, `4x4` (with `lzma`
-inside), `srep`, cm and `rolz` stages) or a method gitfurl does not handle.
+decodes (a chain of `storing`, `lzma`, `exe`, `x86`, `delta`, `rep`, `4x4` (with `lzma` or
+`tor` inside), `srep`, cm, `rolz`, `tor` and `grzip` stages) or a method gitfurl does not
+handle.
 
 What it never does (extraction is in extract.py, which uses this reader): it never
 extracts, decodes or verifies file data, never writes or
@@ -72,6 +73,15 @@ CM_NAMES = frozenset(["magic2"])
 # long-range copies, in records of its own container). This is the archive's text for it; it
 # is kept only here and never shown.
 ROLZ_NAMES = frozenset(["rzwb"])
+
+# tor (Tornado): presets 0..16 as (coder, buffer). Coder 0 (storing) streams are not decodable.
+TOR_PRESETS = ((0, 1 << 20), (1, 1 << 20), (2, 2 << 20), (3, 4 << 20), (3, 8 << 20),
+               (4, 16 << 20), (4, 64 << 20), (4, 256 << 20), (4, 1 << 30), (4, 1 << 30),
+               (4, 1 << 30)) + ((4, 128 << 20),) * 6
+TOR_DEFAULT_PRESET = 5
+TOR_MIN_BUFFER = 32 << 10  # the encoder raises its buffer to this, then to a multiple of 4 KiB
+# grzip: LZP hash tables of more than 2^GRZIP_MAX_HASH_BITS entries are refused
+GRZIP_MAX_HASH_BITS = 24
 MAX_EXAMPLES = 3  # unsafe names shown in a summary
 MAX_KINDS = 4  # chains of supported methods named in a summary (besides storing and lzma)
 NAME_LIMIT = 80  # characters of one name shown in a summary
@@ -102,11 +112,15 @@ class FarcError(ValueError):
 class Stage:
     """One method of a supported chain, by gitfurl's own name (never the archive's text)."""
 
-    name: str  # "storing", "lzma", "exe", "x86", "delta", "rep", "4x4", "srep", "cm" or "rolz"
+    # "storing", "lzma", "exe", "x86", "delta", "rep", "4x4", "srep", "cm", "rolz", "tor" or
+    # "grzip"
+    name: str
     lzma: dict | None = None  # lzma, and the lzma inside 4x4: dict_size, lc, lp, pb
     # delta, x86: block size; rep: window size; 4x4: piece size named in its fields (0: none);
-    # srep: largest block accepted (from the method's parameters)
+    # srep: largest block accepted (from the method's parameters); tor, and tor inside 4x4:
+    # the stream's buffer (window) as the encoder writes it in its header
     size: int = 0
+    inner: str = ""  # 4x4: the method inside it, "lzma" or "tor"
 
 
 @dataclass(frozen=True)
@@ -288,7 +302,9 @@ _X4_R = re.compile(r"r\d+(\.\d+)?")
 
 def _parse_4x4(fields: list[str]) -> tuple[Stage | None, str]:
     """4x4's own fields (piece size, threads, buffers, threshold), then the method inside it,
-    which must be lzma. The own fields only steer compression; they are checked for form."""
+    which must be lzma or tor. The own fields only steer compression; they are checked for
+    form. Inside 4x4 a tor stage keeps its buffer in `size`; the piece size is not needed
+    (each piece's header gives it)."""
     piece = 0
     for i, f in enumerate(fields):
         if not f:
@@ -315,10 +331,85 @@ def _parse_4x4(fields: list[str]) -> tuple[Stage | None, str]:
         return None, KIND_OTHER  # no method inside: 4x4's own default, which is not lzma
     if piece > X4_PIECE_CAP:
         return None, f"a 4x4 piece size over the {X4_PIECE_CAP >> 20} MiB limit"
+    if inner[0] == "tor":
+        tor, reason = _parse_tor(inner[1:])
+        return (Stage("4x4", size=tor.size, inner="tor"), "") if tor else (None, reason)
     if inner[0] != "lzma":
         return None, KIND_OTHER
     opts, reason = _parse_lzma(inner[1:])
-    return (Stage("4x4", lzma=opts, size=piece), "") if opts else (None, reason)
+    return (Stage("4x4", lzma=opts, size=piece, inner="lzma"), "") if opts else (None, reason)
+
+
+def _parse_tor(params: list[str]) -> tuple[Stage | None, str]:
+    """tor's fields, left to right, each overriding what came before: a preset number (0-16)
+    replaces every setting; `c<n>` sets the coder and `b<size>` or a bare size the buffer;
+    the other fields only steer compression and are checked for form. The stream's own header
+    gives everything decoding needs; the buffer found here plans the memory."""
+    coder, buf = TOR_PRESETS[TOR_DEFAULT_PRESET]
+    for p in params:
+        if not p:
+            return None, "tor settings gitfurl does not understand"
+        two, one = p[:2], p[:1]
+        if p.isascii() and p.isdigit() and int(p) < len(TOR_PRESETS):
+            coder, buf = TOR_PRESETS[int(p)]
+            continue
+        if two == "ah":
+            ok = _parse_mem(p[2:]) is not None
+        elif two in ("al", "fb"):
+            ok = _parse_int(p[2:]) is not None
+        elif one in ("b", "h"):
+            size = _parse_mem(p[1:])
+            ok = size is not None
+            if ok and one == "b":
+                buf = size
+        elif one in ("l", "c", "p", "x", "s", "u", "t"):
+            value = _parse_int(p[1:])
+            ok = value is not None
+            if ok and one == "c":
+                coder = value
+        else:
+            size = _parse_mem(p)
+            ok = size is not None
+            if ok:
+                buf = size
+        if not ok:
+            return None, "tor settings gitfurl does not understand"
+    if not 1 <= coder <= 4:
+        return None, "a tor mode gitfurl does not decode"
+    if buf > DICT_CAP:
+        return None, f"a tor buffer over the {DICT_CAP >> 20} MiB limit"
+    window = -(-max(buf, TOR_MIN_BUFFER) // 4096) * 4096
+    return Stage("tor", size=window), ""
+
+
+def _parse_grzip(params: list[str]) -> tuple[Stage | None, str]:
+    """grzip's fields. Every block's header records what was done, so they only steer
+    compression; they are checked for form, the mode must be 1-4 (the encoder refuses others)
+    and an LZP hash larger than the decoder allows is refused."""
+    for p in params:
+        if p in ("s", "a", "l", "d", "p"):
+            continue
+        if not p:
+            return None, "grzip settings gitfurl does not understand"
+        one = p[:1]
+        if one == "m":
+            ok = _parse_int(p[1:]) in (1, 2, 3, 4)
+        elif one == "h":
+            value = _parse_int(p[1:])
+            if value is not None and value > GRZIP_MAX_HASH_BITS:
+                return None, "grzip settings gitfurl does not handle"
+            ok = value is not None
+        elif one in ("l", "t", "i"):
+            ok = _parse_int(p[1:]) is not None
+        elif one == "b":
+            ok = _parse_mem(p[1:]) is not None
+        elif p.isascii() and p.isdigit():
+            ok = _parse_int(p) is not None
+        else:
+            ok = _parse_mem(p) is not None
+        if not ok:
+            return None, "grzip settings gitfurl does not understand"
+    return Stage("grzip"), ""
 
 
 def _parse_srep(params: list[str]) -> tuple[Stage | None, str]:
@@ -372,6 +463,10 @@ def _parse_stage(text: str) -> tuple[Stage | None, str]:
     if name in ROLZ_NAMES:  # it takes no parameters in the archive's text
         return (Stage("rolz"), "") if not rest else (None, "rolz settings gitfurl does not "
                                                             "understand")
+    if name == "tor":
+        return _parse_tor(rest)
+    if name == "grzip":
+        return _parse_grzip(rest)
     if name == "storing":
         return (Stage("storing"), "") if not rest else (None, KIND_OTHER)
     if name == "exe":
@@ -392,8 +487,8 @@ def _parse_stage(text: str) -> tuple[Stage | None, str]:
 
 
 def parse_method(text: str) -> Method:
-    """Classify one compressor string: a chain of storing, lzma, exe, x86, delta, rep, 4x4, srep
-    cm and rolz stages, or unsupported. The cm stage reads the block's stored bytes (its jobs
+    """Classify one compressor string: a chain of storing, lzma, exe, x86, delta, rep, 4x4, srep,
+    cm, rolz, tor and grzip stages, or unsupported. The cm stage reads the block's stored bytes (its jobs
     are found by their lengths in that data) and rolz reads its stored data at random (its index
     is at the end), so each must be the last method, the one that reads the block. Never raises;
     the string itself is not kept."""

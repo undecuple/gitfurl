@@ -16,6 +16,16 @@ The Rust crates linked into the module, as `cargo tree -e normal --features pyth
 
 gitfurl uses these crates under the MIT licence; the Apache-2.0 text is included as well, since each crate offers both.
 
+## Formats decoded from a specification (no third-party code)
+
+The tor (Tornado, also inside FreeArc's 4x4 container) and grzip (GRZip, FreeArc's variant) decoders in `native/gitfurl-codecs/src/tor/` and `src/grzip/` are gitfurl's own code under GPL-3.0-or-later. They were written under the two-party clean room of `docs/scope.md`: the person who wrote them worked only from behaviour-only specifications and synthetic test vectors, and never saw the original source. No code, and no text of the specifications, is in the repository. The original implementations, as their file headers name them according to the specifications:
+
+| Format | Original authors | Original licence |
+|---|---|---|
+| Tornado | (c) Bulat Ziganshin, (c) Joachim Henke | GPL (no version stated; the author also offers a commercial licence) |
+| FreeArc 4x4 container | (c) Bulat Ziganshin | no licence text in the files; FreeArc as a whole is distributed under the GPL |
+| GRZip (FreeArc's variant, modified by Bulat Ziganshin) | Copyright (C) 2002-2004 Grebnov Ilya | GNU LGPL 2.1 or (at your option) any later version |
+
 ## Bundled by PyInstaller from the build runner
 
 PyInstaller copies the Python interpreter, the standard-library modules gitfurl uses and the shared libraries they load from the machine that builds the program. These are **as included by actions/setup-python's CPython 3.12 build on ubuntu-22.04**: the exact set and their versions are fixed by that runner image at build time, not by this repository, and can change from one release to the next. Each release therefore also carries `BUNDLED.txt` (checked by `SHA256SUMS`), written by the build: the runner image, the CPython, OpenSSL, SQLite, zlib, expat and Tcl versions that the runner's CPython reports, and every file in the program as `pyi-archive_viewer -l -r -b` lists it. Where this file and `BUNDLED.txt` differ, `BUNDLED.txt` describes the program you have.

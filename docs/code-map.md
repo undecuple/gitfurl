@@ -37,7 +37,7 @@ flowchart TB
     native["route.run_native() → extract.extract()"]
     innox["inno.extract_inno_files()"]
     codecs["farc_codecs.py · farc_rolz.py"]
-    rust["gitfurl._codecs (optional, native/gitfurl-codecs: cm and rolz)"]
+    rust["gitfurl._codecs (optional, native/gitfurl-codecs: cm, rolz, tor, grzip)"]
     prefixes["prefixes.py"]
     staging["namelinks.Staging (links for Setup)"]
     apply["setup_entries.apply_entries()"]
@@ -63,7 +63,7 @@ flowchart TB
 - **Interfaces**: the window and the command line call the same core. Logic in `gui.py` that can be tested without a display is kept in plain functions (`describe_plan`, `plan_checklist`, `window_route_text`, …). The language texts, the artwork and the Setup choices card (`pages` above) only arrange and draw; none of them approves or starts a run. `approval.ask()` is the window's approval dialog: a short summary above the full plan, with Cancel as the default. `summary.py` turns a recorded result into three plain lines (what happened, where the files are, what to do next) for the window's end panel and the command line's end text. Neither starts anything. `tui.py` runs `cli.main()` with `install --dry-run` and shows its output.
 - **Read-only layer**: reads file headers, archive indexes, the setup's header and `/proc`, and builds plans. It starts no process except the read-only probes in `doctor.py`, `memlimit.availability()` and, for the database date, `scan.database_info()`.
 - **Run layer**: anything that starts Wine, `wineboot`, `clamscan`, `bwrap` or `systemd-run`, writes into a prefix, writes the setup's entries, makes a staging folder, or deletes a prefix; also the read-only `xwininfo` and `xprop` probes in `windows.py`, used only for the stall and crash notes, and `xdotool` in `setupprompt.py`, which presses a key in Setup's message box only with the answer you chose. It is reached only after the approval that shows the plan.
-- **Native module**: `gitfurl._codecs` is optional. `farc_codecs.py` imports it at the top inside `try`/`except ImportError`; without it the cm stage is refused when the plan is made, and rolz uses the pure-Python `farc_rolz.py`.
+- **Native module**: `gitfurl._codecs` is optional. `farc_codecs.py` imports it at the top inside `try`/`except ImportError`; without it the cm, tor and grzip stages are refused when the plan is made, and rolz uses the pure-Python `farc_rolz.py`.
 
 ## Module dependencies
 
@@ -212,7 +212,7 @@ flowchart LR
   EP --> RC
   RC --> NP["route.NativeInstallPlan<br/>(+ setup_entries.SetupEntriesPlan)"]
   NP -->|approval| X["extract.extract()"]
-  X -->|"farc_codecs.open_chain(): storing · lzma · exe · x86 · delta · rep · 4x4 · srep · rolz · cm"| F["files under drive_c/Games/PREFIX (or --dest)<br/>O_EXCL | O_NOFOLLOW, dir fds"]
+  X -->|"farc_codecs.open_chain(): storing · lzma · exe · x86 · delta · rep · 4x4 · srep · rolz · cm · tor · grzip"| F["files under drive_c/Games/PREFIX (or --dest)<br/>O_EXCL | O_NOFOLLOW, dir fds"]
   X --> L["log (0600), event log, timeline, ExtractResult"]
   NP -->|after a complete unpack| S["system.reg, user.reg, gitfurl-PREFIX-*.desktop"]
 ```
@@ -225,8 +225,11 @@ For `extract-inno` the source is the setup file itself: `inno.read_setup()` give
 
 | Path | What |
 |---|---|
-| `src/lib.rs` | the two decoders (`cm`, `rolz`) and, with the `python` feature, `py.rs` |
-| `src/py.rs` | the module: `cm_header`, `cm_decode`, `cm_decode_jobs`, `cm_job_count`, `rolz_block`, `rolz_decode`, `rolz_memory_for`, `CmError`, `RolzError` |
+| `src/lib.rs` | the four decoders (`cm`, `rolz`, `tor`, `grzip`) and, with the `python` feature, `py.rs` |
+| `src/py.rs` | the module: `cm_header`, `cm_decode`, `cm_decode_jobs`, `cm_job_count`, `rolz_block`, `rolz_decode`, `rolz_memory_for`, `tor_stream`, `tor_decode`, `grzip_header`, `grzip_block`, `grzip_decode`, `CmError`, `RolzError`, `TorError`, `GrzipError` |
+| `src/tor/` | the tor stage (Tornado), from a clean-room specification: `mod.rs` (header, window, tables, pieces), `coders.rs` (byte, bit, Huffman and range coders); tests in `tests.rs` |
+| `src/grzip/` | the grzip stage, from a clean-room specification: `mod.rs` (blocks), `ari.rs` (run coder with MTF or WFC), `transforms.rs` (inverse BWT and ST4, LZP, filters); tests in `tests.rs` |
+| `examples/streamcheck.rs` | decodes raw tor, 4x4 and grzip streams and compares them with their originals (a vector checker; prints only ok or the reason) |
 | `src/cm/` | the cm stage: `mod.rs`, `job.rs`, `input.rs`, `rans.rs`, `texture.rs`, `pixel.rs`; tests in `tests.rs`, `job_tests.rs`, encoder in `testkit.rs` |
 | `src/rolz/` | the rolz stage, a port of `farc_rolz.py`: `mod.rs`, `container.rs`, `coder.rs`, `lz.rs`, `calls.rs`; tests in `tests.rs`, encoder in `testkit.rs` |
 | `python/gitfurl/_codecs.pyi` | the type stub the wheel installs beside the module |
@@ -292,6 +295,7 @@ flowchart LR
 | `tests/test_farc_rolz.py` | `farc_rolz` (tables, bit reader, container, tokens and special blocks, the x86 call stage, records, damage, caps) and the rolz stage in `farc_codecs` (method strings, plan, chains from a file, Stop, an extraction) | `tests/rolz_writer.py`, `tests/farc_writer.py` |
 | `tests/test_farc_x86.py` | `farc_codecs` x86 stage (blocks, framing, damage, caps, memory), its method strings, chains and an extraction; the specification's vectors when `GITFURL_X86_VECTORS` is set | `tests/farc_writer.py` |
 | `tests/test_farc_cm.py` | `farc_codecs` cm stage (method string, chain position, memory, refusal without the native module; with it: jobs, threads, limits, Stop, damage, an extraction); the real vectors when `GITFURL_CM_VECTORS` is set | `tests/cm_writer.py`, `tests/farc_writer.py` |
+| `tests/test_farc_tor_grzip.py` | the tor, 4x4-with-tor and grzip stages: method strings and classification, plan, refusal without the module, every fixture through its stage (also 777-byte chunks and output limits), 4x4 piece checks, Stop, 3,000 damaged or cut fixtures, an extraction; every vector when `GITFURL_TOR_GRZIP_VECTORS` is set | `tests/fixtures/tor_grzip/`, `tests/farc_writer.py` |
 | `tests/test_farc_rolz_native.py` | the rolz stage's native decoder against `farc_rolz` (every block, record and container `tests/test_farc_rolz.py` builds, its token streams, refused tokens and x86 call cases as records: the same bytes and pieces, or the same refusal text), the choice between them in `RolzStage`, errors from `read` and Stop; the real block when `GITFURL_ROLZ_VECTORS` is set | `tests/test_farc_rolz.py`, `tests/rolz_writer.py` |
 | `native/gitfurl-codecs` (`cargo test`) | the cm-stage decoder in Rust: header, models, every match kind and special mode it decodes, refusals, damage, threads; the rolz decoder: the rANS reader (random round trips, several packets, damage), tables, container, records, refusals, random damage without a panic | `src/cm/testkit.rs` (test encoder), `src/rolz/testkit.rs` (rANS encoder, literal records) |
 | `tests/test_inno.py` | `inno` reader, `[Code]` scan, preflight, `extract-inno`, `detect` and `cli` lines | `tests/inno_writer.py` |

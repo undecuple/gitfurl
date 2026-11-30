@@ -33,8 +33,8 @@ Setup is then not run at all. Wine only creates the prefix, if asked. Gitfurl un
 **What the plan preview reads.** Installer headers, the first 4 bytes of a few large files beside the installer, and, for a FreeArc archive, its own index (the list of files). All of it read-only.
 
 ## Decoders
-- Native extraction covers FreeArc data that uses `storing`, `lzma`, `exe`, `x86`, `delta`, `rep`, `4x4` (with `lzma` inside), `srep` or `rolz`, alone or chained.
-- `cm` needs the optional native module. The Linux x86-64 release has bundled it since v1.5.0 and uses it for `cm` and `rolz`.
+- Native extraction covers FreeArc data that uses `storing`, `lzma`, `exe`, `x86`, `delta`, `rep`, `4x4` (with `lzma` or `tor` inside), `srep`, `rolz`, `tor` or `grzip`, alone or chained.
+- `cm`, `tor` and `grzip` need the optional native module. The Linux x86-64 release has bundled it since v1.5.0 and uses it for `cm` and `rolz`.
 - The decoders are gitfurl's own (Python's `lzma` for lzma). They were written from behaviour-only specifications: the people who wrote the decoders did not read the original sources. No extraction program is run, and gitfurl never compresses anything.
 - Encrypted archives and all other methods are refused. A method without a usable source (below) stays "a method gitfurl does not handle", and the route is Wine/Proton.
 

@@ -1,0 +1,131 @@
+{
+ "note": "Synthetic tor, 4x4 (with tor inside) and grzip method streams, each with the size and SHA-256 of what it decodes to; st4_1000_text.txt is the input of the st4_1000_text streams.",
+ "streams": [
+  {
+   "file": "empty__tor_1.cmp",
+   "method": "tor:1",
+   "size": 0,
+   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+   "file": "one__tor_3_8mb.cmp",
+   "method": "tor:3:8mb",
+   "size": 1,
+   "sha256": "559aead08264d5795d3909718cdd05abd49572e84fe55590eef31a88a08fdffd"
+  },
+  {
+   "file": "rec_u16walk__grzip_m1_d.cmp",
+   "method": "grzip:m1:d",
+   "size": 60000,
+   "sha256": "ae56dc78b48390032af66d8a4f121f87a59cf90b53c5d15d6a773e610d14dfc1"
+  },
+  {
+   "file": "rep_100k__grzip_64kb_m1.cmp",
+   "method": "grzip:64kb:m1",
+   "size": 100000,
+   "sha256": "9c12d6d65681087fd2ce33c2f8893825102824035fde1e721c13bd9591221332"
+  },
+  {
+   "file": "rep_100k__grzip_m1_l.cmp",
+   "method": "grzip:m1:l",
+   "size": 100000,
+   "sha256": "9c12d6d65681087fd2ce33c2f8893825102824035fde1e721c13bd9591221332"
+  },
+  {
+   "file": "runs_50k__4x4_tor_16mb_c3.cmp",
+   "method": "4x4:tor:16mb:c3",
+   "size": 50000,
+   "sha256": "ec37918d9de18455252e801650c2789932b7f8bbdc3571d4e161fbfa79c13fbe"
+  },
+  {
+   "file": "runs_50k__4x4_tor_3_8mb.cmp",
+   "method": "4x4:tor:3:8mb",
+   "size": 50000,
+   "sha256": "ec37918d9de18455252e801650c2789932b7f8bbdc3571d4e161fbfa79c13fbe"
+  },
+  {
+   "file": "runs_50k__grzip_m1.cmp",
+   "method": "grzip:m1",
+   "size": 50000,
+   "sha256": "ec37918d9de18455252e801650c2789932b7f8bbdc3571d4e161fbfa79c13fbe"
+  },
+  {
+   "file": "runs_50k__grzip_m1_s.cmp",
+   "method": "grzip:m1:s",
+   "size": 50000,
+   "sha256": "ec37918d9de18455252e801650c2789932b7f8bbdc3571d4e161fbfa79c13fbe"
+  },
+  {
+   "file": "runs_50k__grzip_m4.cmp",
+   "method": "grzip:m4",
+   "size": 50000,
+   "sha256": "ec37918d9de18455252e801650c2789932b7f8bbdc3571d4e161fbfa79c13fbe"
+  },
+  {
+   "file": "runs_50k__tor_16mb_c3.cmp",
+   "method": "tor:16mb:c3",
+   "size": 50000,
+   "sha256": "ec37918d9de18455252e801650c2789932b7f8bbdc3571d4e161fbfa79c13fbe"
+  },
+  {
+   "file": "st4_1000_text__4x4_tor_3_8mb.cmp",
+   "method": "4x4:tor:3:8mb",
+   "size": 1000,
+   "sha256": "f7e4158a9cf69fa378c038d8abee5f589cd38b8726ec7f593cddfea208f7d300"
+  },
+  {
+   "file": "st4_1000_text__grzip_8mb_m1_l32_h15.cmp",
+   "method": "grzip:8mb:m1:l32:h15",
+   "size": 1000,
+   "sha256": "f7e4158a9cf69fa378c038d8abee5f589cd38b8726ec7f593cddfea208f7d300"
+  },
+  {
+   "file": "st4_1000_text__tor_1.cmp",
+   "method": "tor:1",
+   "size": 1000,
+   "sha256": "f7e4158a9cf69fa378c038d8abee5f589cd38b8726ec7f593cddfea208f7d300"
+  },
+  {
+   "file": "st4_1000_text__tor_1_c2.cmp",
+   "method": "tor:1:c2",
+   "size": 1000,
+   "sha256": "f7e4158a9cf69fa378c038d8abee5f589cd38b8726ec7f593cddfea208f7d300"
+  },
+  {
+   "file": "st4_1000_text__tor_3_8mb.cmp",
+   "method": "tor:3:8mb",
+   "size": 1000,
+   "sha256": "f7e4158a9cf69fa378c038d8abee5f589cd38b8726ec7f593cddfea208f7d300"
+  },
+  {
+   "file": "st4_1000_text__tor_5.cmp",
+   "method": "tor:5",
+   "size": 1000,
+   "sha256": "f7e4158a9cf69fa378c038d8abee5f589cd38b8726ec7f593cddfea208f7d300"
+  },
+  {
+   "file": "table16_mixed_120k__tor_7_64mb_h64mb.cmp",
+   "method": "tor:7:64mb:h64mb",
+   "size": 140000,
+   "sha256": "932f6e649f6150494ef96c296a38387476d799a4c589cc7b1f9dc139f34c88cd"
+  },
+  {
+   "file": "table16_mixed_120k__tor_7_64mb_h64mb_c3.cmp",
+   "method": "tor:7:64mb:h64mb:c3",
+   "size": 140000,
+   "sha256": "932f6e649f6150494ef96c296a38387476d799a4c589cc7b1f9dc139f34c88cd"
+  },
+  {
+   "file": "tiny31__grzip_m1.cmp",
+   "method": "grzip:m1",
+   "size": 31,
+   "sha256": "5928946b0b54249e345d1ec336693dc196295df0c4c64ca236e7980ca196b52b"
+  },
+  {
+   "file": "zeros_4k__grzip_m1.cmp",
+   "method": "grzip:m1",
+   "size": 4096,
+   "sha256": "ad7facb2586fc6e966c004d7d1d16b024f5805ff7cb47c7a85dabd8b48892ca7"
+  }
+ ]
+}
