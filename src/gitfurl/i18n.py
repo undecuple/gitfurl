@@ -3,7 +3,7 @@ from __future__ import annotations
 
 LANGUAGES = {"en": "English", "es": "Español", "ru": "Русский"}
 
-# Each row is English, Spanish, Russian. None means use English.
+# Each row is English, Spanish, Russian.
 _ROWS = {
     "title": ("Getting started", "Primeros pasos", "Начало работы"),
     "language": ("Choose your language", "Elige tu idioma", "Выберите язык"),
@@ -62,7 +62,7 @@ _ROWS = {
 }
 
 CATALOGS = {
-    language: {key: row[i] for key, row in _ROWS.items() if row[i] is not None}
+    language: {key: row[i] for key, row in _ROWS.items()}
     for i, language in enumerate(LANGUAGES)
 }
 

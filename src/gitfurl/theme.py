@@ -27,14 +27,6 @@ PRIMARY_ACTION = WORKSHOP_YELLOW
 PRIMARY_HOVER = "#FFE06B"
 SELECTION_INK = "#00678F"
 
-# Legacy model colours (the shared assembly renderer will migrate separately).
-TANGERINE = "#F4A261"
-SUNSHINE = "#F6CF57"
-BRICK_CORAL = "#E77C73"
-SKY_BLUE = "#79ADD9"
-BRICK_MINT = "#83C5A5"
-LAVENDER = "#B5A0D9"
-
 # Light-sheet semantic counterparts, chosen for legibility on cream/paper.
 PAPER_SURFACE = CREAM
 PAPER_OK = "#365F4D"
@@ -58,11 +50,11 @@ HOVER, ACCENTS = "#596D62", [APRICOT, SAND, MINT_SAGE, CORAL]
 DISABLED_FILL = "#3F4B44"       # a disabled plain button
 DISABLED_ACCENT = "#594536"     # a disabled accent button
 
-# One spacing scale (pixels), one type scale (points), one corner radius (0: bricks are square).
+# One spacing scale (pixels), one type scale (points), one corner radius (0: blocks are square).
 SPACE = {"xs": 4, "sm": 8, "md": 12, "lg": 16, "xl": 24}
 TYPE = {"caption": 9, "body": 10, "lead": 12, "title": 22}
 RADIUS = 0
-STUD_H = 4  # how far a brick's studs stand above its top edge (pixels)
+PEG_H = 4  # how far a block's pegs stand above its top edge (pixels)
 FOCUS_WIDTH = 2
 
 # Every text colour on every background it is drawn on: (name, text, background).
@@ -140,10 +132,10 @@ def mix(colour: str, other: str, t: float) -> str:
 
 
 def lit(colour: str) -> str:
-    """The lit edge of a brick of this colour."""
+    """The lit edge of a block of this colour."""
     return mix(colour, "#FFFFFF", 0.3)
 
 
 def shade(colour: str) -> str:
-    """The shaded edge of a brick of this colour."""
+    """The shaded edge of a block of this colour."""
     return mix(colour, "#000000", 0.4)

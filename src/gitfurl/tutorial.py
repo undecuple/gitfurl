@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from gitfurl import theme
-from gitfurl.brick_art import APP_MILESTONES, draw_canvas
+from gitfurl.assembly_art import APP_MILESTONES, draw_canvas
 from gitfurl.i18n import LANGUAGES, tr
 
 PAGES = ("language", "purpose", "space", "installer", "pieces", "review")
@@ -92,9 +92,6 @@ def show_guide(root, language, on_finish, *, scale=1.0):
         count = (0, *APP_MILESTONES)[page]
         draw_canvas(art, count)
 
-    def render_language():
-        render()
-
     def render():
         lang = selected.get()
         win.title(tr(lang, "title"))
@@ -110,7 +107,7 @@ def show_guide(root, language, on_finish, *, scale=1.0):
         if not choices.winfo_children():
             for code, name in LANGUAGES.items():
                 tk.Radiobutton(choices, text=name, value=code, variable=selected,
-                               command=lambda: render_language(), font=body_font, bg=theme.PAPER,
+                               command=render, font=body_font, bg=theme.PAPER,
                                fg=theme.PAPER_TEXT, selectcolor=theme.SAND,
                                activebackground=theme.PAPER, activeforeground=theme.PAPER_TEXT,
                                highlightcolor=theme.PAPER_FOCUS_RING,

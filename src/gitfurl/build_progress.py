@@ -2,9 +2,9 @@
 from __future__ import annotations
 
 from gitfurl import theme
-from gitfurl.brick_art import APP_MODEL, draw_canvas
+from gitfurl.assembly_art import APP_MODEL, draw_canvas
 
-BRICKS = len(APP_MODEL)
+PIECES = len(APP_MODEL)
 LABELS = {
     "idle": "Ready to build",
     "working": "Working — total installation progress is unknown",
@@ -15,12 +15,12 @@ LABELS = {
 }
 
 
-def brick_count(state, done=0, total=0):
+def piece_count(state, done=0, total=0):
     if state == "complete":
-        return BRICKS
+        return PIECES
     if state != "measured" or total <= 0:
         return 0
-    return min(BRICKS - 1, max(0, done * BRICKS // total))
+    return min(PIECES - 1, max(0, done * PIECES // total))
 
 
 class BuildProgress:
@@ -45,9 +45,9 @@ class BuildProgress:
         old = (self.state, self.count)
         self.state = state
         if state not in ("attention", "failed"):
-            self.count = brick_count(state, done, total)
+            self.count = piece_count(state, done, total)
         else:
-            self.count = min(self.count, BRICKS - 1)
+            self.count = min(self.count, PIECES - 1)
         self.label.configure(text=LABELS[state])
         if old != (self.state, self.count):
             self.draw()

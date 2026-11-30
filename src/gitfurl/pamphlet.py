@@ -4,7 +4,7 @@ from __future__ import annotations
 import tkinter as tk
 
 from gitfurl import theme
-from gitfurl.brick_art import draw_canvas
+from gitfurl.assembly_art import draw_canvas
 from gitfurl.page_turn import drag_committed, drag_fraction
 
 # Each live controls leaf needs room for long paths and translated system fonts.

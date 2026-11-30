@@ -6,8 +6,6 @@ from xml.etree import ElementTree as ET
 
 import pytest
 
-from gitfurl.brick_art import APP_MODEL, MODEL
-
 
 def load_generator():
     path = Path(__file__).resolve().parents[1] / "tools" / "make_manual_assets.py"
@@ -21,7 +19,6 @@ def test_assets_reproduce_and_aliases_match():
     g = load_generator()
     first = g.assets()
     assert first == g.assets()
-    assert MODEL is APP_MODEL
     for path, svg in first.items():
         assert ET.fromstring(svg).tag.endswith("svg"), path
         assert "<image" not in svg

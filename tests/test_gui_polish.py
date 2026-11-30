@@ -64,15 +64,15 @@ def test_log_view_reads_only_the_tail_of_its_private_file(tmp_path):
 
 
 class ContrastTests(unittest.TestCase):
-    def test_brick_edges(self):
+    def test_block_edges(self):
         self.assertEqual(theme.mix("#000000", "#FFFFFF", 0.5), "#808080")
         self.assertEqual(theme.mix(theme.ORANGE, "#123456", 0), theme.ORANGE)
         for c in (theme.ORANGE, theme.LINE, theme.PANEL):
-            # the lit edge is lighter and the shaded edge darker than the brick itself
+            # the lit edge is lighter and the shaded edge darker than the block itself
             self.assertGreater(theme.luminance(theme.lit(c)), theme.luminance(c))
             self.assertLess(theme.luminance(theme.shade(c)), theme.luminance(c))
         self.assertEqual(theme.RADIUS, 0)
-        self.assertGreater(theme.STUD_H, 0)
+        self.assertGreater(theme.PEG_H, 0)
 
     def test_known_ratios(self):
         self.assertAlmostEqual(theme.contrast_ratio("#000000", "#FFFFFF"), 21.0, places=6)
