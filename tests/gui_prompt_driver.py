@@ -19,7 +19,7 @@ from tkinter import filedialog, messagebox
 
 from gui_stop_driver import ask, answers, button, errors, pump, walk
 
-from gitfurl import gui
+from gitfurl import gui, planview
 from gitfurl.memlimit import Availability
 from gitfurl.setupprompt import Prompt
 
@@ -95,7 +95,7 @@ def scenario(root, name):
 def main() -> int:
     name, installer = sys.argv[1], sys.argv[2]
     gui.run_tracked = fake_run_tracked
-    gui.memory_availability = lambda *_a, **_k: Availability(
+    planview.memory_availability = lambda *_a, **_k: Availability(
         True, "test", "/fake/systemd-run", "/fake/systemctl")
     gui.memory_limit_problem = lambda *_a, **_k: None
     messagebox.askyesno = ask

@@ -16,7 +16,7 @@ import tkinter
 from pathlib import Path
 from tkinter import filedialog, messagebox
 
-from gitfurl import gui
+from gitfurl import gui, planview
 from gitfurl.memlimit import Availability
 
 dialogs: list[str] = []  # titles of the yes/no dialogs shown, in order
@@ -229,7 +229,7 @@ def main() -> int:
     gui.create_prefix = fake_create_prefix
     # The memory limit stays on (its default) but is reported as available, so the case does
     # not depend on this machine's systemd; run_tracked is a fake, so no scope is created.
-    gui.memory_availability = lambda *_a, **_k: Availability(
+    planview.memory_availability = lambda *_a, **_k: Availability(
         True, "test", "/fake/systemd-run", "/fake/systemctl")
     gui.memory_limit_problem = lambda *_a, **_k: None
     messagebox.askyesno = ask
