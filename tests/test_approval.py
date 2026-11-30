@@ -1,5 +1,5 @@
-"""The short approval: its summary lines, and (under Xvfb) that the full plan text is in the
-dialog unchanged and Cancel answers no."""
+"""The short approval: its summary lines, and (under Xvfb) that the dialog has a fixed size, the
+full plan text is in its scrolling box unchanged, and Cancel answers no."""
 import os
 import shutil
 import subprocess
@@ -36,16 +36,30 @@ def test_wine_summary_names_the_runtime_the_mode_and_the_caution():
 DIALOG = r"""
 import tkinter as tk
 from gitfurl import approval
-full = "line one\n  indented\n\nlast: C:\\Games\\x"
+full = "line one\n  indented\ttab\n\nlast: C:\\Games\\x é\n" + "\n".join(
+    f"row {i} " + "x" * 150 for i in range(60))
 root = tk.Tk()
 d = approval.ApprovalDialog(root, "Unpack this installer?", "short", full, "Unpack")
 root.update()
-assert not d.box.winfo_manager()
+assert d.box.winfo_manager() and d.details.winfo_viewable()  # shown at once, no expander
+assert d.details.get("1.0", "end-1c") == full  # byte for byte
+assert str(d.details.cget("font")) == "TkFixedFont" and int(d.details.cget("height")) <= 10
+assert not any(isinstance(c, tk.Button) and "full plan" in c.cget("text")
+               for c in d.top.winfo_children())
+assert d.top.resizable() == (False, False)
+size = (d.top.winfo_width(), d.top.winfo_height())
+assert size == (approval.ApprovalDialog.WIDTH, approval.ApprovalDialog.HEIGHT), size
+assert d.details.yview()[1] < 1.0  # the long plan scrolls inside its box
+assert d.cancel.winfo_viewable() and d.approve.winfo_viewable()
 assert str(d.cancel.cget("default")) == "active"  # Cancel is the default button
-d.toggle.invoke(); root.update()
-assert d.box.winfo_manager() and d.details.get("1.0", "end-1c") == full
+assert root.focus_get() in (d.cancel, None) or d.top.focus_get() is d.cancel
 d.cancel.invoke()
 assert d.result is False
+d = approval.ApprovalDialog(root, "t", "s", full)
+root.update()
+d.top.event_generate("<Return>")
+root.update()
+assert d.result is False  # Enter answers the default, Cancel
 d = approval.ApprovalDialog(root, "t", "s", full)
 d.approve.invoke()
 assert d.result is True

@@ -6,6 +6,7 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ### Changed
 
+- The run approval has a fixed size: the summary lines on top, the full plan below them in a scrolling box about ten lines tall, then the buttons, with Cancel as the default. The "Show full plan" button is gone.
 - Rename the artwork module to `gitfurl.assembly_art` with neutral piece names, remove unused palette colours and the unused wordmark widget, and round negative SVG coordinates symmetrically. Generated artwork is unchanged.
 - Redraw the README banner, social preview, Project Facts and app icon as clean instruction-booklet pages in the same palette, showing a house built in gitfurl's stages from chunky isometric blocks with round knobs (foundation, walls, roof and open door) with bright accents and the tagline "Windows installers on Linux, made child’s play": a flat page, light step numbers, a "needed" box with counts, thin red outlines for what is new, hollow arrows and a thin progress bar. The banner replays the build as a short CSS animation (static with reduced motion). Remove the README dividers, the duplicate `manual-*` SVG copies, `tools/manual_layouts.json` and the unused SVG export of the assembly model; `tools/make_assets.py` is now a wrapper. Calmer README header with fewer badges. The same generator writes the house stages for the app to `src/gitfurl/art/` (marked and plain variants), shipped as package data.
 

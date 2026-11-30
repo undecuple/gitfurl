@@ -1,7 +1,8 @@
 """The run approval: a short summary (what runs, where it goes) above the full plan text.
 
-The full text is the same text the approval always showed, unchanged; "Show full plan" opens
-it inside the dialog, so it can be read before approving. Cancel is the default button.
+The dialog has a fixed size. The full text, the same text the approval always showed and
+unchanged, sits below the summary in a scrolling box about ten lines tall, so it can be read
+before approving. Cancel is the default button.
 """
 from __future__ import annotations
 
@@ -38,7 +39,11 @@ def wine_summary(installer: str, runtime: str, prefix: str, create: bool, unatte
 
 
 class ApprovalDialog:
-    """A modal yes/no dialog: the summary, a "Show full plan" toggle and Cancel / approve."""
+    """A modal yes/no dialog of a fixed size: the summary, the full plan in a scrolling box
+    below it, then Cancel (the default) and the approve button."""
+
+    WIDTH, HEIGHT = 760, 360  # fixed: a long plan scrolls inside its box
+    PLAN_LINES = 10
 
     def __init__(self, parent, title: str, summary: str, full: str, approve: str = "Approve"):
         import tkinter as tk
@@ -50,20 +55,11 @@ class ApprovalDialog:
         self.top = top = tk.Toplevel(parent, bg=bg, padx=16, pady=16)
         top.title(title)
         top.transient(parent)
+        top.geometry(f"{self.WIDTH}x{self.HEIGHT}")
+        top.resizable(False, False)
         self.summary = tk.Label(top, text=summary, bg=bg, fg=fg, justify="left", anchor="w",
-                                wraplength=560)
-        self.summary.pack(fill="x")
-        self.box = tk.Frame(top, bg=bg)  # the full plan and its scroll bar, shown on request
-        self.details = tk.Text(self.box, width=96, height=22, wrap="word", bg=theme.PAPER_INPUT,
-                               fg=fg, relief="flat", highlightthickness=1)
-        bar = tk.Scrollbar(self.box, command=self.details.yview)
-        self.details.configure(yscrollcommand=bar.set)
-        bar.pack(side="right", fill="y")
-        self.details.pack(side="left", fill="both", expand=True)
-        self.details.insert("1.0", full)
-        self.details.configure(state="disabled")
-        self.toggle = tk.Button(top, text="Show full plan", command=self._toggle)
-        self.toggle.pack(anchor="w", pady=(12, 0))
+                                wraplength=self.WIDTH - 40)
+        self.summary.pack(fill="x", side="top")
         buttons = tk.Frame(top, bg=bg)
         buttons.pack(fill="x", side="bottom", pady=(12, 0))
         self.cancel = tk.Button(buttons, text="Cancel", default="active",
@@ -71,17 +67,23 @@ class ApprovalDialog:
         self.approve = tk.Button(buttons, text=approve, command=lambda: self._close(True))
         self.cancel.pack(side="right")
         self.approve.pack(side="right", padx=(0, 8))
+        tk.Label(top, text="Full plan", bg=bg, fg=theme.PAPER_MUTED, anchor="w").pack(
+            fill="x", side="top", pady=(12, 2))
+        self.box = tk.Frame(top, bg=bg)  # the full plan and its scroll bar, always shown
+        self.box.pack(fill="both", expand=True, side="top")
+        self.details = tk.Text(self.box, height=self.PLAN_LINES, wrap="word",
+                               font="TkFixedFont", bg=theme.PAPER_INPUT, fg=fg, relief="flat",
+                               highlightthickness=1)
+        bar = tk.Scrollbar(self.box, command=self.details.yview)
+        self.details.configure(yscrollcommand=bar.set)
+        bar.pack(side="right", fill="y")
+        self.details.pack(side="left", fill="both", expand=True)
+        self.details.insert("1.0", full)
+        self.details.configure(state="disabled")
         top.bind("<Escape>", lambda _e: self._close(False))
+        top.bind("<Return>", lambda _e: self._close(False))  # Enter answers the default, Cancel
         top.protocol("WM_DELETE_WINDOW", lambda: self._close(False))
         self.cancel.focus_set()
-
-    def _toggle(self):
-        if self.box.winfo_manager():
-            self.box.pack_forget()
-            self.toggle.configure(text="Show full plan")
-        else:
-            self.box.pack(fill="both", expand=True, pady=(8, 0), after=self.toggle)
-            self.toggle.configure(text="Hide full plan")
 
     def _close(self, result: bool):
         self.result = result
