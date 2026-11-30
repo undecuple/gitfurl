@@ -16,6 +16,7 @@ from pathlib import Path
 
 from gitfurl import __version__
 from gitfurl import activity
+from gitfurl import approval
 from gitfurl import scan as scanmod
 from gitfurl.cleanup import MODES, perform_cleanup, plan_cleanup
 from gitfurl.detect import clean as describe_clean
@@ -110,10 +111,7 @@ def portable_option_state(runtime: str, bwrap_path: str | None) -> tuple[bool, s
     return True, PORTABLE_NOTE
 
 
-SCAN_NOTE = ("Runs the clamscan on your PATH on the installer and the files beside it before "
-             "anything else; gitfurl passes no option that changes files. A match or a scan "
-             "error stops the run (a scan error can not be overridden). A clean result only "
-             "means no known signature matched. gitfurl never updates the database.")
+SCAN_NOTE = "Scans the installer and its folder first; a match or scan error stops the run."
 
 
 def scan_option_state(clamscan_path: str | None) -> tuple[bool, str]:
@@ -125,21 +123,12 @@ def scan_option_state(clamscan_path: str | None) -> tuple[bool, str]:
 
 
 MEMORY_TITLE = "Limit memory (reduces the chance of running out)"
-MEMORY_NOTE = ("On by default. Runs the installer in a systemd user scope with a soft and a hard "
-               "memory limit. This reduces the chance that the system runs out of memory; it does "
-               "not guarantee that the installer succeeds. Above the soft limit the installer is "
-               "slowed down; at the hard limit a process of this run is stopped and systemd then "
-               "ends the whole run. Swap is not limited, and programs already running outside the "
-               "scope are not limited.")
+MEMORY_NOTE = ("On by default. Slows, then stops, a run that uses too much memory; the plan "
+               "shows the limits.")
 
 
 UNATTENDED_TITLE = "Install without the installer's windows (Inno Setup only)"
-UNATTENDED_NOTE = ("Off by default. For Inno Setup installers, gitfurl starts Setup with its own "
-                   "silent switches: no wizard or installer windows; the installer choices start at the "
-                   "script's defaults, and the files go to C:\\Games\\<prefix> inside the prefix. "
-                   "The installer still unpacks its own files. Afterwards gitfurl reads the log "
-                   "Setup wrote. A setup script can still show its own windows or ignore the "
-                   "switches. Refused for installers that are not Inno Setup.")
+UNATTENDED_NOTE = "Inno Setup only: Setup runs without its windows and takes the answers chosen here."
 
 
 def unattended_for(installer, prefix: str, enabled: bool, now=None, choices=None):
@@ -278,6 +267,9 @@ KEEP_BAD_CRC_NOTE = ("Off by default, for this installer only. A file whose CRC-
                      "you trust. Sizes must still match; nothing is overwritten.")
 
 
+ask_approval = approval.ask  # module level, so a test driver can answer it
+
+
 def crc_switches_reset(previous, current) -> bool:
     """True when the CRC switches must go back to off: another installer was chosen. They
     apply to one installer's run only and are never remembered."""
@@ -297,10 +289,7 @@ SETUP_ENTRIES_NOTE = ("Off by default. After a complete unpack, gitfurl also wri
                       "each skipped entry. On the Wine/Proton route Setup writes its own.")
 
 DEST_TITLE = "Destination (native route)"
-DEST_NOTE = ("The new folder gitfurl unpacks into, on the prefix's drive C: (default "
-             "C:\\Games\\<prefix>). Browse picks the folder it goes in; the last part stays "
-             "(the prefix name by default). It must not exist yet. Reset when another installer "
-             "or prefix is chosen; never remembered.")
+DEST_NOTE = "A new folder on the prefix's drive C: (default C:\\Games\\<prefix>)."
 DEST_NO_BROWSE = ("Browse is off: the prefix does not exist yet (it is created first). Type "
                   "the Windows path instead (default C:\\Games\\<prefix>); it is checked again "
                   "once the prefix exists.")
@@ -885,6 +874,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     unattended_var = tk.BooleanVar(value=False)
     addons_var = tk.BooleanVar(value=False)  # Wine's Mono and Gecko dialogs: off
     setup_var = tk.BooleanVar(value=False)  # "Run Setup instead": off, so the route is automatic
+    setup_for = {"installer": None}  # the installer the Setup choices buttons turned it on for
     link_var = tk.BooleanVar(value=False)  # link the archives under the expected names: off
     bad_index_crc_var = tk.BooleanVar(value=False)  # this installer only; never remembered
     keep_bad_crc_var = tk.BooleanVar(value=False)  # this installer only; never remembered
@@ -1428,6 +1418,8 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     from gitfurl.setup_choices import window_mode
 
     def choose_setup_mode(silent):
+        # "Run Setup instead" from these buttons applies to this installer only (see refresh_plan)
+        setup_for["installer"] = installer_var.get().strip()
         setup_var.set(True)
         unattended_var.set(silent)
         refresh_plan()
@@ -1493,8 +1485,12 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         return memory_switch["w"]
 
     row(c, MEMORY_TITLE, MEMORY_NOTE, memory_widget)
+    def setup_switched():
+        setup_for["installer"] = None  # set by hand: kept for the next installer
+        refresh_plan()
+
     row(c, SETUP_INSTEAD_TITLE, SETUP_INSTEAD_NOTE,
-        lambda p: w.Switch(p, setup_var, command=lambda: refresh_plan()))
+        lambda p: w.Switch(p, setup_var, command=setup_switched))
     row(c, UNATTENDED_TITLE, UNATTENDED_NOTE,
         lambda p: w.Switch(p, unattended_var, command=lambda: refresh_plan()))
     row(c, "Runtime", "wine (default), or proton through umu-run. gitfurl itself downloads nothing, "
@@ -1556,7 +1552,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
 
     advanced_panel = paper_card(det)
     advanced_panel.pack(fill="x", pady=(SP["md"], 0))
-    advanced_open = {"on": not view["prefs"].guided}
+    advanced_open = {"on": False}  # collapsed in every mode; active choices keep it open
     advanced_summary = tk.StringVar()
     advanced_button = w.PillButton(advanced_panel.body, "Advanced options",
                                    lambda: toggle_advanced(), "plain", F(T["body"]),
@@ -2140,7 +2136,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             step_strip.pack_forget()
             previous_step.pack_forget()
             next_step.pack_forget()
-        advanced_open["on"] = not manual.guided
+        advanced_open["on"] = False  # collapsed after a mode change too
         refresh_advanced()
         manual.display()
 
@@ -2447,6 +2443,9 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             bad_index_crc_var.set(False)
             keep_bad_crc_var.set(False)
         crc_for["installer"] = now
+        if crc_switches_reset(setup_for["installer"], now):  # the choices buttons' Setup route
+            setup_for["installer"] = None
+            setup_var.set(False)
         name = selected_prefix()
         if dest_for["key"] != (now.strip(), name):  # another installer or prefix: the default
             dest_for["key"] = (now.strip(), name)
@@ -2521,6 +2520,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             (routed.route == "native" and not exists and create_var.get())
             or (routed.route == "wine" and runtime == "wine")
         )
+        set_banners(needed=routed is None or needs_wine)
         if needs_wine and preview_error is None:
             packages = dependency_previews(report_cache["tools"], only={"wine"})
             if packages:
@@ -2661,9 +2661,20 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
 
         root.after(200, wait)
 
-    def set_banners(wine_missing: bool):
+    banner_state = {"missing": False, "needed": True}
+
+    def set_banners(wine_missing: bool | None = None, needed: bool | None = None):
+        """The Wine-missing banner: shown when Wine is missing and the current route needs it
+        (or the route is not known yet). Each argument left as None keeps its last value."""
+        if wine_missing is not None:
+            banner_state["missing"] = wine_missing
+        if needed is not None:
+            banner_state["needed"] = needed
+        show = banner_state["missing"] and banner_state["needed"]
         for slot, card in banners:
-            if wine_missing:
+            if show and card.winfo_manager():
+                continue
+            if show:
                 card.pack(fill="x", pady=card.pady)
             else:
                 card.pack_forget()
@@ -2850,8 +2861,11 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                       "(you are then asked a second time whether to run it anyway); a scan error "
                       "always stops it and is never overridden, also when a signature matched "
                       "in a scan that had an error.")
-        if not messagebox.askyesno("Run this installer?", f"{text}{extra}\n\n{WARNING}",
-                                   icon="warning", default="no"):
+        summary = approval.wine_summary(
+            Path(installer_var.get().strip()).name, runtime_var.get(), selected_prefix(), missing,
+            plan.unattended is not None, scan_plan is not None, cleanup_var.get() != "none")
+        if not ask_approval(root, "Run this installer?", summary, f"{text}{extra}\n\n{WARNING}",
+                            "Run installer"):
             return
         pending["cleanup"] = clean
         cleanup_var.set("none")  # one run at a time; choose again for the next
@@ -2906,8 +2920,10 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         text = native_plan_text(plan, det, memory_lines=mem_lines,
                                 preflight=measure(installer, xplan.prefix).describe(),
                                 wine_addons=addons_var.get())
-        if not messagebox.askyesno("Unpack this installer?", text, icon="warning",
-                                   default="no"):
+        summary = approval.native_summary(installer.name, xplan.target, xplan.prefix_name,
+                                          plan.create_prefix, scan_plan is not None,
+                                          cleanup_var.get() != "none")
+        if not ask_approval(root, "Unpack this installer?", summary, text, "Unpack"):
             return
         pending["cleanup"] = clean
         cleanup_var.set("none")  # one run at a time; choose again for the next
