@@ -34,6 +34,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
+from gitfurl.gamesfolder import location_problem, plan_lines
 from gitfurl.prefixes import prefixes_root, validate_prefix_name
 
 MAX_COUNT = 1_000_000  # entries counted for the plan; beyond that the plan says "at least"
@@ -76,6 +77,7 @@ class DeletePlan:
                f"{self.files} file(s), {self.dirs} folder(s), {least}{size_text(self.size)}"
                + (f"; {self.links} link(s) are removed as links, what they point to is kept"
                   if self.links else "")]
+        out += plan_lines(self.path, self.env)
         if self.capped:
             out.append(f"(counting stopped after {MAX_COUNT} entries; the deletion goes on "
                        "to the end)")
@@ -116,6 +118,9 @@ def _target(name: str, env) -> Path:
     root = prefixes_root(env)
     if not root.is_absolute() or os.path.normpath(root) != str(root):
         raise DeleteRefused(f"the prefix folder {root} is not a plain absolute path")
+    unsafe = location_problem(root, env)
+    if unsafe:  # a games folder gitfurl must never delete in (it holds your home, ...)
+        raise DeleteRefused(f"the games folder {root} is not a place gitfurl deletes in: {unsafe}")
     path = root / name
     if path.parent != root or path.name != name:
         raise DeleteRefused(f"{path} is not exactly {root}/{name}")
@@ -638,6 +643,7 @@ def window_text(plan: DeletePlan) -> str:
     least = "at least " if plan.capped else ""
     lines = [f"Delete the prefix {plan.name}? This cannot be undone.", "",
              f"Folder: {plan.path}",
+             *plan_lines(plan.path, plan.env),
              f"Size: {least}{size_text(plan.size)} in {least}{plan.files} file(s) and "
              f"{plan.dirs} folder(s)"
              + (f"; {plan.links} link(s) are removed as links, what they point to is kept"

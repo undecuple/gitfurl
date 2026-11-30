@@ -238,7 +238,8 @@ For `extract-inno` the source is the setup file itself: `inno.read_setup()` give
 
 | Data | Location | Written by |
 |---|---|---|
-| Prefixes | `prefixes.prefixes_root()` (`$XDG_DATA_HOME/gitfurl/prefixes`) / NAME | `prefixes.create_prefix()`, `route.native_prefix_create()` |
+| Prefixes | `prefixes.prefixes_root()` (the games folder: `gamesfolder.current()`, by default `prefixes.default_prefixes_root()`, `$XDG_DATA_HOME/gitfurl/prefixes`) / NAME | `prefixes.create_prefix()`, `route.native_prefix_create()` |
+| Games folder setting | `games_folder` in `$XDG_CONFIG_HOME/gitfurl/install-defaults.json` (0600) | `gamesfolder.save()` (Settings > Save, `gitfurl cli settings games-folder`) |
 | Logs and event logs (mode 0600) | `runner.logs_root()` (`$XDG_STATE_HOME/gitfurl/logs`) | `runner.execute()`, `route.run_native()` |
 | Timelines `<prefix>-<stamp>.timeline.txt` (mode 0600) | `runner.logs_root()`, beside the run's log | `timeline.Timeline.attach()` (from `execute()`, `run_native()`), or `Timeline.save()` when the run made no log |
 | Staging folders of links (mode 0700, removed after the run) | `namelinks.staging_root()` / PREFIX-DATE-TIME-PID | `namelinks.Staging.create()`, `remove()` (`--link-names` on the Setup route) |

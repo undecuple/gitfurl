@@ -103,7 +103,17 @@ def run_doctor() -> dict:
         "tkinter": probe_tkinter(),
         "memory_limit": memory_limit_report(),
         "native": native_decoders(),
+        "games_folder": games_folder_report(),
     }
+
+
+def games_folder_report() -> str:
+    """Where new prefixes go, with its file system and free space (read-only)."""
+    from gitfurl import gamesfolder
+
+    text = gamesfolder.describe()
+    note = gamesfolder.old_note()
+    return f"{text}; {note}" if note else text
 
 
 def dependency_previews(
@@ -152,6 +162,8 @@ def format_report(report: dict) -> str:
         lines.append(f"native decoders: {report['native']}")
     if report.get("memory_limit"):
         lines.append(f"memory limit: {report['memory_limit']}")
+    if report.get("games_folder"):
+        lines.append(f"games folder: {report['games_folder']}")
     previews = dependency_previews(report)
     if previews:
         lines.append("Package previews (commands for your terminal):")

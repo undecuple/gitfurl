@@ -4,6 +4,10 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Added
+
+- Choose where prefixes live: Settings > Where games go has **Choose...**, **Use the default** and **Save**, and `gitfurl cli settings games-folder [DIR | --default]` saves the same setting after a typed `yes`. `gitfurl cli --games-folder DIR` uses a folder for one run without saving it. gitfurl checks the folder first: a full path, yours and writable, not a link, not a system folder, your home or one of its hidden folders (other than the data folder), and on a Linux file system (NTFS, FAT and exFAT are refused). It shows the file system and free space, and warns about network file systems and removable drives. Every plan names the chosen folder, and prefixes already made are not moved: the Library, `prefix list` and `doctor` say how many are still in the old folder.
+
 ### Changed
 
 - Docs: new screenshots of the current window (Library, the prefix page with a synthetic installer chosen, the approval, a run in progress, the result and Settings), taken on 2026-11-30 under a virtual display in a demo home folder with `tools/screenshots.py`; the captions say what the script set by hand.

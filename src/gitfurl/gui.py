@@ -53,7 +53,8 @@ from gitfurl.runner import (
     runtime_env,
     validate_installer,
 )
-from gitfurl import installprefs, viewprefs
+from gitfurl import gamesfolder, installprefs, viewprefs
+from gitfurl.gamesfolder import plan_lines, protected_roots
 from gitfurl.theme import FG, MUTED, RADIUS, SIDE, SPACE, TYPE  # noqa: F401
 
 APP_CLASS = "gitfurl"  # the window class; desktop entries use StartupWMClass=Gitfurl
@@ -222,7 +223,8 @@ def describe_plan(installer: str, prefix: str, runtime: str = "wine",
     text = (
         f"command:     {plan.preview()}\n"
         f"prefix:      {plan.prefix}\n"
-        f"working dir: {plan.cwd}\n"
+        + "".join(f"             {ln}\n" for ln in plan_lines(plan.prefix))
+        + f"working dir: {plan.cwd}\n"
         + "".join(f"env:         {k}={v}\n" for k, v in plan.env_overrides.items())
         + f"desktop:     {MENU_LINE} (wineboot and Setup)\n"
     )
@@ -1215,8 +1217,26 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             lib_status.pack_forget()
 
     lib_status_var.trace_add("write", show_lib_status)
+    games_note_var = tk.StringVar()  # the games folder: old prefixes left behind, a lost drive
+    games_note = tk.Label(lib, textvariable=games_note_var, bg=w.BG, fg=w.AMBER,
+                          font=F(T["caption"]), justify="left")
+    autowrap(games_note, lib)
     list_area = tk.Frame(lib, bg=w.BG)
     list_area.pack(fill="x")
+
+    def library_games_note() -> str:
+        where = gamesfolder.current()
+        parts = []
+        if where.problem:
+            parts.append(f"The games folder saved in Settings ({short_path(where.saved)}) cannot "
+                         f"be used now: {where.problem}. New prefixes go to the default folder "
+                         f"{short_path(where.root)}.")
+        elif where.chosen:
+            parts.append(f"Games folder: {short_path(where.root)}.")
+        old = gamesfolder.old_note()
+        if old:
+            parts.append(old)
+        return " ".join(parts)
     names: list[str] = []
     cards: list = []
     delete_buttons: dict = {}
@@ -1242,7 +1262,13 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             child.destroy()
         cards.clear()
         delete_buttons.clear()
+        games_note_var.set(library_games_note())
+        if games_note_var.get():
+            games_note.pack(anchor="w", pady=(0, SP["sm"]), before=list_area)
+        else:
+            games_note.pack_forget()
         existing = list_prefixes()
+        here = prefixes_root()
         if not existing:
             welcome = tk.Frame(list_area, bg=theme.PAPER)
             welcome.pack(fill="x", pady=(0, SP["md"]))
@@ -1262,14 +1288,14 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             r.pack(fill="x")
             w.Tile(r, n[:1] or "g", w.ACCENTS[i % 4]).pack(side="left")
             ready = n in existing
-            broken = ready and incomplete_marker(prefixes_root() / n) is not None
+            broken = ready and incomplete_marker(here / n) is not None
             label(r, "incomplete" if broken else "ready" if ready else "not created yet",
                   T["caption"], True, w.CYAN if ready and not broken else w.AMBER,
                   w.PANEL).pack(side="right", padx=6)
             mid = tk.Frame(r, bg=w.PANEL)
             mid.pack(side="left", padx=SP["md"], fill="x", expand=True)
             label(mid, n, T["lead"], True, FG, w.PANEL).pack(anchor="w")
-            label(mid, short_path(prefixes_root() / n), T["caption"], False, w.MUTED, w.PANEL,
+            label(mid, short_path(here / n), T["caption"], False, w.MUTED, w.PANEL,
                   wraplength=400, justify="left").pack(anchor="w")
             for widget in [c, c.body, r, mid, *mid.winfo_children(), *r.winfo_children()]:
                 widget.bind("<Button-1>", lambda _e, n=n: open_prefix(n), add="+")
@@ -2215,6 +2241,107 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
           "written when you change one).", T["caption"], False, w.MUTED).pack(
         anchor="w", pady=(SP["sm"], 0))
 
+    # ---- Where games go: the games folder, applied only by Save ----
+    games = {"pending": None}  # None: nothing chosen; "default"; or a gamesfolder.Check
+    games_now_var = tk.StringVar()
+    games_check_var = tk.StringVar()
+
+    def games_now_text():
+        where = gamesfolder.current()
+        if where.problem:
+            return (f"Now: {short_path(where.root)} (the default; the saved folder "
+                    f"{short_path(where.saved)} cannot be used now: {where.problem})")
+        how = {"default": "the default", "saved": "chosen here",
+               "run": "chosen for this run"}[where.source]
+        return f"Now: {short_path(where.root)} ({how})"
+
+    def games_show_pending():
+        p = games["pending"]
+        if p is None:
+            games_check_var.set("")
+            games_save.state(["disabled"])
+        elif p == "default":
+            games_check_var.set("New prefixes will go to the default folder "
+                                f"{short_path(gamesfolder.default_root())}. Nothing "
+                                "is moved. Press Save to use it.")
+            games_save.state(["!disabled"])
+        else:
+            lines = p.lines()
+            if p.ok:
+                lines.append("Nothing is moved: prefixes already made stay where they are. "
+                             "Press Save to use this folder.")
+            games_check_var.set("\n".join(lines))
+            games_save.state(["!disabled" if p.ok else "disabled"])
+        games_check.configure(fg=w.RED if p not in (None, "default") and not p.ok else w.MUTED)
+
+    def games_choose():
+        if busy["on"]:
+            return
+        start = str(gamesfolder.current().root)
+        chosen = filedialog.askdirectory(title="Choose the games folder", parent=root,
+                                         initialdir=start if os.path.isdir(start) else
+                                         str(Path.home()), mustexist=False)
+        if not chosen:
+            return
+        games["pending"] = gamesfolder.check(chosen)
+        games_show_pending()
+
+    def games_default():
+        if busy["on"]:
+            return
+        games["pending"] = "default"
+        games_show_pending()
+
+    def games_save_clicked():
+        p = games["pending"]
+        if busy["on"] or p is None or (p != "default" and not p.ok):
+            return
+        _check, problem = gamesfolder.save(None if p == "default" else p.path)
+        if problem:
+            messagebox.showerror("Games folder", problem)
+            if _check is not None:
+                games["pending"] = _check
+                games_show_pending()
+            return
+        games["pending"] = None
+        games_now_var.set(games_now_text())
+        games_show_pending()
+        refresh_list()
+        messagebox.showinfo("Games folder", "Saved. New prefixes go to "
+                            f"{short_path(gamesfolder.current().root)}. Prefixes already made "
+                            "were not moved.")
+
+    heading(st, "Where games go")
+    c = w.RoundCard(st)
+    c.pack(fill="x")
+
+    def games_widgets(parent):
+        box = tk.Frame(parent, bg=w.PANEL)
+        for text, command, style in (("Choose...", games_choose, "plain"),
+                                     ("Use the default", games_default, "plain"),
+                                     ("Save", games_save_clicked, "accent")):
+            b = w.PillButton(box, text, command, style, F(T["caption"]), outer=w.PANEL)
+            b.pack(side="left", padx=(0, SP["sm"]))
+            games_buttons[text] = b
+        return box
+
+    games_buttons: dict = {}
+    games_now_var.set(games_now_text())
+    row(c, "Games folder", "Where gitfurl makes new prefixes. Choose a folder on another drive "
+        "if you like; it must use a Linux file system (not NTFS, FAT or exFAT). Nothing changes "
+        "until you press Save, and prefixes already made are not moved.", games_widgets,
+        first=True, stacked=True)
+    games_now = label(c.body, "", T["caption"], False, FG, w.PANEL, justify="left",
+                      textvariable=games_now_var)
+    games_now.pack(anchor="w", pady=(SP["sm"], 0))
+    autowrap(games_now, c.body, minimum=80)
+    games_check = label(c.body, "", T["caption"], False, w.MUTED, w.PANEL, justify="left",
+                        textvariable=games_check_var)
+    games_check.pack(anchor="w", pady=(SP["xs"], 0))
+    autowrap(games_check, c.body, minimum=80)
+    games_save = games_buttons["Save"]
+    games_save.state(["disabled"])
+
     def save_install_defaults(reset=False):
         if busy["on"]:
             return
@@ -2662,7 +2789,9 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         boot = boot_line(runtime_var.get(), addons_var.get())
         if not messagebox.askyesno(
             "Create prefix?",
-            f"Create a new dedicated prefix at:\n{plan['path']}\n\nCommand: "
+            f"Create a new dedicated prefix at:\n{plan['path']}\n"
+            + "".join(f"{ln}\n" for ln in plan_lines(plan["path"]))
+            + "\nCommand: "
             f"{' '.join(plan['argv'])}\nRuntime: {runtime_var.get()}\n\n"
             + (f"{boot}\n\n" if boot else "") + f"{MENU_LINE}.\n\n"
             "Your ~/.wine is not used or changed."
@@ -2747,12 +2876,13 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             return
         try:
             clean = plan_cleanup(validate_installer(installer_var.get().strip()), cleanup_var.get(),
-                                 [plan.prefix, prefixes_root(), logs_root()])
+                                 [plan.prefix, *protected_roots(), logs_root()])
         except ValueError as exc:
             messagebox.showerror("Cleanup not allowed", str(exc))
             return
         extra = f"\n\nThe prefix does not exist yet and will be created first:\n{plan.prefix}" \
             if missing else ""
+        extra += "".join(f"\n{ln}" for ln in plan_lines(plan.prefix))
         if cleanup_var.get() != "none":
             extra += "\n\nIf the installer exits with status 0, " + clean.describe()
         extra += "\n\n" + route_text_now()
@@ -2821,7 +2951,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             scan_plan = scanmod.build_scan_plan(installer, scanmod.find_clamscan()) \
                 if scan_var.get() else None
             clean = plan_cleanup(installer, cleanup_var.get(),
-                                 [xplan.prefix, xplan.dest, prefixes_root(), logs_root()])
+                                 [xplan.prefix, xplan.dest, *protected_roots(), logs_root()])
         except ValueError as exc:
             messagebox.showerror("Cannot run", f"{exc}. Nothing was run.")
             return
@@ -3204,6 +3334,10 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                     "toggle_advanced": toggle_advanced,
                     "show": show,
                     "pages": pages,
+                    "games_buttons": games_buttons,
+                    "games_now_var": games_now_var,
+                    "games_check_var": games_check_var,
+                    "games_note_var": games_note_var,
                     "nav_items": nav_items,
                     "nav_state": nav_state,
                     "cards": cards,
