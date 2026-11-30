@@ -187,6 +187,36 @@ class ApprovalTests(QtBase):
         self.assertIsNone(self.win.run)
         self.assertFalse((self.data / "gitfurl" / "prefixes" / "name-game").exists())
 
+    def test_approval_plan_is_in_labelled_sections(self):
+        self.win.set_installer(str(self.setup))
+        self.win.install_clicked()
+        dialog = self.seen[-1]
+        plan = dialog.plan
+        self.assertEqual([s.kind for s in plan.sections],
+                         ["what", "where", "skipped", "check", "details"])
+        self.assertEqual({k: t.text() for k, t in plan.titles.items()},
+                         {"what": "What happens", "where": "Where it goes",
+                          "skipped": "Skipped", "check": "Check after"})
+        self.assertIn("Setup is not run.", [w.text() for w in plan.items["what"]])
+        self.assertIn("Games/name-game", [w.text() for w in plan.items["where"]])
+        # proportional 14 px body text, charcoal on the light box; colour only on the blocks
+        item = plan.items["skipped"][0]
+        item.ensurePolished()
+        self.assertGreaterEqual(item.font().pixelSize(), 14)
+        self.assertFalse(item.font().fixedPitch())
+        self.assertEqual(item.palette().color(item.foregroundRole()).name().upper(),
+                         qw.theme.CHARCOAL.upper())
+        for surface in (qw.theme.PAPER_INPUT, qw.theme.CREAM):  # the zebra rows
+            self.assertGreaterEqual(qw.theme.contrast_ratio(qw.theme.CHARCOAL, surface), 4.5)
+        # the technical lines are last and collapsed until asked for
+        self.assertFalse(plan.details.isVisibleTo(dialog))
+        plan.details_toggle.setChecked(True)
+        self.assertTrue(plan.details.isVisibleTo(dialog))
+        self.assertIn("wineboot", plan.details.toPlainText())
+        self.assertEqual(plan.minimumHeight(), plan.maximumHeight())  # fixed, it scrolls
+        self.assertTrue(dialog.cancel.isDefault())
+        self.assertEqual(dialog.ok.text(), "Install")
+
     def test_wine_approval_cancel_runs_nothing(self):
         self.win.opts.setup_instead = True
         self.win.set_installer(str(self.setup))

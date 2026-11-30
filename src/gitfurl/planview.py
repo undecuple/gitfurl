@@ -5,9 +5,10 @@ xdg-open, and only when it is called."""
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import stat
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from gitfurl import scan as scanmod
@@ -489,3 +490,132 @@ STALL_PLAN_LINE = ("If nothing moves for 2 minutes (no installer data read, almo
 PROMPT_PLAN_LINE = ("If Setup shows one of its own message boxes (read from its log), gitfurl "
                     "asks you in a small dialog and sends your answer to Setup's window "
                     "(needs xdotool); nothing is answered without you.")
+
+
+# ---- the approval's plan in sections (both windows) -----------------------------------------
+
+SECTION_TITLES = {"what": "What happens", "where": "Where it goes", "skipped": "Skipped",
+                  "check": "Check after", "details": "Details"}
+# Clauses that are a risk to check after the run, not a step of it.
+_CHECK = ("may not work", "may have placed", "if the program needs", "not a sandbox",
+          "authorised", "a detection is a guess", "cannot tell a damaged",
+          "is kept and listed")
+_SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[A-Z'])")
+_STEP = re.compile(r"^step \d+: (.*)$")
+_PATH = re.compile(r"\s+(?:/[^\s:;,()]+|[A-Z]:\\[^\s:;,()]*)")
+
+
+@dataclass(frozen=True)
+class Section:
+    kind: str  # one of SECTION_TITLES
+    title: str
+    lines: tuple[str, ...]
+
+
+def split_outside(text: str, sep: str) -> list[str]:
+    """`text` split at `sep`, but never inside parentheses."""
+    out, depth, start, i = [], 0, 0, 0
+    while i < len(text):
+        ch = text[i]
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth = max(0, depth - 1)
+        elif depth == 0 and text.startswith(sep, i):
+            out.append(text[start:i])
+            start = i = i + len(sep)
+            continue
+        i += 1
+    out.append(text[start:])
+    return [part.strip() for part in out if part.strip()]
+
+
+def bullet(text: str) -> str:
+    """One short sentence: a capital first letter and a full stop."""
+    text = text.strip().rstrip(";,")
+    if not text:
+        return text
+    first = text.split(" ", 1)[0]
+    if first != "gitfurl" and "." not in first:  # names (gitfurl, setup.exe) keep their case
+        text = text[0].upper() + text[1:]
+    return text if text[-1] in ".!?" else text + "."
+
+
+def _step_words(rest: str) -> str:
+    """A plan step's headline without its command, paths and parentheses."""
+    head = split_outside(rest, ": ")[0]
+    head = head.split(" (")[0].rstrip(":")
+    return bullet(_PATH.sub("", head))
+
+
+def plan_sections(text: str, summary: str = "", where: str = "", prefix: str = "",
+                  create: bool = False, runtime: str = "wine") -> list[Section]:
+    """The approval's plan as labelled sections: what happens, where it goes, what is skipped,
+    what to check after, and the details: every line of `text` not shown above, as it is, so
+    the full plan stays readable. `summary` is the approval's 1-3 plain lines, `where` the
+    short destination and `prefix` the prefix name. Empty sections are left out."""
+    lead = summary.strip().splitlines()[0] if summary.strip() else ""
+    what = [bullet(c) for c in split_outside(lead, "; ")]
+    skipped: list[str] = []
+    check: list[str] = []
+    details: list[str] = []
+    seen: set[str] = set()
+    for raw in text.splitlines():
+        line = raw.rstrip()
+        bare = line.strip()
+        if not bare:
+            if details and details[-1]:
+                details.append("")
+            continue
+        low = bare.lower()
+        step = _STEP.match(bare)
+        if low.startswith("warning:"):
+            check.append(bullet(bare[len("warning:"):]))
+            continue
+        if bare == "One approval covers every step above.":
+            what.append(bare)
+            continue
+        if step:
+            what.append(_step_words(step[1]))
+        elif not low.startswith(("route:", "note:")):
+            kept = []
+            for sentence in _SENTENCE.split(bare):
+                if sentence.startswith("Skipped:"):
+                    for item in split_outside(sentence[len("Skipped:"):].rstrip("."), ", "):
+                        skipped += [bullet(i) for i in
+                                    split_outside(item.removeprefix("and "), " and ")]
+                    continue
+                if sentence == "Setup is not run." and "Setup is not run." in what:
+                    continue
+                left = []
+                for clause in split_outside(sentence, "; "):
+                    if "may have placed" in clause and any("may have placed" in c
+                                                           for c in check):
+                        continue  # said once is enough
+                    if any(k in clause.lower() for k in _CHECK):
+                        check.append(bullet(clause))
+                    else:
+                        left.append(clause)
+                if left:
+                    kept.append("; ".join(left))
+            if not kept:
+                continue
+            line = line[:len(line) - len(line.lstrip())] + " ".join(kept)
+        if line.strip() in seen:
+            continue
+        seen.add(line.strip())
+        details.append(line)
+    while details and not details[-1]:
+        details.pop()
+    place = [where] if where else []
+    if prefix:
+        tool = "Proton" if runtime == "proton" else "Wine"
+        place.append(f"prefix {prefix} ({tool} creates it first)" if create
+                     else f"prefix {prefix} (used as it is)")
+    out = []
+    for kind, lines in (("what", what), ("where", place), ("skipped", skipped),
+                        ("check", check), ("details", details)):
+        if lines:
+            lines = lines if kind == "details" else list(dict.fromkeys(lines))
+            out.append(Section(kind, SECTION_TITLES[kind], tuple(lines)))
+    return out

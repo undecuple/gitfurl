@@ -46,6 +46,7 @@ from gitfurl import summary as whatmod
 from gitfurl import timeline as tlmod
 from gitfurl.prefixes import list_prefixes, prefixes_root
 from gitfurl.qt import art, model
+from gitfurl.qt.planbox import PlanView
 from gitfurl.qt.style import S, sizes, stylesheet
 from gitfurl.runner import describe_result, logs_root
 
@@ -161,7 +162,7 @@ class TextDialog(QDialog):
     buttons. Cancel is the default; the dialog keeps a fixed, modest size."""
 
     def __init__(self, parent, title: str, lead: str, text: str = "", ok: str | None = None,
-                 cancel: str = "Cancel", tabs=None):
+                 cancel: str = "Cancel", tabs=None, sections=None):
         super().__init__(parent)
         self.setWindowTitle(title)
         self.setModal(True)
@@ -171,7 +172,11 @@ class TextDialog(QDialog):
         self.lead = label(lead, "lead")
         lay.addWidget(self.lead)
         self.boxes: dict[str, QPlainTextEdit] = {}
-        if tabs:
+        self.plan: PlanView | None = None
+        if sections:
+            self.plan = self.boxes["plan"] = PlanView(sections)
+            lay.addWidget(self.plan)
+        elif tabs:
             self.tabs = QTabWidget()
             for name, body in tabs:
                 self.boxes[name] = mono_box(body, BOX_LINES + 6)
@@ -679,7 +684,11 @@ class BookletWindow(QMainWindow):
             self.notice("Cannot build", "The plan could not be made. Nothing was run.",
                         str(exc))
             return
-        dialog = TextDialog(self, "Install this game?", page.summary, full, ok="Install")
+        sections = core.plan_sections(
+            full, page.summary, page.destination if page.route == "native" else "",
+            page.prefix, page.create, opts.runtime)
+        dialog = TextDialog(self, "Install this game?", page.summary, ok="Install",
+                            sections=sections)
         if not self.confirm(dialog):
             return
         if wine is None:

@@ -8,7 +8,7 @@ from gitfurl import theme as t
 
 S = t.SPACE
 RATIOS = {"body": 14, "small": 12, "heading": 18, "title": 26, "numeral": 44, "mono": 12,
-          "wordmark": 26}
+          "wordmark": 26, "dialoglead": 15}
 
 
 def sizes(app_px: float | None = None) -> dict[str, int]:
@@ -114,4 +114,19 @@ QDialog {{ background: {t.PAPER_SURFACE}; }}
 QTabWidget::pane {{ border: 1px solid {t.PAPER_BORDER}; }}
 QTabBar::tab {{ background: {t.PAPER_HOVER}; padding: {S['xs']}px {S['md']}px; }}
 QTabBar::tab:selected {{ background: {t.PAPER_INPUT}; font-weight: bold; }}
+QDialog #lead {{ font-size: {z['dialoglead']}px; color: {t.CHARCOAL}; }}
+QScrollArea#planbox {{ border: 1px solid {t.PAPER_BORDER}; border-radius: 3px; }}
+#planinner {{ background: {t.PAPER_INPUT}; }}
+#plansection {{ border-top: 1px solid {t.PAPER_BORDER}; }}
+#plansection[first="true"] {{ border-top: none; }}
+#plansection[zebra="even"] {{ background: {t.PAPER_INPUT}; }}
+#plansection[zebra="odd"] {{ background: {t.CREAM}; }}
+#plantitle, #plantoggle {{ font-size: {z['body']}px; font-weight: bold; color: {t.CHARCOAL};
+                          background: transparent; border: none; padding: 0; }}
+#plantoggle:hover {{ text-decoration: underline; }}
+#plantoggle:focus {{ color: {t.SELECTION_INK}; }}
+#planitem {{ font-size: {z['body']}px; color: {t.CHARCOAL}; background: transparent; }}
+#plandetails {{ background: transparent; border: none; color: {t.CHARCOAL};
+                font-family: "DejaVu Sans Mono", "Noto Sans Mono", monospace;
+                font-size: {z['mono']}px; }}
 """
