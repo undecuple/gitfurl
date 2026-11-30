@@ -1,0 +1,41 @@
+"""The house picture (gitfurl.qt.art) as a widget: faint before anything is built, a red
+dashed outline after a failed run."""
+from __future__ import annotations
+
+from PySide6.QtCore import QRectF, Qt
+from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtWidgets import QWidget
+
+from gitfurl import theme
+from gitfurl.qt import art, model
+
+
+class HouseView(QWidget):
+    """The house that builds as the run goes (gitfurl.qt.art); a failed run gets a red outline."""
+
+    def __init__(self, side: int = 220):
+        super().__init__()
+        self.house = model.House(1, True, faint=True)
+        self.renderer = None
+        self.set_side(side)
+        self.show_house(self.house)
+
+    def set_side(self, side: int):
+        self.setFixedSize(side, side)
+
+    def show_house(self, house: model.House):
+        self.house = house
+        self.renderer = art.renderer(house.stage, house.plain)
+        self.update()
+
+    def paintEvent(self, _event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setOpacity(0.3 if self.house.faint else 1.0)
+        if self.renderer is not None and self.renderer.isValid():
+            self.renderer.render(p, QRectF(self.rect()))
+        if self.house.failed:
+            p.setOpacity(1.0)
+            p.setPen(QPen(QColor(theme.WORKSHOP_RED), 3, Qt.DashLine))
+            p.drawRoundedRect(QRectF(self.rect()).adjusted(2, 2, -2, -2), 3, 3)
+        p.end()

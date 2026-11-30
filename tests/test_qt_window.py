@@ -13,14 +13,17 @@ from unittest import mock
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 try:
+    from PySide6.QtGui import QFontInfo
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QBoxLayout, QLabel
 except ImportError as exc:  # PySide6 is optional
     raise unittest.SkipTest(f"PySide6 is not installed: {exc}") from exc
 
 try:
+    from history_fixtures import make_runs
     from test_route import Base, chain_blocks, lzma_blocks
 except ImportError:  # python -m unittest tests.test_qt_window
+    from tests.history_fixtures import make_runs
     from tests.test_route import Base, chain_blocks, lzma_blocks
 
 from gitfurl import route
@@ -334,6 +337,83 @@ class SettingsTests(QtBase):
         self.page.save()
         self.win.close()
         self.assertEqual(qw.viewprefs.load(self.view).size, "1000x700")
+
+
+class HistoryTests(QtBase):
+    def setUp(self):
+        super().setUp()
+        self.files = make_runs(self.state / "gitfurl" / "logs",
+                               self.data / "gitfurl" / "prefixes")
+        self.page = self.win.history
+        self.win.show_page("history")  # reads the log folder
+
+    def test_cards_show_how_far_each_run_got(self):
+        cards = self.page.card_widgets
+        self.assertEqual([c.name.text() for c in cards], ["bad-game", "wine-game", "built-game"])
+        self.assertEqual([c.state.text() for c in cards], ["Failed", "Stopped", "Built"])
+        failed, stopped, built = (c.house.house for c in cards)
+        self.assertEqual(built, qw.model.House(3, True, label="Built"))
+        self.assertTrue(failed.failed)
+        self.assertFalse(stopped.failed)
+        self.assertEqual(stopped.stage, 2)
+        self.assertIn("Setup under Wine", cards[1].meta.text())
+        self.assertIn("Native unpack", cards[2].meta.text())
+        self.assertEqual(cards[1].outcome.text(), "You stopped Setup before it finished.")
+        self.assertFalse(self.page.detail.isVisibleTo(self.win))
+
+    def test_detail_plain_timeline_then_the_full_log(self):
+        self.page.card_widgets[2].click()  # the built run
+        self.assertTrue(self.page.detail.isVisibleTo(self.win))
+        self.assertFalse(self.page.list_box.isVisibleTo(self.win))
+        steps = self.page.steps.toPlainText()
+        self.assertIn("10:15  Started the unpack with gitfurl's own reader", steps)
+        self.assertNotIn("RAW LOG LINE", steps)
+        self.assertFalse(self.page.log_box.isVisibleTo(self.win))
+        self.page.log_toggle.click()
+        self.assertTrue(self.page.log_box.isVisibleTo(self.win))
+        self.assertIn("RAW LOG LINE 1", self.page.log_box.toPlainText())
+        self.assertTrue(QFontInfo(self.page.log_box.font()).fixedPitch())
+        self.assertEqual(self.page.log_box.minimumHeight(), self.page.log_box.maximumHeight())
+        self.page.log_toggle.click()
+        self.assertFalse(self.page.log_box.isVisibleTo(self.win))
+        self.page.back.click()
+        self.assertTrue(self.page.list_box.isVisibleTo(self.win))
+
+    def test_a_run_without_its_own_log_shows_the_timeline_file(self):
+        self.page.card_widgets[1].click()
+        self.page.log_toggle.click()
+        self.assertIn("You stopped Setup", self.page.log_box.toPlainText())
+
+    def test_open_folder_and_copy_log_path(self):
+        self.page.card_widgets[2].click()
+        with mock.patch.object(self.page, "open_folder_fn", return_value=None) as opened:
+            self.page.open_btn.click()
+        opened.assert_called_once()
+        self.assertTrue(str(opened.call_args[0][0]).endswith("drive_c/Games/built-game"))
+        self.page.copy_btn.click()
+        self.assertEqual(APP.clipboard().text(),
+                         str(self.files["built"].with_name("built-game-20261128-101500.log")))
+        self.page.back.click()
+        self.page.card_widgets[1].click()  # its prefix folder is not there
+        self.assertFalse(self.page.open_btn.isEnabled())
+
+    def test_nothing_is_deleted(self):
+        before = sorted(p.name for p in self.files["built"].parent.iterdir())
+        for card in list(self.page.card_widgets):
+            card.click()
+            self.page.log_toggle.click()
+            self.page.back.click()
+        self.assertEqual(sorted(p.name for p in self.files["built"].parent.iterdir()), before)
+        self.assertFalse(any("Delete" in b.text() for b in
+                             self.page.widget.findChildren(qw.QPushButton)))
+
+    def test_empty_folder(self):
+        for path in self.files["built"].parent.iterdir():
+            path.unlink()
+        self.win.show_page("build")
+        self.win.show_page("history")
+        self.assertTrue(self.page.empty.isVisibleTo(self.win))
+        self.assertEqual(self.page.card_widgets, [])
 
 
 class RunTests(QtBase):

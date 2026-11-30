@@ -14,16 +14,13 @@ from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QRectF, QSize, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QSize, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import (
-    QColor,
     QFont,
     QFontDatabase,
     QGuiApplication,
     QIcon,
     QKeySequence,
-    QPainter,
-    QPen,
     QShortcut,
 )
 from PySide6.QtWidgets import (
@@ -55,7 +52,7 @@ from gitfurl import planview as core
 from gitfurl import summary as whatmod
 from gitfurl import timeline as tlmod
 from gitfurl.prefixes import list_prefixes, prefixes_root
-from gitfurl.qt import art, model, style
+from gitfurl.qt import model, style
 from gitfurl.qt.blocks import BlockBand, block_pixmap
 from gitfurl.qt.common import (  # noqa: F401 - mono_box and BOX_LINES for tests
     BOX_LINES,
@@ -66,6 +63,8 @@ from gitfurl.qt.common import (  # noqa: F401 - mono_box and BOX_LINES for tests
     restyle,
     scroll_page,
 )
+from gitfurl.qt.history_page import HistoryPage
+from gitfurl.qt.house import HouseView
 from gitfurl.qt.planbox import PlanView
 from gitfurl.qt.settings_page import SettingsPage
 from gitfurl.qt.style import S, stylesheet
@@ -105,37 +104,6 @@ def step_header(number: int, title: str) -> QWidget:
     row.addWidget(label(str(number), "numeral", wrap=False))
     row.addWidget(label(title, "steptitle", wrap=False), 1, Qt.AlignVCenter)
     return box
-
-
-class HouseView(QWidget):
-    """The house that builds as the run goes (gitfurl.qt.art); a failed run gets a red outline."""
-
-    def __init__(self, side: int = 220):
-        super().__init__()
-        self.house = model.House(1, True, faint=True)
-        self.renderer = None
-        self.set_side(side)
-        self.show_house(self.house)
-
-    def set_side(self, side: int):
-        self.setFixedSize(side, side)
-
-    def show_house(self, house: model.House):
-        self.house = house
-        self.renderer = art.renderer(house.stage, house.plain)
-        self.update()
-
-    def paintEvent(self, _event):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        p.setOpacity(0.3 if self.house.faint else 1.0)
-        if self.renderer is not None and self.renderer.isValid():
-            self.renderer.render(p, QRectF(self.rect()))
-        if self.house.failed:
-            p.setOpacity(1.0)
-            p.setPen(QPen(QColor(theme.WORKSHOP_RED), 3, Qt.DashLine))
-            p.drawRoundedRect(QRectF(self.rect()).adjusted(2, 2, -2, -2), 3, 3)
-        p.end()
 
 
 class TextDialog(QDialog):
@@ -450,9 +418,9 @@ class BookletWindow(QMainWindow):
             entered()
 
     def _history_page(self) -> QWidget:
-        page, lay = scroll_page("History", "Past runs appear here.")
-        lay.addStretch(1)
-        return page
+        self.history = HistoryPage()
+        self.entered["history"] = self.history.reload  # read the log folder when shown
+        return self.history.widget
 
     def _settings_page(self) -> QWidget:
         self.settings = SettingsPage(apply=self.apply_settings)

@@ -4,12 +4,9 @@ Text sizes scale from the application's font (the desktop's setting): body text 
 smaller than 14 px, and the other sizes keep the booklet's ratios to it."""
 from __future__ import annotations
 
-from pathlib import Path
-
 from gitfurl import theme as t
 
 S = t.SPACE
-ART = (Path(__file__).resolve().parent.parent / "art").as_posix()  # the check box marks
 RATIOS = {"body": 14, "small": 12, "heading": 18, "title": 26, "numeral": 44, "mono": 12,
           "wordmark": 26, "dialoglead": 15, "nav": 15}
 TEXT_SCALE = 1.0  # the saved text size (viewprefs.TEXT_SIZES); body text stays at least 14 px
@@ -65,6 +62,22 @@ QPushButton#navtab[accent="settings"]:checked {{ border-left-color: {t.WORKSHOP_
 #savestatus[state="saved"] {{ color: {t.PAPER_OK}; font-weight: bold; }}
 #savestatus[state="pending"] {{ color: {t.PAPER_WARNING}; }}
 #savestatus[state="error"] {{ color: {t.PAPER_ERROR}; font-weight: bold; }}
+QPushButton#runcard {{ background: {t.PAPER_INPUT}; border: 1px solid {t.PAPER_BORDER};
+                       border-left: 5px solid {t.PAPER_BORDER}; border-radius: 3px;
+                       text-align: left; padding: 0; }}
+QPushButton#runcard:hover {{ border-color: {t.CHARCOAL}; }}
+QPushButton#runcard:focus {{ border: {t.FOCUS_WIDTH}px solid {t.PAPER_FOCUS_RING};
+                             border-left: 5px solid {t.PAPER_FOCUS_RING}; }}
+#cardname {{ font-weight: bold; color: {t.CHARCOAL}; }}
+#cardoutcome {{ color: {t.CHARCOAL}; }}
+#cardstate {{ font-size: {z['small']}px; font-weight: bold; padding: 1px 6px;
+              border: 1px solid {t.CHARCOAL}; border-radius: 3px; }}
+#cardstate[state="built"] {{ color: {t.PAPER_OK}; }}
+#cardstate[state="stopped"], #cardstate[state="ended"] {{ color: {t.PAPER_WARNING}; }}
+#cardstate[state="failed"] {{ color: {t.PAPER_ERROR}; }}
+#cardstate[state="unfinished"] {{ color: {t.PAPER_MUTED}; }}
+QPlainTextEdit#steps {{ font-family: "Open Sans"; font-size: {z['body']}px;
+                        color: {t.CHARCOAL}; }}
 #pagetitle {{ font-size: {z['title']}px; font-weight: bold; color: {t.CHARCOAL}; }}
 #muted, #houselabel {{ color: {t.PAPER_MUTED}; font-size: {z['small']}px; }}
 #houselabel[failed="true"] {{ color: {t.PAPER_ERROR}; font-weight: bold; }}
@@ -132,10 +145,10 @@ QCheckBox::indicator, QRadioButton::indicator {{ width: 16px; height: 16px;
     border: 1px solid {t.CHARCOAL}; background: {t.PAPER_INPUT}; }}
 QCheckBox::indicator {{ border-radius: 2px; }}
 QRadioButton::indicator {{ border-radius: 8px; }}
-QCheckBox::indicator:checked {{ border: none; width: 18px; height: 18px;
-    image: url({ART}/check.svg); }}
-QRadioButton::indicator:checked {{ border: none; width: 18px; height: 18px;
-    image: url({ART}/radio-on.svg); }}
+QCheckBox::indicator:checked {{ background: {t.SELECTION_INK}; }}
+QRadioButton::indicator:checked {{ background: qradialgradient(cx: 0.5, cy: 0.5, radius: 0.5,
+    fx: 0.5, fy: 0.5, stop: 0 {t.SELECTION_INK}, stop: 0.55 {t.SELECTION_INK},
+    stop: 0.62 {t.PAPER_INPUT}, stop: 1 {t.PAPER_INPUT}); }}
 QCheckBox::indicator:disabled, QRadioButton::indicator:disabled {{
     border-color: {t.PAPER_BORDER}; background: {t.PAPER}; }}
 QCheckBox:disabled, QRadioButton:disabled {{ color: {t.PAPER_MUTED}; }}
