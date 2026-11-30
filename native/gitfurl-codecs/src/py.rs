@@ -15,6 +15,10 @@
 //! payload length); `grzip_block(data)` decodes one whole block (header and payload) with the
 //! interpreter released. Refusals raise `GrzipError`.
 //!
+//! crc: `crc32_poly(data, poly_reflected, crc=0)` is zlib.crc32(data, crc) with another
+//! reflected polynomial (0xEDB88320 is zlib's own); long inputs are hashed with the
+//! interpreter released.
+//!
 //! cm:
 //! Decoding runs with the interpreter released, on up to `threads` threads (one job each).
 //! The compressed bytes come either from a `bytes` object, or through a Python callable
@@ -33,7 +37,7 @@ use pyo3::types::PyBytes;
 use crate::cm::input::Fetch;
 use crate::cm::{self, CmError as Error, JobSpan};
 use crate::rolz::{self, RolzError as RzError};
-use crate::{grzip, tor};
+use crate::{crc, grzip, tor};
 
 create_exception!(
     _codecs,
@@ -503,8 +507,22 @@ fn grzip_decode<'py>(py: Python<'py>, data: &[u8]) -> PyResult<Bound<'py, PyByte
     Ok(PyBytes::new(py, &out))
 }
 
+/// Inputs at least this long are hashed with the interpreter released.
+const CRC_DETACH: usize = 1 << 16;
+
+/// zlib.crc32(data, crc) with the reflected polynomial `poly_reflected`.
+#[pyfunction]
+#[pyo3(signature = (data, poly_reflected, crc = 0))]
+fn crc32_poly(py: Python<'_>, data: &[u8], poly_reflected: u32, crc: u32) -> u32 {
+    if data.len() < CRC_DETACH {
+        return crc::crc32_poly(data, poly_reflected, crc);
+    }
+    py.detach(|| crc::crc32_poly(data, poly_reflected, crc))
+}
+
 #[pymodule]
 fn _codecs(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(crc32_poly, m)?)?;
     m.add("TorError", m.py().get_type::<TorError>())?;
     m.add("TOR_HEADER_LEN", tor::HEADER_LEN)?;
     m.add_class::<TorStream>()?;

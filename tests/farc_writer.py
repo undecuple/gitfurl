@@ -571,12 +571,12 @@ ENCODERS = {
 
 
 def local_descriptor(btype: int, method: str, orig: int, comp: int, crc: int,
-                     good_crc: bool = True) -> bytes:
+                     good_crc: bool = True, crc32=zlib.crc32) -> bytes:
     d = SIG + varint(btype) + cstr(method) + varint(orig) + varint(comp) + u32(crc)
-    return d + u32(zlib.crc32(d) ^ (0 if good_crc else 1))
+    return d + u32(crc32(d) ^ (0 if good_crc else 1))
 
 
-def encode_dir(blocks, folders, offsets, compsizes, wide=False) -> bytes:
+def encode_dir(blocks, folders, offsets, compsizes, wide=False, crc32=zlib.crc32) -> bytes:
     """blocks: [(method, [(dirnum, name, data, is_dir, declared_size_or_None)])]."""
     files = [f for _, fs in blocks for f in fs]
     out = varint(len(blocks))
@@ -590,7 +590,7 @@ def encode_dir(blocks, folders, offsets, compsizes, wide=False) -> bytes:
     out += b"".join(varint(len(f[2]) if f[4] is None else f[4], wide) for f in files)
     out += b"".join(u32(1_700_000_000) for _ in files)
     out += b"".join(bytes([1 if f[3] else 0]) for f in files)
-    out += b"".join(u32(zlib.crc32(f[2])) for f in files)
+    out += b"".join(u32(crc32(f[2])) for f in files)
     return out
 
 
@@ -601,7 +601,11 @@ def F(name, data=b"", dirnum=0, is_dir=False, size=None):
 def make_archive(blocks, folders=("",), sfx=b"", locked=False, index="storing",
                  dir_index=None, dir_raw=None, footer_raw=None, offsets=None,
                  dir_orig=None, footer_orig=None, wide=False, dir_mutator=None, omit_dir=False,
-                 bad_dir_crc=False, bad_desc_crc=False, footer_tail=b"") -> bytes:
+                 bad_dir_crc=False, bad_desc_crc=False, footer_tail=b"",
+                 crc32=zlib.crc32, footer_crc32=None) -> bytes:
+    """`crc32` seals every checksum (the index's and the files'); `footer_crc32`, when given,
+    only the footer block and its descriptor (a mixed index)."""
+    footer_crc32 = footer_crc32 or crc32
     out = bytearray(sfx)
     header_pos = len(out)
     header = SIG + b"\0\0\0\0"
@@ -615,19 +619,19 @@ def make_archive(blocks, folders=("",), sfx=b"", locked=False, index="storing",
     dir_pos = len(out)
     rel = offsets or [dir_pos - p for p in positions]
     dplain = dir_raw if dir_raw is not None else encode_dir(blocks, folders, rel, compsizes,
-                                                            wide)
+                                                            wide, crc32)
     if dir_mutator is not None:
         dplain = dir_mutator(dplain)
     dmethod = dir_index or index
     dcomp = pack(dmethod, dplain)
     out += dcomp
-    dcrc = zlib.crc32(dplain) ^ (1 if bad_dir_crc else 0)
-    out += local_descriptor(3, dmethod, len(dplain), len(dcomp), dcrc)
+    dcrc = crc32(dplain) ^ (1 if bad_dir_crc else 0)
+    out += local_descriptor(3, dmethod, len(dplain), len(dcomp), dcrc, crc32=crc32)
     fpos = len(out)
     if footer_raw is None:
         fplain = varint(1 if omit_dir else 2)
         fplain += varint(1) + cstr("storing") + varint(fpos - header_pos) + varint(len(header))
-        fplain += varint(len(header)) + u32(zlib.crc32(header))
+        fplain += varint(len(header)) + u32(crc32(header))
         if not omit_dir:
             fplain += varint(3) + cstr(dmethod) + varint(fpos - dir_pos)
             fplain += varint(dir_orig if dir_orig is not None else len(dplain))
@@ -638,8 +642,8 @@ def make_archive(blocks, folders=("",), sfx=b"", locked=False, index="storing",
     fcomp = pack(index, fplain)
     out += fcomp + footer_tail
     forig = footer_orig if footer_orig is not None else len(fplain)
-    out += local_descriptor(4, index, forig, len(fcomp), zlib.crc32(fplain),
-                            good_crc=not bad_desc_crc)
+    out += local_descriptor(4, index, forig, len(fcomp), footer_crc32(fplain),
+                            good_crc=not bad_desc_crc, crc32=footer_crc32)
     return bytes(out)
 
 

@@ -221,8 +221,10 @@ def _freearc_evidence(fd: int, path: Path, where: str,
     except Exception:  # noqa: BLE001 - a hostile file must never stop the plan
         reason = "the archive's index could not be read"
     else:
+        crc = "CRC-32 checks match" if arc.crc_note is None else \
+            "CRC-32 checks match a non-standard polynomial (see below)"
         return Evidence("FreeArc", CONF_LIKELY, where,
-                        "the archive's own index was read and its CRC-32 checks match "
+                        f"the archive's own index was read and its {crc} "
                         "(nothing was extracted)", lines, extractable=not arc.unsupported)
     return Evidence("FreeArc", CONF_POSSIBLE, where,
                     "the 4 bytes 'ArC' 0x01, but the archive's index could not be read: "

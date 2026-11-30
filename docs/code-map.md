@@ -225,8 +225,9 @@ For `extract-inno` the source is the setup file itself: `inno.read_setup()` give
 
 | Path | What |
 |---|---|
-| `src/lib.rs` | the four decoders (`cm`, `rolz`, `tor`, `grzip`) and, with the `python` feature, `py.rs` |
-| `src/py.rs` | the module: `cm_header`, `cm_decode`, `cm_decode_jobs`, `cm_job_count`, `rolz_block`, `rolz_decode`, `rolz_memory_for`, `tor_stream`, `tor_decode`, `grzip_header`, `grzip_block`, `grzip_decode`, `CmError`, `RolzError`, `TorError`, `GrzipError` |
+| `src/lib.rs` | the four decoders (`cm`, `rolz`, `tor`, `grzip`), `crc` and, with the `python` feature, `py.rs` |
+| `src/crc.rs` | CRC-32 (zlib's form) with any reflected polynomial, slice-by-8, tables cached per polynomial; tests in the same file |
+| `src/py.rs` | the module: `cm_header`, `cm_decode`, `cm_decode_jobs`, `cm_job_count`, `rolz_block`, `rolz_decode`, `rolz_memory_for`, `tor_stream`, `tor_decode`, `grzip_header`, `grzip_block`, `grzip_decode`, `crc32_poly`, `CmError`, `RolzError`, `TorError`, `GrzipError` |
 | `src/tor/` | the tor stage (Tornado), from a clean-room specification: `mod.rs` (header, window, tables, pieces), `coders.rs` (byte, bit, Huffman and range coders); tests in `tests.rs` |
 | `src/grzip/` | the grzip stage, from a clean-room specification: `mod.rs` (blocks), `ari.rs` (run coder with MTF or WFC), `transforms.rs` (inverse BWT and ST4, LZP, filters); tests in `tests.rs` |
 | `examples/streamcheck.rs` | decodes raw tor, 4x4 and grzip streams and compares them with their originals (a vector checker; prints only ok or the reason) |
@@ -288,6 +289,7 @@ flowchart LR
 | `tests/test_route.py` | `route` (choice, native plan and run, `setup_unpacked`), `cli install` on both routes, `extract.unpacked_size` and the Setup route's preflight, `gui.window_route_text` | `tests/farc_writer.py`, `tests/inno_writer.py` |
 | `tests/test_farc.py` | `farc` index reader, `detect` with archives | `tests/farc_writer.py` |
 | `tests/test_farc_bad_crc.py` | `--accept-bad-index-crc`: `farc` warnings, `extract`, `route`, `timeline` rows, `cli extract` and `install`, `gui.window_route` | `tests/farc_writer.py` |
+| `tests/test_farc_crc_variant.py` | archives sealed with a non-standard CRC-32 (`farc.CRC_VARIANTS`): the CRC helpers, detection, an extraction, a damaged file, mixed indexes, the refusal without the module | `tests/farc_writer.py` |
 | `tests/test_farc_keep_bad_crc.py` | `--keep-bad-file-crc`: `extract` (kept files, details, every file failed), `route`, `timeline`, `cli extract` and `install` (cleanup skipped), `gui.crc_switches_reset` | `tests/farc_writer.py` |
 | `tests/test_extract.py` | `extract`, `cli extract` | `tests/farc_writer.py` |
 | `tests/test_destination.py` | `extract.parse_destination`, `ExtractPlan.dest_problem`, `_make_dest` with nested and linked parents, `cli extract --dest`, `cli install --dest` (unpack, listings, log, timeline, cleanup, Wine route), `{app}` in `setup_entries`, the window's destination functions with a mocked folder dialog | `tests/test_extract.py` (`Base`), `tests/test_setup_entries.py` (`EntriesBase`) |

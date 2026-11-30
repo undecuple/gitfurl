@@ -386,6 +386,13 @@ Run on 2026-11-30: `examples/streamcheck.rs` over all 931 vectors (610 tor, 30 4
 
 To run the vector test: `GITFURL_TOR_GRZIP_VECTORS=/path/to/vectors` (the folder holding `manifest.json` and `streams/`); otherwise it is skipped.
 
+## FreeArc archives with a non-standard CRC-32 (2026-11-30, UTC)
+`farc.CRC_VARIANTS` and `native/gitfurl-codecs/src/crc.rs`. Found on one real archive, at container level only (index, footer and file CRCs; no file content looked at): every index checksum and every file CRC failed the standard CRC-32 and matched a reflected CRC-32 with polynomial 0x8E092638 (0x1C649071 in normal form), init and final xor 0xFFFFFFFF. That archive was not read again for this change.
+
+`tests/test_farc_crc_variant.py` (12 tests, tiny `farc_writer` archives re-sealed with that polynomial): the check value of "123456789" (0x37063D48), streaming, the native function against the Python one, the refusal of file data without the module; detection (3 of 3 index checksums, the plan line, the detection text), a standard archive unchanged, the index read without the module and the plan refused; a full extraction, a damaged file removed, three mixed indexes refused, a mixed index accepted with `--accept-bad-index-crc` (standard CRC-32 for its files), and a polynomial not in the list refused. `cargo test` adds 4 tests: the standard polynomial against zlib's, known values of the variant, the table form against a bitwise one with pieces cut anywhere, and the table cache. The value 0x37063D48 was also computed with the diagnosis helper's own C code.
+
+Checks on 2026-11-30 (UTC): `cargo fmt --check`, `cargo clippy` (with and without the `python` feature, no findings) and `cargo test` (49 tests); `ruff 0.11.13 check src tests tools`: no findings; full suite with pytest 8.3.5 on Python 3.12, `xvfb-run` on the PATH and the module built, at 22:02: 1302 passed, 8 skipped, 1 failed (`test_bundled_fonts_resolve_in_tk`, a known failure on this machine). No real installer was used.
+
 ## FreeArc rolz stage (2026-11-27, UTC)
 `tests/test_farc_rolz.py` and `tests/rolz_writer.py`. The decoder (`farc_rolz.py`, `RolzStage` in `farc_codecs.py`) was written from a behaviour-only specification under the clean-room rule of `docs/scope.md`: the person who wrote it never saw the original program, its decompilation or the notes about it, and worked only from that specification, its offsets-and-checksums vector list and this repository. Nothing from the program is in the repository; the tables in `farc_rolz.py` are transcribed from the specification's data.
 

@@ -15,7 +15,8 @@ is decompressed (when it is stored with `lzma`), and only up to MAX_CONTROL_BLOC
 
 What it refuses (FarcError): anything that is not a regular file; a file with no footer in
 its last FOOTER_SCAN bytes; an index whose CRC-32 does not match (unless explicitly
-accepted with a warning); an index that is
+accepted with a warning; see CRC_VARIANTS for archives sealed with another polynomial); an
+index that is
 encrypted or stored with a method other than a single `storing` or `lzma`; counts and sizes over
 the caps below (bytes read, bytes decoded, name length, and the total length of the
 folder-and-name paths, which a shared folder name could otherwise multiply); and offsets,
@@ -108,6 +109,72 @@ class FarcError(ValueError):
     """The file is not a FreeArc archive gitfurl can read, or its structure is damaged."""
 
 
+# --- CRC-32 variants --------------------------------------------------------------------------
+# Reflected CRC-32 polynomials (initial value and final xor 0xFFFFFFFF, as zlib's). Some
+# archives seal every index checksum and every file's CRC with another polynomial than zlib's.
+# One is taken only when the footer descriptor fails the standard CRC-32 and matches exactly
+# one other variant; every later index checksum must then match that variant too (anything
+# else is damage, refused or accepted with --accept-bad-index-crc as always), and every file
+# is checked against it.
+CRC_STANDARD = 0xEDB88320
+CRC_VARIANTS = {"standard": CRC_STANDARD, "alt-8e09": 0x8E092638}
+CRC_PY_LIMIT = 4 << 20  # bytes hashed in pure Python for the index, without the native module
+CRC_NATIVE_MISSING = ("this archive uses a non-standard CRC-32 (polynomial 0x{:08X}); checking "
+                      "its files needs gitfurl's native decoder module (a build with it), "
+                      "which is not installed")
+
+try:  # the optional native module (native/gitfurl-codecs) hashes other polynomials quickly
+    from gitfurl import _codecs as _native
+except ImportError:  # pragma: no cover - depends on the installation
+    _native = None
+
+_CRC_TABLES: dict[int, list[int]] = {}
+
+
+def crc_native() -> bool:
+    """True when the native module has crc32_poly (a module built before it has not)."""
+    return _native is not None and hasattr(_native, "crc32_poly")
+
+
+def _crc_table(poly: int) -> list[int]:
+    t = _CRC_TABLES.get(poly)
+    if t is None:
+        t = []
+        for i in range(256):
+            c = i
+            for _ in range(8):
+                c = (c >> 1) ^ poly if c & 1 else c >> 1
+            t.append(c)
+        _CRC_TABLES[poly] = t
+    return t
+
+
+def crc32_py(data, poly: int, crc: int = 0) -> int:
+    """zlib.crc32(data, crc) with the reflected polynomial `poly`, in pure Python (slow)."""
+    t = _crc_table(poly)
+    c = crc ^ 0xFFFFFFFF
+    for b in data:
+        c = t[(c ^ b) & 0xFF] ^ (c >> 8)
+    return c ^ 0xFFFFFFFF
+
+
+def crc32(data, crc: int = 0, poly: int = CRC_STANDARD, *, large: bool = False) -> int:
+    """zlib.crc32(data, crc) with the reflected polynomial `poly`. Without the native module,
+    another polynomial than zlib's is computed in Python for at most CRC_PY_LIMIT bytes (the
+    index), never for file data (`large`); otherwise FarcError."""
+    if poly == CRC_STANDARD:
+        return zlib.crc32(data, crc)
+    if crc_native():
+        return _native.crc32_poly(data if isinstance(data, bytes) else bytes(data), poly, crc)
+    if large or len(data) > CRC_PY_LIMIT:
+        raise FarcError(CRC_NATIVE_MISSING.format(poly))
+    return crc32_py(data, poly, crc)
+
+
+def crc_name(poly: int) -> str:
+    return next((n for n, p in CRC_VARIANTS.items() if p == poly), f"0x{poly:08X}")
+
+
 @dataclass(frozen=True)
 class Stage:
     """One method of a supported chain, by gitfurl's own name (never the archive's text)."""
@@ -173,6 +240,19 @@ class Archive:
     blocks: list[DataBlock] = field(default_factory=list)
     entries: list[Entry] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    # The CRC-32 polynomial (reflected) of its index and files, and for another than zlib's
+    # how many index checksums matched it (see CRC_VARIANTS).
+    crc_poly: int = CRC_STANDARD
+    crc_checks: int = 0
+
+    @property
+    def crc_note(self) -> str | None:
+        """One plain line when the archive uses a non-standard CRC-32, else None."""
+        if self.crc_poly == CRC_STANDARD:
+            return None
+        return (f"This archive uses a non-standard CRC-32 (polynomial 0x{self.crc_poly:08X}); "
+                f"all {self.crc_checks} of its index checksums match it, and each file is "
+                "checked against it.")
 
     @property
     def total_size(self) -> int:
@@ -599,6 +679,10 @@ class _Reader:
         self.path_limit = min(MAX_PATH_TOTAL, self.index_limit)
         self.read = self.decoded = 0  # index bytes read from the file / decoded, so far
         self.path_chars = 0  # characters of all joined folder/name paths, so far
+        # The index's CRC-32 polynomial: zlib's, unless the footer descriptor matched only
+        # another variant; then each check that matched it, with its standard CRC-32.
+        self.poly = CRC_STANDARD
+        self.variant_checks: list[tuple[str, int, int]] = []
 
     def control_block(self, method_text: str, pos: int, compsize: int, origsize: int,
                       crc: int) -> _Buf:
@@ -635,11 +719,34 @@ class _Reader:
             data = raw
         if len(data) != origsize:
             raise FarcError("archive structure damaged (decoded index size does not agree)")
-        self.check_crc("index", crc, zlib.crc32(data))
+        self.check_crc("index", crc, data)
         return _Buf(data)
 
+    def check_crc(self, what: str, stored: int, data: bytes) -> None:
+        """Check one index checksum over `data`, with the archive's CRC-32 variant."""
+        if self.poly == CRC_STANDARD:
+            self.verdict(what, stored, zlib.crc32(data))
+            return
+        if crc32(data, poly=self.poly) == stored:
+            self.variant_checks.append((what, stored, zlib.crc32(data)))
+            return
+        # Mixed: earlier checksums matched the variant, this one does not. That is damage,
+        # judged as for any archive: refused, or (opted in) every checksum that failed the
+        # standard CRC-32 is a warning and the files are checked with the standard one.
+        if not self.accept_bad_index_crc:
+            raise FarcError(f"archive structure damaged ({what} failed its CRC check); "
+                            "use --accept-bad-index-crc to read it anyway")
+        earlier, self.variant_checks, self.poly = self.variant_checks, [], CRC_STANDARD
+        for w, s, c in earlier:
+            self.verdict(w, s, c)
+        self.verdict(what, stored, zlib.crc32(data))
 
-    def check_crc(self, what: str, stored: int, computed: int) -> None:
+    def use_variant(self, poly: int, stored: int, data: bytes) -> None:
+        """The footer descriptor matched only `poly`: check the rest of the index with it."""
+        self.poly = poly
+        self.variant_checks.append(("footer descriptor", stored, zlib.crc32(data)))
+
+    def verdict(self, what: str, stored: int, computed: int) -> None:
         if stored == computed:
             return
         if not self.accept_bad_index_crc:
@@ -765,12 +872,17 @@ def _footer_descriptor(tail: bytes, reader: _Reader | None = None
         raise FarcError("no FreeArc footer found at the end of the file")
     candidates = _footer_candidates(tail, reader.size if reader is not None else len(tail))
     at_eof = [c for c in candidates if c.trailing == 0]
+    if reader is not None:
+        found = _variant_descriptor(tail, at_eof, reader)
+        if found is not None:
+            return found
     if at_eof and reader is not None and reader.accept_bad_index_crc:
         # Prefer a CRC-valid descriptor exactly as before. Only if there is none, take the
         # last one that ends the file and whose fields parse and are plausible. Do not try
         # another candidate if reading its blocks later fails.
         chosen = at_eof[-1]
-        reader.check_crc("footer descriptor", chosen.stored_crc, chosen.computed_crc)
+        reader.check_crc("footer descriptor", chosen.stored_crc,
+                         tail[chosen.at:len(tail) - 4])
         return (chosen.at, *chosen.fields)
     if any(c.stored_crc != c.computed_crc for c in at_eof):
         raise FarcError("archive structure damaged (footer descriptor failed its CRC check); "
@@ -782,6 +894,20 @@ def _footer_descriptor(tail: bytes, reader: _Reader | None = None
                         f"descriptor has a matching CRC ({nearest} trailing bytes), not used")
     raise FarcError("no FreeArc footer found at the end of the file "
                     "(signature found, but no complete footer descriptor)")
+
+
+def _variant_descriptor(tail: bytes, at_eof: list[_FooterCandidate], reader: _Reader):
+    """No descriptor matched the standard CRC-32: the last one that ends the file, whose fields
+    parse and whose CRC matches exactly one other known variant, which the reader then uses;
+    else None."""
+    for c in reversed(at_eof):
+        d = tail[c.at:len(tail) - 4]
+        hits = [p for p in CRC_VARIANTS.values()
+                if p != CRC_STANDARD and crc32(d, poly=p) == c.stored_crc]
+        if len(hits) == 1:
+            reader.use_variant(hits[0], c.stored_crc, d)
+            return (c.at, *c.fields)
+    return None
 
 
 def _read(r: _Reader, path: Path) -> Archive:
@@ -826,6 +952,7 @@ def _read(r: _Reader, path: Path) -> Archive:
         raise FarcError("archive structure damaged (no directory block)")
     _check_overlap(regions + [(b.offset, b.compsize) for b in arc.blocks])
     arc.warnings = list(r.warnings)
+    arc.crc_poly, arc.crc_checks = r.poly, len(r.variant_checks)
     return arc
 
 
@@ -948,6 +1075,8 @@ def summarise(arc: Archive) -> list[str]:
         lines.append(f"the archive starts after a {_size(arc.sfx_size)} program "
                      "(self-extracting stub)")
     lines.append("locked: yes" if arc.locked else "locked: no")
+    if arc.crc_note:
+        lines.append(arc.crc_note)
     unsafe = [e.path for e in arc.entries if unsafe_name(e.path)]
     if unsafe:
         shown = ", ".join(repr(clean(p, NAME_LIMIT)) for p in unsafe[:MAX_EXAMPLES])

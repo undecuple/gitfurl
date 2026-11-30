@@ -115,6 +115,7 @@ Code: `cli._native_steps()` → (scan) → `route.native_prefix_create()` → `r
 
 **CRC checks.** Each file's CRC-32 is computed as it is written and compared with the index (`extract._write_all()`). By default a file that does not match is removed again and listed, and the run ends with status 1. The two opt-ins, both off by default and for this run only:
 - `--accept-bad-index-crc`: `farc` reads an index or footer descriptor whose CRC-32 fails, with a warning in the plan, the approval, the log and the timeline (`Archive.warnings`). Lengths, offsets and names are still checked, and each file's CRC is still checked.
+- Not an opt-in: an archive whose footer descriptor fails the standard CRC-32 but matches exactly one other polynomial of `farc.CRC_VARIANTS` uses that one (`Archive.crc_poly`). Every later index checksum must match it (otherwise the index is damaged, as above), each file is checked against it, and the plan says so in one line. File data needs the native module for it (`farc.crc_native()`); without it the plan is refused.
 - `--keep-bad-file-crc`: a file whose CRC-32 does not match is kept and listed with its stored and computed values (`ExtractResult.crc_kept`, `crc_details`). Its size must still match, a decoder that finds damaged data still stops the unpack, and nothing is overwritten. The run counts as complete (status 0), but a cleanup is skipped. The plan starts with a warning.
 
 More: [Two CRC opt-ins, for an installer you trust](user-guide.md#two-crc-opt-ins-for-an-installer-you-trust).
