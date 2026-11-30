@@ -9,8 +9,9 @@ from pathlib import Path
 from unittest import mock
 
 from gitfurl import app
-from gitfurl.qt import MISSING
-from gitfurl.qt.model import auto_prefix, slug, stages_for
+from gitfurl.qt import MISSING, art
+from gitfurl.qt.model import House, auto_prefix, house_for, slug, stages_for
+from gitfurl.qt.style import sizes
 
 
 class SwitchTests(unittest.TestCase):
@@ -57,6 +58,44 @@ class ModelTests(unittest.TestCase):
                           "Ready"])
         self.assertEqual(stages_for("wine", True), ["Create the prefix", "Run Setup", "Ready"])
         self.assertEqual(stages_for("unsupported", True), [])
+
+
+class HouseTests(unittest.TestCase):
+    NATIVE = stages_for("native", True)  # create, unpack, ready
+    WINE = stages_for("wine", True)  # create, Setup, ready
+
+    def test_before_a_run_the_outline(self):
+        self.assertEqual(house_for([]), House(1, True, faint=True,
+                                              label="Pick a setup.exe to start building"))
+        self.assertTrue(house_for(self.NATIVE).faint)
+
+    def test_each_stage_lifts_its_piece(self):
+        self.assertEqual([house_for(self.NATIVE, i).stage for i in range(2)], [1, 2])
+        self.assertEqual([house_for(self.WINE, i).stage for i in range(2)], [1, 2])
+        self.assertFalse(house_for(self.NATIVE, 0).plain)
+        self.assertEqual(house_for(stages_for("native", False), 0).stage, 2)
+
+    def test_finished_and_failed(self):
+        self.assertEqual(house_for(self.WINE, 1, "ok"), House(3, True, label="Built"))
+        failed = house_for(self.WINE, 1, "fail")
+        self.assertEqual((failed.stage, failed.plain, failed.failed, failed.label),
+                         (2, True, True, "Stopped here"))
+        self.assertEqual(house_for(self.NATIVE, 0, "fail").stage, 1)
+
+    def test_every_picture_is_there(self):
+        for stage in (1, 2, 3):
+            for plain in (True, False):
+                self.assertTrue(art.svg_data(stage, plain).startswith(b"<svg"))
+        self.assertEqual(art.house_file(9).name, "house-3-plain.svg")
+
+
+class TypeScaleTests(unittest.TestCase):
+    def test_body_never_below_14_px_and_scales_with_the_desktop(self):
+        self.assertEqual(sizes(10)["body"], 14)
+        self.assertEqual((sizes(14)["small"], sizes(14)["heading"], sizes(14)["title"]),
+                         (12, 18, 26))
+        self.assertGreaterEqual(sizes(14)["numeral"], 44)
+        self.assertEqual(sizes(21)["body"], 21)
 
 
 if __name__ == "__main__":

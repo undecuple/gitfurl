@@ -1,8 +1,9 @@
 """The booklet window (Qt Widgets): one page for one installer.
 
-Needed box, stage strip, Check and Approve, one Install button, a collapsed Advanced
-section, the approval with the full plan in a scroll box, a thin progress bar while running,
-and What happened. Nothing runs before the approval; Stop stops only what gitfurl started.
+1 Pick your installer (the needed box, beside the house that builds as the run goes),
+2 Check the plan, 3 Build it (one button, a collapsed Advanced section), the approval with the
+full plan in a scroll box, a thin progress bar while running, and What happened. Nothing runs
+before the approval; Stop stops only what gitfurl started.
 """
 from __future__ import annotations
 
@@ -13,8 +14,8 @@ from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QFont, QFontDatabase, QGuiApplication
+from PySide6.QtCore import QRectF, Qt, QThread, QTimer, Signal
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QGuiApplication, QPainter, QPen, QTextOption
 from PySide6.QtWidgets import (
     QApplication,
     QBoxLayout,
@@ -39,28 +40,30 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from gitfurl import __version__, activity, route
+from gitfurl import __version__, activity, route, theme
 from gitfurl import planview as core
 from gitfurl import summary as whatmod
 from gitfurl import timeline as tlmod
 from gitfurl.prefixes import list_prefixes, prefixes_root
-from gitfurl.qt import model
-from gitfurl.qt.style import S, stylesheet
+from gitfurl.qt import art, model
+from gitfurl.qt.style import S, sizes, stylesheet
 from gitfurl.runner import describe_result, logs_root
 
-WIDE = 1100  # from this width, Check and Approve sit side by side
+WIDE = 1100  # from this window width, Check and Build sit side by side
+CONTENT_MAX = 1100  # the page's content is at most this wide, centred
 BOX_LINES = 9  # the height of every scroll box, in lines
 
 NATIVE_STOP_LEAD = ("Stop ends the unpack between files. Files already written are kept and "
                     "nothing is deleted.")
-WINE_STOP_LEAD = ("Stop ends Setup and the programs it started, and nothing else gitfurl did "
-                  "not start. Nothing is deleted; partly installed files can remain.")
+WINE_STOP_LEAD = ("Stop ends Setup and the programs it started, and nothing else. Nothing is "
+                  "deleted; partly installed files can remain.")
 WINE_STOP_TEXT = ("Stop sends a polite stop to the installer gitfurl started and the programs "
                   "it started in its own group, waits 10 seconds, then forces whatever is "
                   "left. Then this prefix's Wine server is asked to exit (wineserver -k).\n\n"
                   "A program that moved itself out of the run's group, or (for Proton) the "
                   "runtime's own container, may keep running. The run is reported as "
                   "cancelled and the log is kept.")
+EMPTY_LEAD = "Pick a setup.exe to start building"
 
 
 def label(text="", name=None, wrap=True) -> QLabel:
@@ -73,14 +76,24 @@ def label(text="", name=None, wrap=True) -> QLabel:
 
 
 def mono_box(text: str, lines: int = BOX_LINES) -> QPlainTextEdit:
-    """A read-only monospace box of a fixed height that scrolls its text."""
+    """A read-only monospace box of a fixed height; long text scrolls, lines wrap at words."""
     box = QPlainTextEdit(text)
     box.setReadOnly(True)
-    box.setFont(QFontDatabase.systemFont(QFontDatabase.FixedFont))
+    font = QFontDatabase.systemFont(QFontDatabase.FixedFont)
+    font.setPixelSize(sizes()["mono"])
+    box.setFont(font)
     box.setLineWrapMode(QPlainTextEdit.WidgetWidth)
-    height = box.fontMetrics().lineSpacing() * lines + 12
-    box.setFixedHeight(height)
+    box.setWordWrapMode(QTextOption.WordWrap)
+    box.ensurePolished()  # the stylesheet's monospace size decides the height
+    box.setFixedHeight(box.fontMetrics().lineSpacing() * lines + 14)
     return box
+
+
+def restyle(widget, **props) -> None:
+    for key, value in props.items():
+        widget.setProperty(key, value)
+    widget.style().unpolish(widget)
+    widget.style().polish(widget)
 
 
 def clear(layout) -> None:
@@ -90,13 +103,50 @@ def clear(layout) -> None:
         if item.widget() is not None:
             item.widget().hide()
             item.widget().deleteLater()
+        elif item.layout() is not None:
+            clear(item.layout())
 
 
-def restyle(widget, **props) -> None:
-    for key, value in props.items():
-        widget.setProperty(key, value)
-    widget.style().unpolish(widget)
-    widget.style().polish(widget)
+def step_header(number: int, title: str) -> QWidget:
+    """A booklet step: a large light numeral and its title."""
+    box = QWidget()
+    row = QHBoxLayout(box)
+    row.setContentsMargins(0, 0, 0, 0)
+    row.setSpacing(S["md"])
+    row.addWidget(label(str(number), "numeral", wrap=False))
+    row.addWidget(label(title, "steptitle", wrap=False), 1, Qt.AlignVCenter)
+    return box
+
+
+class HouseView(QWidget):
+    """The house that builds as the run goes (gitfurl.qt.art); a failed run gets a red outline."""
+
+    def __init__(self, side: int = 220):
+        super().__init__()
+        self.house = model.House(1, True, faint=True)
+        self.renderer = None
+        self.set_side(side)
+        self.show_house(self.house)
+
+    def set_side(self, side: int):
+        self.setFixedSize(side, side)
+
+    def show_house(self, house: model.House):
+        self.house = house
+        self.renderer = art.renderer(house.stage, house.plain)
+        self.update()
+
+    def paintEvent(self, _event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setOpacity(0.3 if self.house.faint else 1.0)
+        if self.renderer is not None and self.renderer.isValid():
+            self.renderer.render(p, QRectF(self.rect()))
+        if self.house.failed:
+            p.setOpacity(1.0)
+            p.setPen(QPen(QColor(theme.WORKSHOP_RED), 3, Qt.DashLine))
+            p.drawRoundedRect(QRectF(self.rect()).adjusted(2, 2, -2, -2), 3, 3)
+        p.end()
 
 
 class TextDialog(QDialog):
@@ -109,9 +159,9 @@ class TextDialog(QDialog):
         self.setWindowTitle(title)
         self.setModal(True)
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(S["lg"], S["lg"], S["lg"], S["lg"])
+        lay.setContentsMargins(S["xl"], S["xl"], S["xl"], S["lg"])
         lay.setSpacing(S["md"])
-        self.lead = label(lead)
+        self.lead = label(lead, "lead")
         lay.addWidget(self.lead)
         self.boxes: dict[str, QPlainTextEdit] = {}
         if tabs:
@@ -135,7 +185,7 @@ class TextDialog(QDialog):
         self.cancel.clicked.connect(self.reject)
         row.addWidget(self.cancel)
         lay.addLayout(row)
-        width = 760 if tabs else 640
+        width = 820 if tabs else 720
         self.setFixedWidth(width)
         self.setFixedHeight(lay.totalHeightForWidth(width) if lay.hasHeightForWidth()
                             else self.sizeHint().height())
@@ -177,6 +227,9 @@ class BookletWindow(QMainWindow):
         self.page = model.Booklet()
         self.run: dict | None = None
         self.last: dict | None = None  # the finished run: what, result text, log, timeline
+        self.house_state = model.house_for([])
+        self.narrow = False
+        self.strip_state = (None, 0)  # the strip's current stage and done count
         self.setWindowTitle("gitfurl")
         self._build()
         self.refresh()
@@ -192,73 +245,108 @@ class BookletWindow(QMainWindow):
         sl = QVBoxLayout(side)
         sl.setContentsMargins(S["lg"], S["xl"], S["lg"], S["lg"])
         sl.addWidget(label("gitfurl", "wordmark"))
-        sl.addWidget(label(f"v{__version__}", "version"))
         sl.addStretch(1)
+        sl.addWidget(label(f"v{__version__}", "version"))
         outer.addWidget(side)
 
         page = QWidget(objectName="page")
         pl = QVBoxLayout(page)
         pl.setContentsMargins(0, 0, 0, 0)
         pl.setSpacing(0)
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         body = QWidget(objectName="page")
-        self.body = lay = QVBoxLayout(body)
-        lay.setContentsMargins(S["xl"], S["xl"], S["xl"], S["lg"])
+        centre = QHBoxLayout(body)
+        centre.setContentsMargins(S["xl"], S["xl"], S["xl"], S["lg"])
+        column = QWidget(objectName="page")
+        column.setMaximumWidth(CONTENT_MAX)
+        centre.addStretch(0)
+        centre.addWidget(column, 1)
+        centre.addStretch(0)
+        self.body = lay = QVBoxLayout(column)
+        lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(S["lg"])
-        scroll.setWidget(body)
-        pl.addWidget(scroll, 1)
+        self.scroll.setWidget(body)
+        pl.addWidget(self.scroll, 1)
         outer.addWidget(page, 1)
         self.setCentralWidget(root)
 
+        # 1 Pick your installer: the needed box, beside the house
+        header = QHBoxLayout()
+        header.setSpacing(S["xl"])
+        left = QVBoxLayout()
+        left.setSpacing(S["sm"])
         top = QHBoxLayout()
-        self.title = QLineEdit(objectName="title")
-        self.title.setPlaceholderText("Choose the setup.exe of a game you own.")
-        self.title.editingFinished.connect(self._title_edited)
-        top.addWidget(self.title, 1)
+        top.addWidget(step_header(1, "Pick your installer"))
         self.choose = QPushButton("Choose installer\u2026")
         self.choose.clicked.connect(self.choose_installer)
-        top.addWidget(self.choose)
-        lay.addLayout(top)
-
+        top.addWidget(self.choose, 0, Qt.AlignVCenter)
+        top.addStretch(1)
+        left.addLayout(top)
+        self.title = QLineEdit(objectName="title")
+        self.title.setPlaceholderText("No installer yet")
+        self.title.editingFinished.connect(self._title_edited)
+        left.addWidget(self.title)
         self.needed = QFrame(objectName="needed")
         self.needed_grid = QGridLayout(self.needed)
-        self.needed_grid.setContentsMargins(S["md"], S["sm"], S["md"], S["sm"])
+        self.needed_grid.setContentsMargins(S["md"], S["md"], S["lg"], S["md"])
         self.needed_grid.setHorizontalSpacing(S["md"])
-        self.needed_grid.setVerticalSpacing(S["xs"])
+        self.needed_grid.setVerticalSpacing(S["sm"])
         needed_row = QHBoxLayout()
         needed_row.addWidget(self.needed)
         needed_row.addStretch(1)
-        lay.addLayout(needed_row)
-
+        left.addLayout(needed_row)
+        left.addStretch(1)
+        header.addLayout(left, 1)
+        right = QVBoxLayout()
+        right.setSpacing(S["xs"])
+        self.house = HouseView()
+        right.addWidget(self.house, 0, Qt.AlignHCenter)
+        self.house_label = label("", "houselabel", wrap=False)
+        self.house_label.setAlignment(Qt.AlignHCenter)
+        right.addWidget(self.house_label)
         self.strip = QHBoxLayout()
-        self.strip.setSpacing(S["md"])
-        lay.addLayout(self.strip)
+        self.strip.setSpacing(S["sm"])
+        right.addLayout(self.strip)
+        header.addLayout(right, 0)
+        lay.addLayout(header)
 
+        # 2 Check the plan | 3 Build it
         self.sections = QBoxLayout(QBoxLayout.LeftToRight)
-        self.sections.setSpacing(S["lg"])
-        check = QFrame(objectName="section")
+        self.sections.setSpacing(S["xl"])
+        self.check_col = QWidget()
+        check_col = QVBoxLayout(self.check_col)
+        check_col.setContentsMargins(0, 0, 0, 0)
+        check_col.setSpacing(S["sm"])
+        check_col.addWidget(step_header(2, "Check the plan"))
+        self.check_box = check = QFrame(objectName="section")
         cl = QVBoxLayout(check)
-        cl.addWidget(label("Check", "heading"))
+        cl.setContentsMargins(S["lg"], S["lg"], S["lg"], S["lg"])
+        cl.setSpacing(S["sm"])
         self.how = label()
         cl.addWidget(self.how)
         self.checks = QVBoxLayout()
         cl.addLayout(self.checks)
         self.crc_box = QCheckBox("Read it anyway (for this installer only)")
         self.crc_lead = label("This archive's table of contents fails its checksum. If you "
-                              "trust the source, gitfurl can read it anyway.", "warn")
+                              "trust where it came from, gitfurl can read it anyway.", "warn")
         self.crc_box.toggled.connect(lambda on: self._set(accept_bad_index_crc=on))
         cl.addWidget(self.crc_lead)
         cl.addWidget(self.crc_box)
         cl.addStretch(1)
-        approve = QFrame(objectName="section")
+        check_col.addWidget(check, 1)
+        build_col = QVBoxLayout()
+        build_col.setSpacing(S["sm"])
+        build_col.addWidget(step_header(3, "Build it"))
+        self.build_box = approve = QFrame(objectName="section")
         al = QVBoxLayout(approve)
-        al.addWidget(label("Approve", "heading"))
+        al.setContentsMargins(S["lg"], S["lg"], S["lg"], S["lg"])
+        al.setSpacing(S["md"])
         self.summary = label()
         al.addWidget(self.summary)
         row = QHBoxLayout()
-        self.install = QPushButton("Install", objectName="primary")
+        self.install = QPushButton("Build it", objectName="primary")
         self.install.clicked.connect(self.install_clicked)
         row.addWidget(self.install)
         self.reason = label("", "muted")
@@ -266,20 +354,29 @@ class BookletWindow(QMainWindow):
         al.addLayout(row)
         self.adv_toggle = QPushButton("Advanced \u25b8", objectName="link")
         self.adv_toggle.clicked.connect(self.toggle_advanced)
-        al.addWidget(self.adv_toggle)
+        al.addWidget(self.adv_toggle, 0, Qt.AlignLeft)
         self.advanced = QScrollArea(objectName="advanced")
         self.advanced.setWidgetResizable(True)
-        self.advanced.setFixedHeight(210)
+        self.advanced.setFixedHeight(200)
         self.advanced.setWidget(self._advanced_rows())
         self.advanced.hide()
         al.addWidget(self.advanced)
         al.addStretch(1)
-        self.sections.addWidget(check, 1)
-        self.sections.addWidget(approve, 1)
-        lay.addLayout(self.sections)
+        build_col.addWidget(approve, 1)
+        self.sections.addWidget(self.check_col, 1)
+        self.sections.addLayout(build_col, 1)
+        lay.addLayout(self.sections, 1)
 
+        # What happened
         self.what = QFrame(objectName="section")
-        wl = QVBoxLayout(self.what)
+        wrow0 = QHBoxLayout(self.what)
+        wrow0.setContentsMargins(S["lg"], S["lg"], S["lg"], S["lg"])
+        wrow0.setSpacing(S["lg"])
+        self.small_house = HouseView(72)
+        self.small_house.show_house(model.House(3, True))
+        wrow0.addWidget(self.small_house, 0, Qt.AlignTop)
+        wl = QVBoxLayout()
+        wl.setSpacing(S["xs"])
         self.outcome = label("", "outcome")
         self.where = label()
         self.next = label()
@@ -296,9 +393,10 @@ class BookletWindow(QMainWindow):
             wrow.addWidget(b)
         wrow.addStretch(1)
         wl.addLayout(wrow)
+        wrow0.addLayout(wl, 1)
         self.what.hide()
         lay.addWidget(self.what)
-        lay.addStretch(1)
+        self.tail = lay.addStretch(0)
 
         self.footer = QFrame(objectName="footer")
         fl = QHBoxLayout(self.footer)
@@ -319,7 +417,7 @@ class BookletWindow(QMainWindow):
         lay.addWidget(widget)
         if note:
             n = label(note, "muted")
-            n.setContentsMargins(26, 0, 0, S["xs"])
+            n.setContentsMargins(28, 0, 0, S["xs"])
             lay.addWidget(n)
 
     def _switch(self, lay, text, note, key):
@@ -330,7 +428,7 @@ class BookletWindow(QMainWindow):
         return box
 
     def _advanced_rows(self) -> QWidget:
-        inner = QWidget()
+        inner = QWidget(objectName="advancedinner")
         lay = QVBoxLayout(inner)
         lay.setSpacing(S["xs"])
         lay.addWidget(label("Install into an existing prefix"))
@@ -412,6 +510,7 @@ class BookletWindow(QMainWindow):
         self.last = None
         self.done_prefix = None
         self.what.hide()
+        self._fit()
         self.refresh()
 
     def attach_disc(self, image: Path) -> str | None:
@@ -448,58 +547,78 @@ class BookletWindow(QMainWindow):
         if not self.title.hasFocus() or page.installer is None:
             self.title.setText(page.title)
         self._fill_needed(page)
-        self._fill_strip(page.stages)
+        if self.run is None and self.last is None:
+            self.set_house(model.house_for(page.stages))
+            self._fill_strip(page.stages)
         self.how.setText(page.how)
-        self.how.setVisible(bool(page.how))
+        self.how.setVisible(bool(page.how) and not self.narrow)
         self._fill_checks(page)
         self.crc_lead.setVisible(page.crc_offer or self.opts.accept_bad_index_crc)
         self.crc_box.setVisible(page.crc_offer or self.opts.accept_bad_index_crc)
-        self.summary.setText(page.summary)
-        self.summary.setVisible(bool(page.summary))
+        self.summary.setText(page.summary or ("Pick an installer first; the plan shows here."
+                                              if page.installer is None else ""))
         busy = self.run is not None
         self.install.setEnabled(page.ready and not busy)
         why = ("A run is in progress." if busy else
                "Done. Choose another installer for the next game." if page.done else
                "" if page.ready or page.installer is None else
-               "Install is off until the checks pass.")
+               "Build it is off until the checks pass.")
         self.reason.setText(why)
         self.choose.setEnabled(not busy)
+
+    def set_house(self, house: model.House):
+        self.house_state = house
+        self.house.show_house(house)
+        self.house_label.setText(house.label)
+        restyle(self.house_label, failed="true" if house.failed else "false")
 
     def _fill_needed(self, page):
         clear(self.needed_grid)
         rows = page.needed()
         self.needed.setVisible(bool(rows))
-        if rows:
-            self.needed_grid.addWidget(label("Needed", "muted"), 0, 0, 1, 2)
-        for i, (count, what) in enumerate(rows, 1):
-            self.needed_grid.addWidget(label(count, "muted", wrap=False), i, 0)
-            self.needed_grid.addWidget(label(what, None, wrap=False), i, 1)
+        for i, (count, what, kind) in enumerate(rows):
+            if count:
+                chip = label(count, "chip", wrap=False)
+                chip.setAlignment(Qt.AlignCenter)
+                self.needed_grid.addWidget(chip, i, 0)
+                block = QFrame(objectName="block")
+                block.setFixedSize(20, 16)
+                restyle(block, kind=kind)
+                self.needed_grid.addWidget(block, i, 1, Qt.AlignVCenter)
+            self.needed_grid.addWidget(label(what, "dest" if not count else None, wrap=False),
+                                       i, 2 if count else 1, 1, 1 if count else 2)
 
-    def _fill_strip(self, stages, current: int | None = None):
+    def _fill_strip(self, stages, current: int | None = None, done: int = 0):
+        """The route's stages under the house: done ones get a check mark, the current one
+        is bold."""
         clear(self.strip)
-        self.stage_numerals = []
+        self.strip_state = (current, done)
+        self.strip.addStretch(1)
         for i, name in enumerate(stages):
             if i:
-                self.strip.addWidget(label("\u2192", "arrow", wrap=False))
-            last = i == len(stages) - 1
-            num = label("\u2713" if last else str(i + 1), "numeral", wrap=False)
+                self.strip.addWidget(label("\u21e8", "arrow", wrap=False))
+            state = "done" if i < done else "current" if i == current else "todo"
+            num = label("\u2713" if state == "done" else str(i + 1), "stagenum", wrap=False)
             text = label(name, "stagename", wrap=False)
+            text.setVisible(not self.narrow or state == "current")
             for w in (num, text):
-                restyle(w, current="true" if i == current else "false")
+                restyle(w, state=state)
                 self.strip.addWidget(w)
-            self.stage_numerals.append(num)
         self.strip.addStretch(1)
 
     def _fill_checks(self, page):
         clear(self.checks)
         if page.installer is None and not page.problems:
+            self.checks.addWidget(label("Nothing to check yet.", "muted"))
             return
         for problem in page.problems:
             self.checks.addWidget(label("\u2717 " + problem, "fail"))
         if page.ready:
-            self.checks.addWidget(label("\u2713 Ready to install.", "ok"))
+            for line in [] if self.narrow else page.checks():
+                self.checks.addWidget(label("\u2713 " + line, "ok"))
+            self.checks.addWidget(label("\u2713 Ready to build.", "ok"))
         elif page.done:
-            self.checks.addWidget(label("\u2713 Done: see What happened below.", "ok"))
+            self.checks.addWidget(label("\u2713 Built: see What happened below.", "ok"))
 
     def toggle_advanced(self):
         show = self.advanced.isHidden()
@@ -510,8 +629,21 @@ class BookletWindow(QMainWindow):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self.sections.setDirection(QBoxLayout.LeftToRight if self.width() >= WIDE
-                                   else QBoxLayout.TopToBottom)
+        wide = self.width() >= WIDE
+        if self.narrow == wide:
+            self.narrow = not wide
+            stages = self.run["page"].stages if self.run else self.page.stages
+            self._fill_strip(stages, *self.strip_state)
+            self._fit()
+            self.refresh()
+        self.sections.setDirection(QBoxLayout.LeftToRight if wide else QBoxLayout.TopToBottom)
+        self.house.set_side(220 if wide else 150)
+        self.body.setStretchFactor(self.sections, 1 if wide else 0)
+        self.body.setSpacing(S["lg"] if wide else S["md"])
+
+    def _fit(self):
+        """On a narrow window, What happened takes the place of the Check section."""
+        self.check_col.setVisible(not (self.narrow and self.what.isVisibleTo(self)))
 
     # --- dialogs ---------------------------------------------------------------------------
     def confirm(self, dialog: TextDialog) -> bool:
@@ -538,7 +670,7 @@ class BookletWindow(QMainWindow):
                 wine = model.wine_plan(page, opts, now)
                 full = wine[2]
         except (ValueError, OSError) as exc:
-            self.notice("Cannot install", "The plan could not be made. Nothing was run.",
+            self.notice("Cannot build", "The plan could not be made. Nothing was run.",
                         str(exc))
             return
         dialog = TextDialog(self, "Install this game?", page.summary, full, ok="Install")
@@ -559,7 +691,9 @@ class BookletWindow(QMainWindow):
     def _begin(self, kind, control, tl, fn):
         self.run = {"kind": kind, "control": control, "timeline": tl, "notes": [],
                     "stage": 0, "page": self.page, "stopping": False}
+        self.last = None
         self.what.hide()
+        self._fit()
         self.footer.show()
         self.stop.setEnabled(True)
         self.bar.setValue(0)
@@ -610,7 +744,8 @@ class BookletWindow(QMainWindow):
         stages = run["page"].stages
         index = min(index, len(stages) - 2)
         run["stage"] = index
-        self._fill_strip(stages, index)
+        self._fill_strip(stages, index, done=index)
+        self.set_house(model.house_for(stages, index))
         what = "Stopping" if run["stopping"] else stages[index]
         self.stage_line.setText(f"Stage {index + 1} of {len(stages) - 1}: {what}")
 
@@ -675,12 +810,16 @@ class BookletWindow(QMainWindow):
         except OSError:
             pass
         tl.end(*tlmod.end_words(what.outcome, what.where))
-        self.last = {"what": what, "result": result, "log": log, "timeline": tl,
+        stopped = run["stopping"] or what.outcome.startswith("You stopped")
+        good = state == "ok" and not stopped and what.tone != whatmod.FAIL
+        self.last = {"what": what, "result": result, "log": log, "timeline": tl, "good": good,
                      "crc": bool(state == "ok" and run["kind"] == "native" and value.result
                                  and value.result.result.crc_errors)}
-        stopped = run["stopping"] or what.outcome.startswith("You stopped")
-        self.done_prefix = (page.prefix if state == "ok" and not stopped
-                            and what.tone != whatmod.FAIL else None)
+        self.done_prefix = page.prefix if good else None
+        stages = page.stages
+        self.set_house(model.house_for(stages, run["stage"], "ok" if good else "fail"))
+        self._fill_strip(stages, None if good else run["stage"],
+                         done=len(stages) if good else run["stage"])
         self.footer.hide()
         self._show_what()
         self.refresh()
@@ -695,7 +834,9 @@ class BookletWindow(QMainWindow):
         self.next.setVisible(bool(what.next))
         self.open_btn.setEnabled(what.folder is not None)
         self.keep_btn.setVisible(self.last["crc"])
+        self.small_house.setVisible(self.last["good"])
         self.what.show()
+        self._fit()
 
     def open_folder(self):
         what = self.last["what"] if self.last else None
@@ -728,6 +869,7 @@ class BookletWindow(QMainWindow):
     def retry_keeping(self):
         self.opts.keep_bad_file_crc = True
         self.done_prefix = None  # a new run, into a new prefix
+        self.last = None
         self.refresh()
         self.install_clicked()
 
@@ -735,9 +877,8 @@ class BookletWindow(QMainWindow):
 def load_fonts() -> None:
     """The bundled Open Sans (no download, nothing registered system-wide)."""
     folder = Path(__file__).resolve().parent.parent / "fonts"
-    for name in ("OpenSans.ttf",):
-        if (folder / name).is_file():
-            QFontDatabase.addApplicationFont(str(folder / name))
+    if (folder / "OpenSans.ttf").is_file():
+        QFontDatabase.addApplicationFont(str(folder / "OpenSans.ttf"))
 
 
 def application() -> QApplication:
@@ -745,7 +886,11 @@ def application() -> QApplication:
     app.setApplicationName("gitfurl")
     QGuiApplication.setDesktopFileName("gitfurl")
     load_fonts()
-    app.setFont(QFont("Open Sans", 10))
+    size = app.font().pointSizeF()
+    font = QFont("Open Sans")
+    if size > 0:
+        font.setPointSizeF(size)
+    app.setFont(font)
     app.setStyleSheet(stylesheet())
     return app
 

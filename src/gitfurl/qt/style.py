@@ -1,48 +1,96 @@
-"""One Qt stylesheet, built only from the colours and sizes in gitfurl.theme."""
+"""One Qt stylesheet, built only from the colours and sizes in gitfurl.theme.
+
+Text sizes scale from the application's font (the desktop's setting): body text is never
+smaller than 14 px, and the other sizes keep the booklet's ratios to it."""
 from __future__ import annotations
 
 from gitfurl import theme as t
 
 S = t.SPACE
+RATIOS = {"body": 14, "small": 12, "heading": 18, "title": 26, "numeral": 44, "mono": 12,
+          "wordmark": 26}
 
 
-def stylesheet() -> str:
+def sizes(app_px: float | None = None) -> dict[str, int]:
+    """Pixel sizes from the application font's pixel size (None: ask Qt, else 14)."""
+    if app_px is None:
+        try:
+            from PySide6.QtGui import QGuiApplication
+
+            app = QGuiApplication.instance()
+            font = app.font() if app is not None else None
+            screen = app.primaryScreen() if app is not None else None
+            if font is not None and font.pixelSize() > 0:
+                app_px = font.pixelSize()
+            elif font is not None and font.pointSizeF() > 0:
+                dpi = screen.logicalDotsPerInch() if screen is not None else 96.0
+                app_px = font.pointSizeF() * dpi / 72
+        except ImportError:
+            app_px = None
+    base = max(14.0, app_px or 14.0)
+    return {k: round(base * v / 14) for k, v in RATIOS.items()}
+
+
+def stylesheet(app_px: float | None = None) -> str:
+    z = sizes(app_px)
+    yellow = t.PRIMARY_ACTION
     return f"""
-QWidget {{ font-family: "Open Sans"; font-size: {t.TYPE['body'] + 1}pt; color: {t.PAPER_TEXT}; }}
+QWidget {{ font-family: "Open Sans"; font-size: {z['body']}px; color: {t.PAPER_TEXT}; }}
 QMainWindow, #page {{ background: {t.PAPER}; }}
 #side {{ background: {t.CHARCOAL}; }}
 #side QLabel {{ color: {t.CREAM}; }}
-#wordmark {{ font-size: {t.TYPE['title']}pt; font-weight: bold; }}
-#version, #side #muted {{ color: {t.PAPER_BORDER}; font-size: {t.TYPE['caption']}pt; }}
-#muted {{ color: {t.PAPER_MUTED}; }}
-#title {{ font-size: {t.TYPE['title']}pt; font-weight: bold; border: none;
+#wordmark {{ font-size: {z['wordmark']}px; font-weight: bold; }}
+#version {{ font-size: {z['small']}px; }}
+#side #version {{ color: {t.PAPER_BORDER}; }}
+#muted, #houselabel {{ color: {t.PAPER_MUTED}; font-size: {z['small']}px; }}
+#houselabel[failed="true"] {{ color: {t.PAPER_ERROR}; font-weight: bold; }}
+#lead {{ font-size: {z['body']}px; }}
+#title {{ font-size: {z['title']}px; font-weight: bold; border: none;
           background: transparent; padding: 0; }}
-#heading {{ font-size: {t.TYPE['lead']}pt; font-weight: bold; }}
-#needed {{ background: {t.PAPER_INPUT}; border: 1px solid {t.PAPER_TEXT}; }}
-#section {{ background: {t.CREAM}; border: 1px solid {t.PAPER_BORDER}; }}
-#numeral {{ font-size: 30pt; font-weight: 300; color: {t.PAPER_MUTED}; }}
-#numeral[current="true"] {{ color: {t.PAPER_TEXT}; font-weight: 400; }}
-#stagename {{ color: {t.PAPER_MUTED}; }}
-#stagename[current="true"] {{ color: {t.PAPER_TEXT}; font-weight: bold; }}
-#arrow {{ color: {t.PAPER_BORDER}; font-size: 16pt; }}
+#numeral {{ font-size: {z['numeral']}px; font-weight: 300; color: {t.PAPER_MUTED}; }}
+#steptitle {{ font-size: {z['heading']}px; font-weight: bold; color: {t.FOREST_SLATE}; }}
+#needed, #section {{ background: {t.PAPER_INPUT}; border: 1px solid {t.CHARCOAL};
+                     border-radius: 3px; }}
+#needed QLabel, #section QLabel {{ background: transparent; border: none; }}
+#needed QLabel#chip {{ border: 1px solid {t.CHARCOAL}; border-radius: 3px; font-weight: bold;
+                       min-width: 30px; padding: 1px 4px; background: {t.PAPER}; }}
+#needed QLabel#dest {{ color: {t.PAPER_MUTED}; }}
+QFrame#block {{ border-radius: 2px; border: 1px solid {t.CHARCOAL}; }}
+QFrame#block[kind="installer"] {{ background: {t.WORKSHOP_BLUE};
+    border-top: 3px solid {t.lit(t.WORKSHOP_BLUE)}; }}
+QFrame#block[kind="archives"] {{ background: {t.WORKSHOP_LIME};
+    border-top: 3px solid {t.lit(t.WORKSHOP_LIME)}; }}
+QFrame#block[kind="prefix"] {{ background: {t.FOREST_SLATE};
+    border-top: 3px solid {t.lit(t.FOREST_SLATE)}; }}
+#stagenum {{ font-size: {z['heading']}px; font-weight: 300; color: {t.PAPER_MUTED}; }}
+#stagename {{ font-size: {z['small']}px; color: {t.PAPER_MUTED}; }}
+#stagenum[state="current"], #stagename[state="current"] {{ color: {t.FOREST_SLATE};
+    font-weight: bold; }}
+#stagenum[state="done"] {{ color: {t.PAPER_OK}; font-weight: bold; }}
+#arrow {{ color: {t.PAPER_MUTED}; font-size: {z['heading']}px; }}
 #ok {{ color: {t.PAPER_OK}; }}
 #warn {{ color: {t.PAPER_WARNING}; }}
 #fail {{ color: {t.PAPER_ERROR}; }}
-#outcome[tone="ok"] {{ color: {t.PAPER_OK}; font-weight: bold; }}
-#outcome[tone="warn"] {{ color: {t.PAPER_WARNING}; font-weight: bold; }}
-#outcome[tone="fail"] {{ color: {t.PAPER_ERROR}; font-weight: bold; }}
+#outcome {{ font-size: {z['heading']}px; font-weight: bold; }}
+#outcome[tone="ok"] {{ color: {t.PAPER_OK}; }}
+#outcome[tone="warn"] {{ color: {t.PAPER_WARNING}; }}
+#outcome[tone="fail"] {{ color: {t.PAPER_ERROR}; }}
 QPushButton {{ background: {t.PAPER_HOVER}; border: 1px solid {t.PAPER_BORDER};
-               padding: {S['xs'] + 2}px {S['md']}px; border-radius: {t.RADIUS}px; }}
+               border-bottom: 2px solid {t.shade(t.PAPER_HOVER)};
+               padding: {S['xs'] + 2}px {S['md']}px; border-radius: 3px; }}
 QPushButton:hover {{ background: {t.PAPER_BORDER}; }}
 QPushButton:focus {{ border: {t.FOCUS_WIDTH}px solid {t.PAPER_FOCUS_RING}; }}
 QPushButton:disabled {{ color: {t.PAPER_MUTED}; }}
-QPushButton#primary {{ background: {t.PRIMARY_ACTION}; color: {t.CHARCOAL}; font-weight: bold;
-                       font-size: {t.TYPE['lead']}pt; padding: {S['sm']}px {S['xl']}px;
-                       border: 1px solid {t.shade(t.PRIMARY_ACTION)}; }}
+QPushButton#primary {{ background: {yellow}; color: {t.CHARCOAL}; font-weight: bold;
+    font-size: {z['heading']}px; min-height: 37px; padding: 0 {S['xl'] + S['sm']}px;
+    border: 1px solid {t.shade(yellow)}; border-top: 2px solid {t.lit(yellow)};
+    border-bottom: 3px solid {t.shade(yellow)}; border-radius: 4px; }}
 QPushButton#primary:hover {{ background: {t.PRIMARY_HOVER}; }}
-QPushButton#primary:focus {{ border: {t.FOCUS_WIDTH}px solid {t.FOCUS_RING_ON_ACCENT}; }}
-QPushButton#primary:disabled {{ background: {t.mix(t.PRIMARY_ACTION, t.PAPER, 0.6)};
-                                color: {t.PAPER_MUTED}; border-color: {t.PAPER_BORDER}; }}
+QPushButton#primary:pressed {{ border-bottom-width: 1px; border-top-width: 4px; }}
+QPushButton#primary:focus {{ border-left: {t.FOCUS_WIDTH}px solid {t.FOCUS_RING_ON_ACCENT};
+    border-right: {t.FOCUS_WIDTH}px solid {t.FOCUS_RING_ON_ACCENT}; }}
+QPushButton#primary:disabled {{ background: {t.mix(yellow, t.PAPER, 0.6)};
+    color: {t.PAPER_MUTED}; border-color: {t.PAPER_BORDER}; }}
 QPushButton#link {{ background: transparent; border: none; color: {t.SELECTION_INK};
                     text-align: left; padding: {S['xs']}px 0; }}
 QPushButton#link:focus {{ border-bottom: {t.FOCUS_WIDTH}px solid {t.PAPER_FOCUS_RING}; }}
@@ -50,13 +98,15 @@ QLineEdit, QComboBox {{ background: {t.PAPER_INPUT}; border: 1px solid {t.PAPER_
                         padding: {S['xs']}px; }}
 QLineEdit:focus, QComboBox:focus {{ border: {t.FOCUS_WIDTH}px solid {t.PAPER_FOCUS_RING}; }}
 QPlainTextEdit {{ background: {t.PAPER_INPUT}; border: 1px solid {t.PAPER_BORDER};
-                  font-family: monospace; font-size: {t.TYPE['body']}pt; }}
+                  font-family: "DejaVu Sans Mono", "Noto Sans Mono", monospace;
+                  font-size: {z['mono']}px; }}
 QScrollArea {{ border: none; background: transparent; }}
-#advanced {{ background: {t.PAPER_INPUT}; border: 1px solid {t.PAPER_BORDER}; }}
+QScrollArea#advanced {{ border: 1px solid {t.PAPER_BORDER}; border-radius: 3px; }}
+#advancedinner {{ background: {t.PAPER_INPUT}; }}
 QCheckBox, QRadioButton {{ spacing: {S['sm']}px; }}
 QCheckBox:focus, QRadioButton:focus {{ color: {t.SELECTION_INK}; }}
 QProgressBar {{ background: {t.PAPER_BORDER}; border: none; max-height: 6px; }}
-QProgressBar::chunk {{ background: {t.WORKSHOP_BLUE}; }}
+QProgressBar::chunk {{ background: {t.WORKSHOP_LIME}; }}
 #footer {{ background: {t.PAPER}; border-top: 1px solid {t.PAPER_BORDER}; }}
 QDialog {{ background: {t.PAPER_SURFACE}; }}
 QTabWidget::pane {{ border: 1px solid {t.PAPER_BORDER}; }}

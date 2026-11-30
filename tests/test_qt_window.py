@@ -89,7 +89,8 @@ class PageTests(QtBase):
         self.assertEqual(self.win.page.problems, [])
         self.assertFalse(self.win.install.isEnabled())
         self.assertFalse(self.win.needed.isVisibleTo(self.win))
-        self.assertIn("Choose the setup.exe", self.win.title.placeholderText())
+        self.assertTrue(self.win.house_state.faint)
+        self.assertEqual(self.win.house_label.text(), qw.EMPTY_LEAD)
 
     def test_needed_box_native(self):
         self.win.set_installer(str(self.setup))
@@ -139,6 +140,24 @@ class PageTests(QtBase):
         self.win.resize(900, 800)
         QTest.qWait(10)
         self.assertEqual(self.win.sections.direction(), QBoxLayout.TopToBottom)
+
+    def test_page_fits_without_scrolling(self):
+        self.win.set_installer(str(self.setup))
+        self.win.show()
+        for size in ((1440, 900), (900, 800)):
+            self.win.resize(*size)
+            QTest.qWait(30)
+            self.assertEqual(self.win.scroll.verticalScrollBar().maximum(), 0, size)
+
+    def test_house_while_running_lifts_the_stage_piece(self):
+        self.win.set_installer(str(self.setup))
+        self.win.run = {"page": self.win.page, "stopping": False, "stage": 0}
+        self.win._show_stage(0)
+        self.assertEqual(self.win.house_state, qw.model.House(1, False,
+                                                              label="Create the prefix"))
+        self.win._show_stage(1)
+        self.assertEqual((self.win.house_state.stage, self.win.house_state.plain), (2, False))
+        self.win.run = None
 
     def test_wine_missing_keeps_install_off(self):
         self.win.which = lambda _n: None
@@ -190,6 +209,8 @@ class RunTests(QtBase):
         self.assertIn("Games/name-game", self.win.where.text())
         self.assertNotIn("drive_c", self.win.where.text())
         self.assertEqual(self.win.page.prefix, "name-game")  # the run's prefix, not a new one
+        self.assertEqual(self.win.house_state, qw.model.House(3, True, label="Built"))
+        self.assertTrue(self.win.small_house.isVisibleTo(self.win))
         self.assertFalse(self.win.install.isEnabled())
         dest = self.data / "gitfurl" / "prefixes" / "name-game" / "drive_c" / "Games" / "name-game"
         self.assertTrue((dest / "bin" / "Game.exe").is_file())
@@ -233,6 +254,10 @@ class RunTests(QtBase):
             self.assertIn("Stopping", self.win.stage_line.text())
             wait_for(lambda: self.win.run is None)
         self.assertIn("You stopped the unpack", self.win.outcome.text())
+        house = self.win.house_state
+        self.assertEqual((house.stage, house.failed, house.label), (2, True, "Stopped here"))
+        self.assertFalse(self.win.small_house.isVisibleTo(self.win))
+        self.assertTrue(self.win.install.isEnabled())  # a stopped run can be built again
 
 
 if __name__ == "__main__":

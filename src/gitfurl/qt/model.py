@@ -95,17 +95,31 @@ class Booklet:
             return short_place(self.choice.extract.target)
         return "the folder Setup chooses"
 
-    def needed(self) -> list[tuple[str, str]]:
-        """The needed box: (count, what) rows, then the destination row ("", "-> ...")."""
+    def needed(self) -> list[tuple[str, str, str]]:
+        """The needed box: (count, what, kind) rows, then the destination ("", "-> ...",
+        "dest"). kind: installer, archives, prefix or dest."""
         if self.installer is None:
             return []
-        rows = [("1x", self.installer.name)]
+        rows = [("1x", self.installer.name, "installer")]
         if self.archives:
-            rows.append((f"{self.archives}x", "archive" if self.archives == 1 else "archives"))
+            rows.append((f"{self.archives}x", "archive" if self.archives == 1 else "archives",
+                         "archives"))
         rows.append(("1x", f'new prefix "{self.prefix}"' if self.create
-                     else f'prefix "{self.prefix}"'))
-        rows.append(("", f"\u2192 {self.destination}"))
+                     else f'prefix "{self.prefix}"', "prefix"))
+        rows.append(("", f"\u2192 {self.destination}", "dest"))
         return rows
+
+    def checks(self) -> list[str]:
+        """What was checked, in plain words (shown when the page is ready)."""
+        if self.route == "native":
+            many = "its archives" if self.archives != 1 else "its archive"
+            return [f"The installer and {many} can be read.",
+                    "gitfurl can unpack every file itself.",
+                    "Wine is used only to create the prefix." if self.create
+                    else "Wine is not needed."]
+        if self.route == "wine":
+            return ["The installer can be read.", "The runtime for Setup is installed."]
+        return []
 
     @property
     def ready(self) -> bool:
@@ -131,6 +145,38 @@ def stages_for(route: str | None, create: bool, entries: bool = False) -> list[s
     else:
         out.append("Run Setup")
     return [*out, "Ready"]
+
+
+# Which of the three house pictures each route stage builds.
+HOUSE_OF_STAGE = {"Create the prefix": 1, "Unpack the archives": 2, "Add the setup's entries": 2,
+                  "Run Setup": 2, "Ready": 3}
+
+
+@dataclass(frozen=True)
+class House:
+    """The house beside the needed box: picture `stage` (1 to 3), settled (`plain`) or with
+    the stage's new piece lifted, faint before anything is built, outlined red on a failure."""
+
+    stage: int
+    plain: bool
+    faint: bool = False
+    failed: bool = False
+    label: str = ""
+
+
+def house_for(stages: list[str], current: int | None = None,
+              outcome: str | None = None) -> House:
+    """The house for the route's `stages`: before a run (current None), while stage `current`
+    runs, or after the run (outcome "ok" or "fail"; a failed run stays on its stage)."""
+    if outcome == "ok":
+        return House(3, True, label="Built")
+    if current is None or not stages:
+        return House(1, True, faint=True, label="Ready to build" if stages
+                     else "Pick a setup.exe to start building")
+    stage = HOUSE_OF_STAGE.get(stages[min(current, len(stages) - 1)], 1)
+    if outcome == "fail":
+        return House(stage, True, failed=True, label="Stopped here")
+    return House(stage, False, label=stages[current])
 
 
 def _archive_count(installer: Path, choice) -> int:
