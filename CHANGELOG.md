@@ -15,6 +15,7 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 - The Setup route's "payload read" no longer falls back to 0 once Setup has read its archives and closed them; the last position seen is kept, and the progress line says the files are closed.
 - Support reports keep Inno Setup's own success line: gitfurl's run result quoted 'Installation process succeeded.', and the report replaced the quote as unknown text.
 - Setup's own log is read in its own encoding (UTF-8 with a byte order mark from Unicode builds, else Wine's Western ANSI code page, cp1252) and with Windows line ends, for its message boxes, the run result and the support report. The report's "Setup's own log" lines no longer end in '?'.
+- Wait for the prefix's Wine server to save the registry: after Setup (and after `wineboot`) gitfurl runs this prefix's `wineserver -w` for up to 60 s, before the changes report reads the registry and before it returns, and records "Wine saved the prefix's settings" or that the server is still running. In a real run gitfurl returned at once and Setup's registry entries never reached `system.reg` when the session ended right after. Nothing is stopped for this; Proton and portable runs say why they are not waited for.
 
 ### Changed
 

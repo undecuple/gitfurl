@@ -183,6 +183,11 @@ class RunControl:
         """The run's process was created."""
         return self._pgid is not None
 
+    @property
+    def own_group(self) -> bool:
+        """The run's own process group was started here (not by a stand-in in tests)."""
+        return self._pgid is not None
+
     def configure_server(self, argv: list[str] | None, env: dict[str, str] | None) -> None:
         """Wine runtime only. argv None means no wineserver was found."""
         self._server_argv, self._server_env = argv, env
@@ -392,6 +397,11 @@ class RunOptions:
     prompt_answerer: object = None
     prompt_poll_s: float = 1.0
     prompt_pending_s: float = 5.0
+    # After Setup: wait for this prefix's Wine server to exit, so it has saved the registry
+    # (procgroup.wait_for_server). `wineserver` replaces the one found beside wine (tests; it
+    # also turns the wait on for a run started by a stand-in); server_wait_s is the timeout.
+    wineserver: str | None = None
+    server_wait_s: float = 60.0
 
 
 _WINEDEBUG_OK = None
@@ -751,6 +761,8 @@ def execute(plan: InstallPlan, wine: str, env: dict[str, str] | None = None, run
                     log.write(f"--- {note}\n")
             else:
                 log.write(f"\n--- exit status {proc.returncode}\n")
+                if options.wineserver is not None or (run is None and control.own_group):
+                    _wait_for_settings(plan, wine, child_env, options, log, event)
             if crash["seen_s"] is not None:
                 log.write(f"--- Wine's crash handler (winedbg) was seen {_dur(crash['seen_s'])} "
                           "into the run: a Windows program in the prefix crashed\n")
@@ -807,6 +819,23 @@ def execute(plan: InstallPlan, wine: str, env: dict[str, str] | None = None, run
     return ExecResult(CANCELLED_STATUS if control.cancelled else proc.returncode, log_path,
                       memory=memory_report, unattended=unattended_report, setup_log=setup_log,
                       wine_allocation_failures=allocation_failures, **facts)
+
+
+def _wait_for_settings(plan: InstallPlan, wine: str, child_env, options: RunOptions, log,
+                       event) -> None:
+    """After Setup and its process group have ended: wait for this prefix's Wine server to
+    exit, so it has written the prefix's registry before anything reads it (the changes
+    report, the uninstall entry) or the session ends. Written to the log and the timeline."""
+    from gitfurl.procgroup import wait_for_server
+
+    log.flush()
+    done = wait_for_server(wine, {**child_env, "WINEPREFIX": str(plan.prefix)},
+                           runtime=plan.runtime, portable=plan.portable,
+                           server=options.wineserver, timeout=options.server_wait_s)
+    log.write(f"--- {done.line()}\n")
+    log.flush()
+    _tl_add(options.timeline, "prefix", done.what, done.why)
+    event("wine_settings", saved=done.saved, what=done.what)
 
 
 def _setup_name_lines(installer: Path) -> list[str]:
@@ -940,7 +969,9 @@ def run_with_prefix(plan: InstallPlan, wine: str, create_if_missing: bool,
             status = create_prefix(plan.prefix.name, wine, env, run, extra_env=extra,
                                    wrap=boot_scope.wrap if boot_scope else None,
                                    should_stop=(lambda: control.cancelled)
-                                   if control is not None else None)
+                                   if control is not None else None,
+                                   on_saved=lambda w: _tl_add(opts.timeline, "prefix", w.what,
+                                                              w.why))
         except PrefixStopped as exc:
             # A Stop (the window's button) while wineboot ran: its group was ended. The run
             # is reported as cancelled; execute() then refuses to start the installer.

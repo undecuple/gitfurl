@@ -154,3 +154,81 @@ def prefix_server_running(prefix: Path, proc: str = "/proc", tmp: str = "/tmp") 
         except ValueError:
             continue
     return None
+
+
+# ---- Wine saves a prefix's settings when its server exits -------------------------------------
+#
+# A prefix's registry (system.reg, user.reg) is kept in its wineserver's memory and written to
+# disk when that server exits, a few seconds after the last Wine program of the prefix ends.
+# If gitfurl returned at once, anything that ends the session (a sandbox, a logout) could end
+# the server before it wrote them, and gitfurl's own checks after the run would read the old
+# files. So after Setup (and after wineboot) gitfurl runs this prefix's `wineserver -w`, which
+# waits for that server to exit. It never stops or kills anything to make that happen.
+
+SAVE_WAIT_S = 60.0
+_LEFT_WAITING: list = []  # waiters still running after a timeout (they end with the server)
+
+
+class ServerWait:
+    """What became of the wait for this prefix's Wine server: a timeline row (what, why)."""
+
+    def __init__(self, what: str, why: str, saved: bool = False):
+        self.what, self.why, self.saved = what, why, saved
+
+    def line(self) -> str:
+        return f"{self.what}: {self.why}"
+
+
+def wait_for_server(wine: str, env: dict[str, str], *, after: str = "Setup ended",
+                    runtime: str = "wine", portable: bool = False, server: str | None = None,
+                    timeout: float = SAVE_WAIT_S) -> ServerWait:
+    """Run this prefix's `wineserver -w` (`env` carries WINEPREFIX) as an argument list in a
+    process group of its own and wait up to `timeout` seconds for it. Nothing is killed: on a
+    timeout the waiter is left to end by itself when the server exits. `server` replaces
+    wineserver_for(wine) (tests). A Ctrl-C ends the wait only. Never raises."""
+    import subprocess
+    import time
+
+    if portable:
+        return ServerWait(
+            "Wine's settings were not waited for (portable run)",
+            "bwrap owns the run's processes: this prefix's Wine server ran inside the sandbox "
+            "and ended with it, so gitfurl could not wait for it; settings Setup wrote in its "
+            "last seconds may not have been saved")
+    if runtime == "proton" or os.path.basename(wine) == "umu-run":
+        return ServerWait(
+            "Wine's settings were not waited for (Proton)",
+            "Proton's Wine server runs inside the runtime's container; it saves the prefix's "
+            "settings when it exits, a few seconds after the last program")
+    server = server or wineserver_for(wine)
+    if not server:
+        return ServerWait(
+            "Wine's settings were not waited for",
+            "wineserver was not found; Wine saves the prefix's settings when this prefix's "
+            "server exits, a few seconds after the last Wine program")
+    t0 = time.monotonic()
+    try:
+        proc = subprocess.Popen([server, "-w"], env=env, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                start_new_session=True)
+    except OSError as exc:
+        return ServerWait("Could not wait for this prefix's Wine server",
+                          f"wineserver -w did not start ({exc.strerror or exc}); its settings "
+                          "are saved when it exits")
+    try:
+        status = proc.wait(timeout)
+    except subprocess.TimeoutExpired:
+        _LEFT_WAITING.append(proc)
+        return ServerWait(f"Wine's server for this prefix is still running ({timeout:g} s)",
+                          "its settings are saved when it exits; nothing was stopped")
+    except KeyboardInterrupt:
+        _LEFT_WAITING.append(proc)
+        return ServerWait("The wait for this prefix's Wine server was stopped (Ctrl-C)",
+                          "its settings are saved when it exits; nothing was stopped")
+    took = time.monotonic() - t0
+    if status != 0:
+        return ServerWait("Could not confirm that Wine saved the prefix's settings",
+                          f"wineserver -w exited with status {status}")
+    return ServerWait("Wine saved the prefix's settings",
+                      f"this prefix's Wine server exited {took:.0f} s after {after} "
+                      "(wineserver -w); it writes the registry when it exits", saved=True)

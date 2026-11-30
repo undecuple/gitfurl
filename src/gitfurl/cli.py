@@ -734,7 +734,8 @@ def _prefix_command(args) -> int:
             print("Not approved. Nothing was changed.")
             return 2
     try:
-        status = create_prefix(args.name, wine, extra_env=extra)
+        status = create_prefix(args.name, wine, extra_env=extra,
+                               on_saved=lambda w: print(w.line()))
     except FileExistsError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
