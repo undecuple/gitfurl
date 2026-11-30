@@ -737,9 +737,8 @@ def execute(plan: InstallPlan, wine: str, env: dict[str, str] | None = None, run
         _tl_exit(options.timeline, proc.returncode, control, started, crash["seen_s"],
                  unattended_report, memory_report)
         if allocation_failures:
-            _tl_add(options.timeline, "note",
-                    f"Wine reported {allocation_failures} virtual memory allocation failure(s)",
-                    "count in the final 2 MiB of Setup output; not proof of a kernel OOM kill")
+            title, detail, _ = _allocation_texts(allocation_failures)
+            _tl_add(options.timeline, "note", title, detail)
             event("wine_allocation_failures", count=allocation_failures)
         if unattended_report is not None:
             event("unattended_result", log_found=unattended_report.log_found,
@@ -861,22 +860,26 @@ _ALLOCATION_ERROR = re.compile(
     rb"out of memory for allocation\b")
 
 
-def _wine_allocation_failures(log, log_path: Path, start: int) -> int:
-    """Count Wine allocation errors in the final 2 MiB of the run's own output.
+def _read_run_output(log, log_path: Path, start: int, limit: int, *, last: bool) -> bytes | None:
+    """Up to `limit` bytes of the run's own output (which starts at `start` in the log): the
+    first bytes, or with `last` the final ones, a clipped partial first line left out.
 
-    Never read a replacement log or follow a symlink; diagnostics must not break the run.
-    A partial first line is ignored when the tail is clipped.
+    Never reads a replacement log or follows a symlink: the file opened must be the one `log`
+    writes to. Returns None when it cannot be read; diagnostics must not break the run.
     """
     try:
         log.flush()
-        with os.fdopen(os.open(log_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK),
-                       "rb") as fh:
+        with os.fdopen(os.open(log_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+                               | os.O_CLOEXEC), "rb") as fh:
             actual = os.fstat(fh.fileno())
             expected = os.fstat(log.fileno())
             if (actual.st_dev, actual.st_ino) != (expected.st_dev, expected.st_ino):
-                return 0
+                return None
+            if not last:
+                fh.seek(start)
+                return fh.read(limit)
             end = actual.st_size
-            offset = max(start, end - _ALLOCATION_TAIL)
+            offset = max(start, end - limit)
             if offset > start:
                 fh.seek(offset - 1)
                 partial = fh.read(1) != b"\n"
@@ -884,32 +887,39 @@ def _wine_allocation_failures(log, log_path: Path, start: int) -> int:
                 partial = False
             fh.seek(offset)
             data = fh.read(max(0, end - offset))
-        if partial:
-            data = data.partition(b"\n")[2]
-        return sum(1 for _ in _ALLOCATION_ERROR.finditer(data))
     except OSError:
-        return 0
+        return None
+    return data.partition(b"\n")[2] if partial else data
+
+
+def _wine_allocation_failures(log, log_path: Path, start: int) -> int:
+    """Count Wine allocation errors in the final 2 MiB of the run's own output."""
+    data = _read_run_output(log, log_path, start, _ALLOCATION_TAIL, last=True)
+    return 0 if data is None else sum(1 for _ in _ALLOCATION_ERROR.finditer(data))
+
+
+def _allocation_texts(count: int) -> tuple[str, str, str]:
+    """(timeline title, timeline detail, full note for the log and the result) for `count`
+    Wine allocation failures; the event carries the count itself."""
+    title = f"Wine reported {count} virtual memory allocation failure(s)"
+    where = f"in the final {_ALLOCATION_TAIL >> 20} MiB of Setup output"
+    detail = f"count {where}; not proof of a kernel OOM kill"
+    note = (f"{title} {where}. This can happen with address-space or allocation limits even "
+            "when physical RAM is available; it does not establish a kernel OOM kill or the "
+            "cause of Setup's exit. See the log and memory limit report (if enabled).")
+    return title, detail, note
 
 
 def _allocation_note(count: int) -> str:
-    return (f"Wine reported {count} virtual memory allocation failure(s) in the final 2 MiB "
-            "of Setup output. This can happen with address-space or allocation limits even "
-            "when physical RAM is available; it does not establish a kernel OOM kill or the "
-            "cause of Setup's exit. See the log and memory limit report (if enabled).")
+    return _allocation_texts(count)[2]
 
 
 def _start_failure(log, log_path: Path, start: int) -> str | None:
     """A systemd-run error line in the run's output (up to 64 KiB of it), or None."""
     from gitfurl.memlimit import find_start_failure
 
-    try:
-        log.flush()
-        with open(log_path, "rb") as fh:
-            fh.seek(start)
-            text = fh.read(64 * 1024).decode("utf-8", errors="replace")
-    except OSError:
-        return None
-    return find_start_failure(text)
+    data = _read_run_output(log, log_path, start, 64 * 1024, last=False)
+    return None if data is None else find_start_failure(data.decode("utf-8", errors="replace"))
 
 
 def _scan_gate(plan: InstallPlan, options: RunOptions) -> RunOptions:
