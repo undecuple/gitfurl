@@ -16,6 +16,8 @@ from pathlib import Path
 
 from gitfurl import __version__
 from gitfurl import activity
+from gitfurl import approval
+from gitfurl import summary as whatmod
 from gitfurl import scan as scanmod
 from gitfurl.cleanup import MODES, perform_cleanup, plan_cleanup
 from gitfurl.detect import clean as describe_clean
@@ -110,10 +112,7 @@ def portable_option_state(runtime: str, bwrap_path: str | None) -> tuple[bool, s
     return True, PORTABLE_NOTE
 
 
-SCAN_NOTE = ("Runs the clamscan on your PATH on the installer and the files beside it before "
-             "anything else; gitfurl passes no option that changes files. A match or a scan "
-             "error stops the run (a scan error can not be overridden). A clean result only "
-             "means no known signature matched. gitfurl never updates the database.")
+SCAN_NOTE = "Scans the installer and its folder first; a match or scan error stops the run."
 
 
 def scan_option_state(clamscan_path: str | None) -> tuple[bool, str]:
@@ -125,21 +124,12 @@ def scan_option_state(clamscan_path: str | None) -> tuple[bool, str]:
 
 
 MEMORY_TITLE = "Limit memory (reduces the chance of running out)"
-MEMORY_NOTE = ("On by default. Runs the installer in a systemd user scope with a soft and a hard "
-               "memory limit. This reduces the chance that the system runs out of memory; it does "
-               "not guarantee that the installer succeeds. Above the soft limit the installer is "
-               "slowed down; at the hard limit a process of this run is stopped and systemd then "
-               "ends the whole run. Swap is not limited, and programs already running outside the "
-               "scope are not limited.")
+MEMORY_NOTE = ("On by default. Slows, then stops, a run that uses too much memory; the plan "
+               "shows the limits.")
 
 
 UNATTENDED_TITLE = "Install without the installer's windows (Inno Setup only)"
-UNATTENDED_NOTE = ("Off by default. For Inno Setup installers, gitfurl starts Setup with its own "
-                   "silent switches: no wizard or installer windows; the installer choices start at the "
-                   "script's defaults, and the files go to C:\\Games\\<prefix> inside the prefix. "
-                   "The installer still unpacks its own files. Afterwards gitfurl reads the log "
-                   "Setup wrote. A setup script can still show its own windows or ignore the "
-                   "switches. Refused for installers that are not Inno Setup.")
+UNATTENDED_NOTE = "Inno Setup only: Setup runs without its windows and takes the answers chosen here."
 
 
 def unattended_for(installer, prefix: str, enabled: bool, now=None, choices=None):
@@ -278,6 +268,9 @@ KEEP_BAD_CRC_NOTE = ("Off by default, for this installer only. A file whose CRC-
                      "you trust. Sizes must still match; nothing is overwritten.")
 
 
+ask_approval = approval.ask  # module level, so a test driver can answer it
+
+
 def crc_switches_reset(previous, current) -> bool:
     """True when the CRC switches must go back to off: another installer was chosen. They
     apply to one installer's run only and are never remembered."""
@@ -297,10 +290,7 @@ SETUP_ENTRIES_NOTE = ("Off by default. After a complete unpack, gitfurl also wri
                       "each skipped entry. On the Wine/Proton route Setup writes its own.")
 
 DEST_TITLE = "Destination (native route)"
-DEST_NOTE = ("The new folder gitfurl unpacks into, on the prefix's drive C: (default "
-             "C:\\Games\\<prefix>). Browse picks the folder it goes in; the last part stays "
-             "(the prefix name by default). It must not exist yet. Reset when another installer "
-             "or prefix is chosen; never remembered.")
+DEST_NOTE = "A new folder on the prefix's drive C: (default C:\\Games\\<prefix>)."
 DEST_NO_BROWSE = ("Browse is off: the prefix does not exist yet (it is created first). Type "
                   "the Windows path instead (default C:\\Games\\<prefix>); it is checked again "
                   "once the prefix exists.")
@@ -589,6 +579,28 @@ def native_end_text(outcome, cleanup_line: str | None, notes) -> tuple[str, str]
     logs = (f"\nEvent log: {res.events_path}" if res.events_path else "") + \
         f"\nLocal log: {res.log_path} (may contain your user name and paths)"
     return f"{head}\n{body}{clean}{tail}{logs}", colour
+
+
+def open_folder(path) -> str | None:
+    """Show a folder in the desktop's file manager: xdg-open with an argument list (no shell),
+    in its own session, never waited for or stopped. Returns why it was not opened, or None."""
+    import subprocess
+
+    folder = Path(path)
+    if folder.is_symlink() or not folder.is_dir():
+        return f"The folder is not there (any more): {folder}"
+    # Always absolute, so a folder name starting with '-' is never read as an option.
+    folder = Path(os.path.abspath(folder))
+    tool = shutil.which("xdg-open")
+    if tool is None:
+        return f"xdg-open was not found. The folder is: {folder}"
+    try:
+        subprocess.Popen([tool, str(folder)], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+    except OSError as exc:
+        return f"The folder could not be opened ({exc.strerror or exc}): {folder}"
+    return None
 
 
 def split_result(text: str) -> tuple[str, str]:
@@ -885,6 +897,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     unattended_var = tk.BooleanVar(value=False)
     addons_var = tk.BooleanVar(value=False)  # Wine's Mono and Gecko dialogs: off
     setup_var = tk.BooleanVar(value=False)  # "Run Setup instead": off, so the route is automatic
+    setup_for = {"installer": None}  # the installer the Setup choices buttons turned it on for
     link_var = tk.BooleanVar(value=False)  # link the archives under the expected names: off
     bad_index_crc_var = tk.BooleanVar(value=False)  # this installer only; never remembered
     keep_bad_crc_var = tk.BooleanVar(value=False)  # this installer only; never remembered
@@ -1039,11 +1052,8 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     content = tk.Frame(root, bg=w.BG)
     content.pack(side="left", fill="both", expand=True)
 
-    from gitfurl.pamphlet import Pamphlet
-
     canvases: dict[str, tk.Canvas] = {}
     inners: dict[str, tk.Frame] = {}
-    pamphlet = None
 
     # The wheel glides the page: each notch adds WHEEL_STEP pixels to a distance still to
     # travel, and every GLIDE_MS the page moves part of what is left, so the motion eases
@@ -1125,21 +1135,14 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     root.bind_all("<FocusIn>", reveal, add="+")
 
     def scroll_page(name):
-        """A scrolling page; guided details can occupy the right leaf of a spread."""
-        nonlocal pamphlet
+        """A scrolling page. The details page keeps its action bar below the scrolling part."""
         outer = tk.Frame(content, bg=w.BG)
         content_row = 1 if name == "details" else 0
         outer.grid_rowconfigure(content_row, weight=1)
         outer.grid_columnconfigure(0, weight=1)
         surface = theme.PAPER if name == "details" else w.BG
-        if name == "details":
-            pamphlet = Pamphlet(outer, F(T["title"], True), F(T["body"]))
-        host = pamphlet.right if name == "details" else outer
-        cv = tk.Canvas(host, bg=surface, highlightthickness=0, bd=0, yscrollincrement=1)
-        if name == "details":
-            cv.pack(fill="both", expand=True)
-        else:
-            cv.grid(row=content_row, column=0, sticky="nsew")
+        cv = tk.Canvas(outer, bg=surface, highlightthickness=0, bd=0, yscrollincrement=1)
+        cv.grid(row=content_row, column=0, sticky="nsew")
         inner = tk.Frame(cv, bg=surface)
         win = cv.create_window(0, 0, window=inner, anchor="nw")
         cv.bind("<Configure>", lambda e: cv.itemconfigure(win, width=e.width))
@@ -1153,8 +1156,6 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     def show(name):
         if busy["on"] and nav_state["page"] == "details" and name != "details":
             return
-        if name != "details" and pamphlet is not None:
-            pamphlet.cancel()
         nav_state["page"] = name
         for page in pages.values():
             page.pack_forget()
@@ -1224,9 +1225,6 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         if busy["on"]:
             return
         prefix_var.set(name)
-        if manual.guided:
-            manual.page = 0
-            manual.display()
         show("details")
 
     def move_card(delta):
@@ -1330,10 +1328,82 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                            font=F(T["body"]), justify="left")
     autowrap(status_body, status_slot)
 
+    # What happened: the end of a run in three plain lines, with Open folder and Details. The
+    # result text above (head and body) then moves into Details.
+    what = {"summary": None, "for": None}
+    what_frame = tk.Frame(status_slot, bg=theme.PAPER)
+    what_head = tk.Label(what_frame, bg=theme.PAPER, fg=theme.PAPER_OK, font=F(T["lead"], True),
+                         justify="left", anchor="w")
+    what_head.pack(anchor="w", pady=(SP["sm"], 0))
+    autowrap(what_head, what_frame)
+    what_body = tk.Label(what_frame, bg=theme.PAPER, fg=theme.PAPER_TEXT, font=F(T["body"]),
+                         justify="left", anchor="w")
+    what_body.pack(anchor="w", pady=(SP["xs"], 0))
+    autowrap(what_body, what_frame)
+    what_buttons = tk.Frame(what_frame, bg=theme.PAPER)
+    what_buttons.pack(anchor="w", pady=(SP["sm"], 0))
+    for text, command in (("Open folder", lambda: what_open_folder()),
+                          ("Details", lambda: what_details())):
+        w.PillButton(what_buttons, text, command, "plain", F(T["caption"]), outer=theme.PAPER,
+                     pad=(SP["md"], 5)).pack(side="left", padx=(0, SP["sm"]))
+
+    def show_what(result):
+        """Show a summary.WhatHappened for the current result text, or hide the panel."""
+        what["summary"], what["for"] = result, status_var.get() if result else None
+        if result is None:
+            what_frame.pack_forget()
+        else:
+            what_head.configure(text=result.outcome, fg={
+                whatmod.OK: theme.PAPER_OK, whatmod.WARN: theme.PAPER_WARNING}.get(
+                    result.tone, theme.PAPER_ERROR))
+            what_body.configure(text="\n".join(result.lines()[1:]))
+            what_frame.pack(fill="x")
+        show_status()
+
+    def what_open_folder():
+        result = what["summary"]
+        problem = (open_folder(result.folder) if result is not None and result.folder
+                   else "This run has no folder to show.")
+        if problem:
+            messagebox.showinfo("Open folder", problem)
+
+    def what_details():
+        """The result's details: the full result text, the inventory and the timeline."""
+        result = what["summary"]
+        tl = tl_state["tl"]
+        parts = ["\n".join(result.lines()) if result else "", "Result",
+                 status_var.get().strip(), "Inventory",
+                 "\n".join(f"  {line}" for line in (result.inventory if result else [])),
+                 "Timeline", tl.text() if tl is not None else "(no timeline for this run)"]
+        win = tk.Toplevel(root)
+        win.title("What happened: details")
+        win.configure(bg=w.BG)
+        win.geometry("860x560")
+        top_row = tk.Frame(win, bg=w.BG)
+        top_row.pack(fill="x", padx=SP["lg"], pady=(SP["lg"], 0))
+        label(top_row, "What happened", T["lead"], True).pack(side="left")
+        w.PillButton(top_row, "Run log", lambda: open_log(), "plain", F(T["caption"]),
+                     pad=(SP["md"], 4)).pack(side="right")
+        frame = tk.Frame(win, bg=w.BG)
+        frame.pack(fill="both", expand=True, padx=SP["lg"], pady=SP["lg"])
+        box = text_box(frame, 24)
+        scroll = tk.Scrollbar(frame, orient="vertical", command=box.yview)
+        box.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")
+        box.pack(side="left", fill="both", expand=True)
+        set_text(box, "\n\n".join(parts))
+        what["details"] = (win, box)
+        return win
+
     def show_status(*_):  # no empty gap while there is nothing to say
         head, body = split_result(status_var.get())
         head_var.set(head)
         body_var.set(body)
+        if what["summary"] is not None and what["for"] != status_var.get():
+            what["summary"] = what["for"] = None  # a newer status replaces the summary
+            what_frame.pack_forget()
+        if what["summary"] is not None:  # the result text is in Details
+            head = body = ""
         if head:
             status_label.pack(anchor="w", pady=(SP["sm"], 0))
         else:
@@ -1345,38 +1415,8 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
 
     status_var.trace_add("write", show_status)
 
-    from gitfurl.manual import STEPS, ManualPages, can_advance, may_run
-    from gitfurl.page_turn import PageTurn
     from gitfurl.assembly_art import APP_MILESTONES, draw_canvas
 
-    manual_header = tk.Frame(pages["details"], bg=theme.PAPER, padx=12, pady=8)
-    manual_header.grid(row=0, column=0, sticky="ew", padx=SP["md"], pady=(SP["sm"], 0))
-    manual_text = tk.StringVar(value="Installation instructions")
-    manual_label = tk.Label(manual_header, textvariable=manual_text, bg=theme.PAPER,
-                            fg=theme.PAPER_TEXT, font=F(T["lead"], True), justify="left")
-    manual_label.pack(fill="x")
-    autowrap(manual_label, manual_header)
-    step_strip = tk.Frame(manual_header, bg=theme.PAPER)
-    step_labels = []
-    for i in range(len(STEPS)):
-        chip = w.StepMarker(step_strip, i + 1, F(T["caption"], True),
-                            number_font=F(T["caption"], step=True))
-        chip.grid(row=0, column=i, sticky="ew", padx=2)
-        step_strip.grid_columnconfigure(i, weight=1, uniform="step")
-        step_labels.append(chip)
-    manual_controls = tk.Frame(manual_header, bg=w.BG)
-    manual_controls.pack(fill="x", pady=(6, 0))
-    manual_toggle = w.PillButton(manual_controls, "Guided pages", lambda: toggle_manual(),
-                                 "plain", F(T["body"]), outer=w.BG)
-    manual_toggle.pack(side="left")
-    previous_step = w.PillButton(manual_controls, "Previous", lambda: move_manual(-1),
-                                 "plain", F(T["body"]), outer=w.BG)
-    next_step = w.PillButton(manual_controls, "Next", lambda: move_manual(1),
-                             "accent", F(T["body"]), outer=w.BG)
-    manual_art = tk.Canvas(det, bg=theme.WORKSHOP_STAGE, height=156, highlightthickness=0)
-    manual_art.pack(fill="x")
-    manual_art.bind("<Configure>", lambda _e: draw_manual_art())
-    manual_start = len(det.pack_slaves())
 
     heading(det, "Installer")
     c = paper_card(det)
@@ -1421,13 +1461,13 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
 
         return build
 
-    installer_group = det.pack_slaves()[manual_start:]
-    section_start = len(det.pack_slaves())
     # Put installer choices next to the selected file, before the other options.
     from gitfurl.choices_panel import ChoicesPanel
     from gitfurl.setup_choices import window_mode
 
     def choose_setup_mode(silent):
+        # "Run Setup instead" from these buttons applies to this installer only (see refresh_plan)
+        setup_for["installer"] = installer_var.get().strip()
         setup_var.set(True)
         unattended_var.set(silent)
         refresh_plan()
@@ -1442,8 +1482,6 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                                  on_wizard=lambda: choose_setup_mode(False))
     choices_panel.frame.pack(fill="x")
 
-    choices_group = det.pack_slaves()[section_start:]
-    section_start = len(det.pack_slaves())
     heading(det, "Options  (all off except creating the prefix and the memory limit)")
     c = paper_card(det)
     c.pack(fill="x")
@@ -1493,8 +1531,12 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         return memory_switch["w"]
 
     row(c, MEMORY_TITLE, MEMORY_NOTE, memory_widget)
+    def setup_switched():
+        setup_for["installer"] = None  # set by hand: kept for the next installer
+        refresh_plan()
+
     row(c, SETUP_INSTEAD_TITLE, SETUP_INSTEAD_NOTE,
-        lambda p: w.Switch(p, setup_var, command=lambda: refresh_plan()))
+        lambda p: w.Switch(p, setup_var, command=setup_switched))
     row(c, UNATTENDED_TITLE, UNATTENDED_NOTE,
         lambda p: w.Switch(p, unattended_var, command=lambda: refresh_plan()))
     row(c, "Runtime", "wine (default), or proton through umu-run. gitfurl itself downloads nothing, "
@@ -1556,7 +1598,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
 
     advanced_panel = paper_card(det)
     advanced_panel.pack(fill="x", pady=(SP["md"], 0))
-    advanced_open = {"on": not view["prefs"].guided}
+    advanced_open = {"on": False}  # collapsed in every mode; active choices keep it open
     advanced_summary = tk.StringVar()
     advanced_button = w.PillButton(advanced_panel.body, "Advanced options",
                                    lambda: toggle_advanced(), "plain", F(T["body"]),
@@ -1629,8 +1671,6 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     cleanup_var.trace_add("write", refresh_advanced)
     refresh_advanced()
 
-    options_group = det.pack_slaves()[section_start:]
-    section_start = len(det.pack_slaves())
     heading(det, "Plan  (nothing runs until you approve)")
     c = paper_card(det)
     c.pack(fill="x")
@@ -1639,8 +1679,6 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                        highlightbackground=theme.PAPER_BORDER)
     plan_box.pack(fill="x")
 
-    plan_group = det.pack_slaves()[section_start:]
-    section_start = len(det.pack_slaves())
     heading(det, "Progress")
     c = paper_card(det)
     c.pack(fill="x")
@@ -2076,109 +2114,10 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                          F(T["caption"]), outer=w.PANEL, pad=(SP["md"], 4))
         b.pack(side="right", padx=(SP["sm"], 0))
         tl_state["buttons"][name] = b
-    progress_group = det.pack_slaves()[section_start:]
     warn_label = tk.Label(det, text=WARNING, bg=theme.PAPER, fg=theme.PAPER_WARNING, font=F(T["caption"]),
                           justify="left")
     warn_label.pack(anchor="w", pady=(SP["lg"], 0))
     autowrap(warn_label, det)
-    manual = ManualPages(
-        (installer_group, options_group, choices_group, plan_group, progress_group),
-        canvases["details"], warn_label)
-    page_turn = PageTurn(pamphlet.book)
-
-    manual_checks = {"rows": []}
-
-    def manual_space_ok():
-        return all(ok for key, ok, _text in manual_checks["rows"]
-                   if key in ("root", "prefix", "runtime"))
-
-    def draw_manual_art():
-        if manual.guided and manual.page < 4 and not pamphlet.wide:
-            draw_canvas(manual_art, APP_MILESTONES[manual.page])
-
-    def refresh_manual():
-        locked = busy["on"] or page_turn.running
-        manual_toggle.state(["disabled"] if locked else ["!disabled"])
-        if manual.guided:
-            title, note = STEPS[manual.page]
-            manual_text.set(f"{manual.page + 1} / {len(STEPS)} — {title}\n{note}")
-            for i, chip in enumerate(step_labels):
-                chip.set_phase("current" if i == manual.page else
-                               "complete" if i < manual.page else "upcoming")
-            pamphlet.set_page(title, note, APP_MILESTONES[manual.page]
-                              if manual.page < 4 else None)
-            if manual.page < 4 and not pamphlet.wide:
-                if not manual_art.winfo_manager():
-                    visible = manual.groups[manual.page][0][0]
-                    manual_art.pack(fill="x", before=visible)
-                draw_manual_art()
-            else:
-                manual_art.pack_forget()
-            previous_step.state(["disabled"] if locked or not manual.page else ["!disabled"])
-            allowed = can_advance(manual.page, not installer_problem(installer_var.get()),
-                                  locked, space_ok=manual_space_ok())
-            next_step.state(["!disabled"] if allowed else ["disabled"])
-            if manual.page < 3:
-                if not next_step.winfo_manager():
-                    next_step.pack(side="right")
-            else:
-                next_step.pack_forget()
-        else:
-            manual_art.pack_forget()
-            manual_text.set("Installation workspace — all controls")
-
-    def apply_manual_mode():
-        manual.page = 0
-        pamphlet.set_enabled(manual.guided)
-        manual_toggle.text = "Show all controls" if manual.guided else "Guided pages"
-        manual_toggle.refit()
-        if manual.guided:
-            step_strip.pack(fill="x", before=manual_controls, pady=(5, 0))
-            previous_step.pack(side="left", padx=8)
-            next_step.pack(side="right")
-        else:
-            step_strip.pack_forget()
-            previous_step.pack_forget()
-            next_step.pack_forget()
-        advanced_open["on"] = not manual.guided
-        refresh_advanced()
-        manual.display()
-
-    def toggle_manual():
-        if busy["on"] or page_turn.running:
-            return
-        manual.guided = not manual.guided
-        apply_manual_mode()
-        set_view(guided=manual.guided)
-        refresh_plan()
-
-    def can_turn(direction):
-        if not manual.guided or busy["on"]:
-            return False
-        if direction < 0:
-            return manual.page > 0
-        return can_advance(manual.page, not installer_problem(installer_var.get()),
-                           busy["on"], space_ok=manual_space_ok())
-
-    def turn_titles(direction):
-        target = max(0, min(len(STEPS) - 1, manual.page + direction))
-        return STEPS[manual.page][0], STEPS[target][0]
-
-    def move_manual(direction, *, start=0.0):
-        if page_turn.running:
-            return
-        front, back = turn_titles(direction)
-        if manual.move(direction, installer_ok=not installer_problem(installer_var.get()),
-                       busy=busy["on"], space_ok=manual_space_ok()):
-            page_turn.play(direction, view["prefs"].reduced_motion, refresh_plan,
-                           spread=pamphlet.wide, start=start, front=front, back=back)
-            refresh_plan()
-
-    pamphlet.on_layout = lambda: refresh_plan()
-    pamphlet.bind_navigation(page_turn, can_turn, move_manual,
-                             lambda: view["prefs"].reduced_motion, turn_titles,
-                             lambda: refresh_plan())
-
     # The action bar stays on screen whatever the scroll position. It is built last so that
     # Tab reaches it after the options, which is also where it is on screen.
     action = tk.Frame(pages["details"], bg=SIDE)
@@ -2227,9 +2166,6 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     def set_view(**changes):
         old = view["prefs"]
         new = view["prefs"] = replace(old, **changes)
-        if new.reduced_motion and page_turn.running:
-            pamphlet.cancel()
-            refresh_plan()
         if new.text_size != old.text_size:
             for (size, _bold, _mono, _step), font in fonts.items():
                 font.configure(size=round(size * new.scale))
@@ -2261,6 +2197,20 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         "Where it opens is up to your desktop.",
         lambda p: w.Switch(p, remember_var,
                            command=lambda: set_view(remember_size=remember_var.get())))
+    from gitfurl.i18n import LANGUAGES, tr
+
+    language_var = tk.StringVar(value=LANGUAGES.get(view["prefs"].language, "English"))
+    by_name = {name: code for code, name in LANGUAGES.items()}
+
+    def pick_language():
+        code = by_name[language_var.get()]
+        set_view(language=code)
+        language_note.configure(text=tr(code, "language_note"))
+
+    language_row = row(c, tr("en", "language"), tr(view["prefs"].language, "language_note"),
+                       segmented_for(language_var, list(LANGUAGES.values()),
+                                     after=pick_language))
+    language_note = language_row.winfo_children()[-1].winfo_children()[-1]  # the row's note
     label(st, f"View settings are kept in {short_path(viewprefs.prefs_path())} ("
           "written when you change one).", T["caption"], False, w.MUTED).pack(
         anchor="w", pady=(SP["sm"], 0))
@@ -2311,11 +2261,8 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         set_text(box, body)
 
     def choose_installer():
-        if busy["on"] or page_turn.running:
+        if busy["on"]:
             return
-        if manual.guided:
-            manual.page = 0
-            manual.display()
         show("details")
         browse()
 
@@ -2344,28 +2291,11 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                               command=lambda: set_view(reduced_motion=motion_var.get()))
     view_menu.add_checkbutton(label="Remember window size", variable=remember_var,
                               command=lambda: set_view(remember_size=remember_var.get()))
-    from gitfurl.tutorial import show_guide
-
-    guide = {"window": None}
-
-    def open_guide():
-        if busy["on"]:
-            return
-        existing = guide["window"]
-        if existing is not None and existing.winfo_exists():
-            existing.lift()
-            return
-        guide["window"] = show_guide(
-            root, view["prefs"].language,
-            lambda language: set_view(language=language, tutorial_seen=True),
-            scale=view["prefs"].scale)
-
     help_menu = tk.Menu(menubar, **menu_style)
     help_menu.add_command(label="Keys", accelerator="F1", command=lambda: show_text(
         "Keys", key_help_text(os.environ.get("XDG_CURRENT_DESKTOP", ""))))
     help_menu.add_command(label="About gitfurl", command=lambda: show_text(
         "About gitfurl", about_text(__version__)))
-    help_menu.add_command(label="Getting started / Language...", command=open_guide)
     for title, sub in (("File", file_menu), ("View", view_menu), ("Help", help_menu)):
         menubar.add_cascade(label=title, menu=sub)
     root.configure(menu=menubar)
@@ -2447,6 +2377,9 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             bad_index_crc_var.set(False)
             keep_bad_crc_var.set(False)
         crc_for["installer"] = now
+        if crc_switches_reset(setup_for["installer"], now):  # the choices buttons' Setup route
+            setup_for["installer"] = None
+            setup_var.set(False)
         name = selected_prefix()
         if dest_for["key"] != (now.strip(), name):  # another installer or prefix: the default
             dest_for["key"] = (now.strip(), name)
@@ -2521,6 +2454,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             (routed.route == "native" and not exists and create_var.get())
             or (routed.route == "wine" and runtime == "wine")
         )
+        set_banners(needed=routed is None or needs_wine)
         if needs_wine and preview_error is None:
             packages = dependency_previews(report_cache["tools"], only={"wine"})
             if packages:
@@ -2539,7 +2473,6 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             msg.configure(text=line, fg=theme.PAPER_TEXT if ok else theme.PAPER_ERROR)
             if not frame.winfo_manager():
                 frame.pack(fill="x", pady=2)
-        manual_checks["rows"] = rows
         reason = run_reason(rows, busy["on"])
         c_reason = create_reason(prefix_error, exists, busy["on"], running_as_root())
         reason_label.configure(fg=w.MUTED if finished_here else w.AMBER)
@@ -2550,31 +2483,15 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             reason_var.set(DONE_REASON)
         else:
             reason_var.set("\n".join(r for r in (reason, c_reason) if r))
-        if (page_turn.running or not may_run(manual.page, manual.guided)) and not busy["on"]:
-            if not reason:
-                reason = "Review your instructions before running the installer."
-                reason_var.set(reason)
         run_btn.state(["disabled"] if reason else ["!disabled"])
-        refresh_manual()
-        if manual.guided:
-            show_create = manual.page == 1 and not busy["on"]
-            show_run = manual.page == 3 and not busy["on"]
-        else:
-            show_create = show_run = True
-        for control, visible in ((create_btn, show_create), (run_btn, show_run)):
-            if not visible:
-                control.pack_forget()
-            elif not control.winfo_manager():
-                control.pack(side="left", padx=(0, SP["sm"]))
-        create_btn.state(["disabled"] if c_reason or page_turn.running else ["!disabled"])
+        create_btn.state(["disabled"] if c_reason else ["!disabled"])
         timeline_preview()
 
     def start_busy(message, kind):
         busy["on"] = True
+        show_what(None)
         run["kind"], run["stopping"] = kind, False
         if kind in ("native", "install", "prefix"):
-            pamphlet.cancel()
-            manual.start()
             build_progress.set("working")
             if kind == "native":
                 if not bar.winfo_manager():
@@ -2661,9 +2578,20 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
 
         root.after(200, wait)
 
-    def set_banners(wine_missing: bool):
+    banner_state = {"missing": False, "needed": True}
+
+    def set_banners(wine_missing: bool | None = None, needed: bool | None = None):
+        """The Wine-missing banner: shown when Wine is missing and the current route needs it
+        (or the route is not known yet). Each argument left as None keeps its last value."""
+        if wine_missing is not None:
+            banner_state["missing"] = wine_missing
+        if needed is not None:
+            banner_state["needed"] = needed
+        show = banner_state["missing"] and banner_state["needed"]
         for slot, card in banners:
-            if wine_missing:
+            if show and card.winfo_manager():
+                continue
+            if show:
                 card.pack(fill="x", pady=card.pady)
             else:
                 card.pack_forget()
@@ -2707,7 +2635,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         refresh_footer()
 
     def create_clicked():
-        if busy["on"] or page_turn.running:
+        if busy["on"]:
             return
         if running_as_root():
             messagebox.showerror("Not as root", f"{ROOT_MESSAGE} Nothing was changed.")
@@ -2755,7 +2683,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         poll("prefix")
 
     def run_clicked():
-        if busy["on"] or page_turn.running or not may_run(manual.page, manual.guided):
+        if busy["on"]:
             return
         if running_as_root():
             messagebox.showerror("Not as root", f"{ROOT_MESSAGE} Nothing was run.")
@@ -2850,8 +2778,11 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                       "(you are then asked a second time whether to run it anyway); a scan error "
                       "always stops it and is never overridden, also when a signature matched "
                       "in a scan that had an error.")
-        if not messagebox.askyesno("Run this installer?", f"{text}{extra}\n\n{WARNING}",
-                                   icon="warning", default="no"):
+        summary = approval.wine_summary(
+            Path(installer_var.get().strip()).name, runtime_var.get(), selected_prefix(), missing,
+            plan.unattended is not None, scan_plan is not None, cleanup_var.get() != "none")
+        if not ask_approval(root, "Run this installer?", summary, f"{text}{extra}\n\n{WARNING}",
+                            "Run installer"):
             return
         pending["cleanup"] = clean
         cleanup_var.set("none")  # one run at a time; choose again for the next
@@ -2864,7 +2795,8 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         start_busy(message, "install")
         create, track = create_var.get(), changes_var.get() or find_var.get()
         ctx = {"prefix": selected_prefix_path(), "changes": changes_var.get(), "find": find_var.get(),
-               "portable": plan.portable, "staging": staging}
+               "portable": plan.portable, "staging": staging,
+               "target": plan.unattended.target if plan.unattended is not None else None}
         bar.set(0)
         progress_var.set("Waiting for the installer to start reading its files...")
         control = RunControl()
@@ -2906,8 +2838,10 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         text = native_plan_text(plan, det, memory_lines=mem_lines,
                                 preflight=measure(installer, xplan.prefix).describe(),
                                 wine_addons=addons_var.get())
-        if not messagebox.askyesno("Unpack this installer?", text, icon="warning",
-                                   default="no"):
+        summary = approval.native_summary(installer.name, xplan.target, xplan.prefix_name,
+                                          plan.create_prefix, scan_plan is not None,
+                                          cleanup_var.get() != "none")
+        if not ask_approval(root, "Unpack this installer?", summary, text, "Unpack"):
             return
         pending["cleanup"] = clean
         cleanup_var.set("none")  # one run at a time; choose again for the next
@@ -2985,9 +2919,27 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         status_var.set(text)
         status_label.configure(fg={"ok": theme.PAPER_OK, "warn": theme.PAPER_WARNING}.get(
             colour, theme.PAPER_ERROR))
+        xplan = pending["native"][0].extract
+        res = value.result
+        show_what(whatmod.native(
+            res.status if res is not None else value.status,
+            res.result if res is not None else None, xplan.target, xplan.prefix_name,
+            run_entries(), window_words(value.message or "")))
         refresh_list()
         refresh_plan()  # the checklist now shows the unpack as done, not as a problem
         return True
+
+    def run_entries():
+        tl = tl_state["tl"]
+        return tl.entries() if tl is not None else []
+
+    def wine_summary(value, ctx, cancelled=False):
+        prefix = Path(ctx["prefix"]) if ctx else selected_prefix_path()
+        unattended = getattr(value, "unattended", None)
+        folder = (unattended.folder if unattended is not None and unattended.folder_exists
+                  else prefix / "drive_c")
+        return whatmod.wine(value, prefix.name, cancelled, ctx.get("target") if ctx else None,
+                            folder, getattr(value, "changes", None), run_entries())
 
     def note_received(message):
         """A run note (scan result, memory limit change, stall advisory): shown on the
@@ -3145,6 +3097,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                            f"{facts + chr(10) if facts else ''}Cleanup skipped. "
                            f"Local log: {log} (may contain your user name and paths)")
             status_label.configure(fg=theme.paper_ink(w.AMBER))
+            show_what(wine_summary(value, ctx, cancelled=True))
             pending["cleanup"] = None
             return
         if state == "error" and isinstance(value, scanmod.ScanBlocked):
@@ -3196,6 +3149,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             status_var.set(f"Installer exited with status {status}{note}{extra}\n"
                            f"Local log: {log} (may contain your user name and paths)")
             status_label.configure(fg=theme.paper_ink(w.CYAN if status == 0 else w.AMBER))
+            show_what(wine_summary(value, ctx))
             if changes is not None:
                 parts = []
                 if ctx and ctx["changes"]:
@@ -3215,7 +3169,6 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             return
         if view["prefs"].remember_size and root.state() == "normal":
             set_view(size=f"{root.winfo_width()}x{root.winfo_height()}")
-        pamphlet.cancel()
         root.destroy()
 
     def on_exception(exc, val, tb):
@@ -3234,8 +3187,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     changes_var.trace_add("write", refresh_plan)  # a Setup-only option: it changes the route
     proton_var.trace_add("write", refresh_plan)
     dest_var.trace_add("write", lambda *_: None if dest_for["quiet"] else refresh_plan())
-    manual.guided = view["prefs"].guided
-    apply_manual_mode()
+    refresh_advanced()
     refresh_env()
     show(start)
     failed = {"on": False}
@@ -3246,17 +3198,10 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             try:
                 ui = {
                     "root": root,
-                    "manual": manual,
-                    "manual_header": manual_header,
-                    "step_labels": step_labels,
-                    "page_turn": page_turn,
-                    "pamphlet": pamphlet,
                     "build_progress": build_progress,
                     "advanced_card": advanced_card,
                     "advanced_summary": advanced_summary,
                     "toggle_advanced": toggle_advanced,
-                    "toggle_manual": toggle_manual,
-                    "move_manual": move_manual,
                     "show": show,
                     "pages": pages,
                     "nav_items": nav_items,
@@ -3309,6 +3254,9 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                     "body_var": body_var,
                     "view": view,
                     "set_view": set_view,
+                    "language_var": language_var,
+                    "language_note": language_note,
+                    "pick_language": pick_language,
                     "fonts": fonts,
                     "menubar": menubar,
                     "menus": {"file": file_menu, "view": view_menu, "help": help_menu},
@@ -3326,6 +3274,8 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                     "delete_buttons": delete_buttons,
                     "lib_status_var": lib_status_var,
                     "choices_panel": choices_panel,
+                    "what": what,
+                    "what_details": what_details,
                 }
                 driver(root, ui)
             except BaseException:  # noqa: BLE001 - reported on stderr, the exit status says it
@@ -3342,7 +3292,5 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
 
         root.report_callback_exception = driver_error
         root.after(50, drive)
-    if driver is None and not view["prefs"].tutorial_seen:
-        root.after_idle(open_guide)
     root.mainloop()
     return 1 if failed["on"] else 0

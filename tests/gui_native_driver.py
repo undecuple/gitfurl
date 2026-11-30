@@ -30,6 +30,7 @@ activity_displayed = threading.Event()
 
 
 messages: list[str] = []
+summaries: list[str] = []  # the approval's short text, beside the full plan
 
 
 def ask(title, message="", *_a, **_k):
@@ -63,6 +64,8 @@ def scenario(root, ui, name):
         ui["run_clicked"]()
         assert dialogs[-1] == "Unpack this installer?", dialogs
         assert "route: native (chosen by gitfurl)" in messages[-1]
+        assert len(summaries[-1].splitlines()) <= 4, summaries[-1]
+        assert "Setup is not run" in summaries[-1] and 'prefix "default"' in summaries[-1]
         try:
             pump(root, lambda: "native unpack: data block" in texts(), "live activity")
             assert "in NAME-01.bin" in texts() and "archive read:" in texts()
@@ -86,6 +89,7 @@ def scenario(root, ui, name):
         assert [ui["menubar"].entrycget(i, "label") for i in (0, 1, 2)] == [
             "File", "View", "Help"], "menu bar"
         check_timeline(root, ui)
+        check_what_happened(root, ui)
     elif name == "stop":
         answers["Unpack this installer?"] = True
         ui["run_clicked"]()
@@ -100,6 +104,7 @@ def scenario(root, ui, name):
         shown = ui["timeline_box"].get("1.0", "end")
         assert "You pressed Stop" in shown, shown
         assert shown.strip().splitlines()[-1].split("  ", 1)[1].startswith("Stopped."), shown
+        assert ui["what"]["summary"].outcome.startswith("You stopped"), ui["what"]
     elif name == "setup_instead":
         ui["setup_var"].set(True)
         ui["refresh_plan"]()
@@ -127,6 +132,17 @@ def scenario(root, ui, name):
         assert not ui["busy"]["on"] and not started.is_set()
     elif name == "destination":
         check_destination(root, ui, plan_text, texts)
+    elif name == "choices_reset":
+        check_choices_reset(root, ui)
+    elif name == "banner":
+        assert not ui["advanced_card"].winfo_manager(), "Advanced is collapsed by default"
+        ui["set_banners"](True)  # Wine missing: the native route into an existing prefix
+        settle(root)
+        assert not any(card.winfo_manager() for _slot, card in ui["banners"])
+        ui["setup_var"].set(True)  # the Wine route needs it
+        ui["refresh_plan"]()
+        settle(root)
+        assert all(card.winfo_manager() for _slot, card in ui["banners"])
     elif name == "packages":
         command = "apt-get --simulate install wine"
         assert command not in plan_text()
@@ -346,6 +362,54 @@ def check_support_report(root, ui, path):
     shown["win"].destroy()
 
 
+def check_what_happened(root, ui):
+    """The end panel: three plain lines, Open folder and Details (the full result text, the
+    inventory and the timeline, with the careful wording kept)."""
+    got = ui["what"]["summary"]
+    assert got is not None and got.outcome.startswith("The game files are unpacked: 5 files"), got
+    assert got.where == 'They are in Games/default (prefix "default").', got.where
+    assert "drive_c" not in "\n".join(got.lines())
+    panel = [wd for wd in walk(root) if isinstance(wd, tk.Label) and wd.cget("text") ==
+             got.outcome]
+    assert panel and panel[0].winfo_manager(), "the outcome is shown"
+    head = [wd for wd in walk(root) if isinstance(wd, tk.Label) and
+            str(wd.cget("textvariable")) == str(ui["head_var"])]
+    assert head and not head[0].winfo_manager(), "the long result moved into Details"
+    opened = []
+    gui.open_folder = lambda path: opened.append(Path(path)) or None
+    button(root, "Open folder")._click(None)
+    assert opened == [got.folder] and got.folder.name == "default", opened
+    button(root, "Details")._click(None)
+    settle(root)
+    win, box = ui["what"]["details"]
+    text = box.get("1.0", "end")
+    for part in ("Files extracted; nothing was installed.", "Inventory", "Files written: 5 (",
+                 "Timeline", "Route: native"):
+        assert part in text, (part, text[-2000:])
+    win.destroy()
+
+
+def check_choices_reset(root, ui):
+    """The Setup choices buttons turn "Run Setup instead" on for this installer only: a
+    native-capable installer chosen next takes the native route again."""
+    import shutil
+
+    panel = ui["choices_panel"]
+    pump(root, lambda: str(panel.wizard.cget("state")) == "normal", "the wizard button")
+    panel.wizard.invoke()
+    settle(root)
+    assert ui["setup_var"].get()
+    assert "not needed" not in ui["plan_checklist_rows"]()["runtime"][1]
+    first = Path(ui["installer_var"].get())
+    other = first.parent.parent / "NAME other"  # archives named after the folder
+    shutil.copytree(first.parent, other)
+    ui["installer_var"].set(str(other / first.name))
+    settle(root)
+    pump(root, lambda: "not needed" in ui["plan_checklist_rows"]()["runtime"][1],
+         "the native route for the next installer")
+    assert not ui["setup_var"].get()
+
+
 def main() -> int:
     name, installer = sys.argv[1], sys.argv[2]
     if name == "stop":
@@ -361,6 +425,8 @@ def main() -> int:
 
         activity.Activity.begin_block = pause_for_activity
     messagebox.askyesno = ask
+    gui.ask_approval = lambda _root, title, summary, full, *_a: (
+        summaries.append(summary), ask(title, full))[1]
     messagebox.showerror = lambda title, msg, **_k: errors.append(f"{title}: {msg}")
     filedialog.askopenfilename = lambda **_k: installer
     result = {}

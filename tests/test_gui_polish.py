@@ -510,79 +510,28 @@ class WindowPolishTests(unittest.TestCase):
         self.assertIn("Prefix does not exist", r["reason_noprefix"])
         self.assertEqual(r["create_state"], "normal")
 
-    def test_manual_navigation_and_resize(self):
+    def test_single_page_at_a_narrow_size(self):
         r = run_window('''
+            import tkinter as tk
+
             ui["set_view"](reduced_motion=True)
             ui["wine_path"]["value"] = "/fake/wine"
             ui["memory_var"].set(False)
-            ui["toggle_manual"]()
-            settle(root)
-            manual = ui["manual"]
-            result["starts_at_first"] = manual.guided and manual.page == 0
-            ui["move_manual"](1)
-            result["refuses_missing_installer"] = manual.page == 0
-            result["cannot_run_on_first"] = ui["run_btn"]._state == "disabled"
-            result["paper"] = ui["canvases"]["details"].cget("bg") == "#F5EBD9"
-            result["run_hidden"] = not ui["run_btn"].winfo_manager()
             ui["installer_var"].set(os.environ["TEST_INSTALLER"])
-            ui["move_manual"](1)
-            result["space"] = manual.page == 1
-            ui["move_manual"](1)
-            result["choices"] = manual.page == 2
-            ui["move_manual"](-1)
-            result["back"] = manual.page == 1
-            result["kept_installer"] = ui["installer_var"].get() == os.environ["TEST_INSTALLER"]
             root.geometry("900x620")
             settle(root, 40)
-            cv = ui["canvases"]["details"]
-            header, action = ui["manual_header"], ui["action"]
-            result["header_visible"] = header.winfo_viewable() and (
-                header.winfo_rooty() + header.winfo_height() <= cv.winfo_rooty())
+            cv, action = ui["canvases"]["details"], ui["action"]
+            result["paper"] = cv.cget("bg") == "#F5EBD9"
+            result["run_shown"] = bool(ui["run_btn"].winfo_manager())
+            result["create_shown"] = bool(ui["create_btn"].winfo_manager())
             result["action_visible"] = action.winfo_viewable() and (
                 cv.winfo_rooty() + cv.winfo_height() <= action.winfo_rooty())
-            result["no_animation"] = not ui["page_turn"].running
-            ui["toggle_manual"]()
-            settle(root)
-            result["compact"] = not manual.guided
-            finish(root)
-        ''', start="details")
-        self.assertTrue(all(r.values()), r)
-
-    def test_pamphlet_drag_uses_existing_guards(self):
-        r = run_window('''
-            ui["set_view"](reduced_motion=True)
-            ui["wine_path"]["value"] = "/fake/wine"
-            ui["memory_var"].set(False)
-            ui["toggle_manual"]()
-            settle(root)
-            manual = ui["manual"]
-            pamphlet = ui["pamphlet"]
-
-            def drag(direction, fraction):
-                handle = pamphlet.handles[direction]
-                x = handle.winfo_rootx() + 15
-                y = handle.winfo_rooty() + 15
-                leaf = pamphlet.book.winfo_width() / (2 if pamphlet.wide else 1)
-                end = x - round(direction * leaf * fraction)
-                handle.event_generate("<ButtonPress-1>", x=15, y=15, rootx=x, rooty=y)
-                handle.event_generate("<B1-Motion>", x=end - handle.winfo_rootx(),
-                                      y=15, rootx=end, rooty=y)
-                handle.event_generate("<ButtonRelease-1>", x=end - handle.winfo_rootx(),
-                                      y=15, rootx=end, rooty=y)
-                settle(root)
-
-            result["corners_visible"] = pamphlet.corners.winfo_viewable()
-            drag(1, .8)
-            result["missing_installer_blocks_drag"] = manual.page == 0
-            ui["installer_var"].set(os.environ["TEST_INSTALLER"])
-            drag(1, .2)
-            result["short_drag_returns"] = manual.page == 0
-            drag(1, .8)
-            result["full_drag_advances"] = manual.page == 1
-            result["approval_not_granted"] = not ui["run_btn"].winfo_manager()
-            drag(-1, .8)
-            result["back_drag"] = manual.page == 0
-            result["no_animation"] = not ui["page_turn"].running
+            texts = [str(wd.cget("text")) for wd in descendants(root)
+                     if isinstance(wd, tk.Label)]
+            texts += [wd.text for wd in descendants(root) if isinstance(wd, w.PillButton)]
+            result["no_guided_controls"] = not any(
+                t in ("Guided pages", "Show all controls", "Previous", "Next")
+                or "Drag a corner" in t for t in texts)
             result["kept_installer"] = ui["installer_var"].get() == os.environ["TEST_INSTALLER"]
             finish(root)
         ''', start="details")
@@ -603,26 +552,23 @@ class WindowPolishTests(unittest.TestCase):
         ''', start="details")
         self.assertTrue(all(r.values()), r)
 
-    def test_translated_guide_scroll_and_dismissal(self):
+    def test_language_row_in_settings_saves_the_choice(self):
         r = run_window('''
-            from gitfurl.tutorial import show_guide
+            import tkinter as tk
+
+            from gitfurl import viewprefs
             from gitfurl.i18n import tr
 
-            selected = []
-            guide = show_guide(root, "ru", selected.append, scale=1.2)
-            guide.geometry("560x490")
-            settle(root, 30)
-            result["modal"] = guide.grab_current() is guide
-            buttons = [btn for btn in descendants(guide) if isinstance(btn, w.PillButton)]
-            next_btn = next(btn for btn in buttons if btn.text == tr("ru", "next"))
-            result["controls_visible"] = next_btn.winfo_viewable()
-            next_btn._activate()
+            ui["show"]("settings")
             settle(root)
-            result["next_page"] = not selected and guide.winfo_exists()
-            skip = next(btn for btn in buttons if btn.text == tr("ru", "skip"))
-            skip._activate()
+            result["no_guide_window"] = not any(
+                isinstance(wd, tk.Toplevel) for wd in root.winfo_children())
+            result["note_en"] = ui["language_note"].cget("text") == tr("en", "language_note")
+            ui["language_var"].set("Русский")
+            ui["pick_language"]()
             settle(root)
-            result["dismissal"] = selected == ["ru"] and not guide.winfo_exists()
+            result["note_ru"] = ui["language_note"].cget("text") == tr("ru", "language_note")
+            result["saved"] = viewprefs.load().language == "ru"
             finish(root)
         ''')
         self.assertTrue(all(r.values()), r)

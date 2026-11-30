@@ -419,6 +419,8 @@ class CliTests(Base):
         self.assertIn("6 symbolic links in it", out)  # listed before the approval
         self.assertIn("its 6 links were removed", out)
         self.assertIn("installer exited with status 0", out)
+        what = "normally (exit code 0)"  # What happened, before the details
+        self.assertLess(out.index(what), out.index("installer exited with status 0"))
 
     def test_failed_run_removes_the_staging_folder(self):
         code, out, _, _ = self.real_run(lambda argv, **kw: subprocess.CompletedProcess(argv, 2))

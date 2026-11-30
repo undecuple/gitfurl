@@ -1,4 +1,4 @@
-"""The window's view settings: text size, motion, window size and onboarding.
+"""The window's view settings: text size, motion, window size and language.
 
 They live in one small JSON file, $XDG_CONFIG_HOME/gitfurl/view.json (mode 0600), written only
 when the user changes a view setting or closes the window with "Remember window size" on.
@@ -27,8 +27,6 @@ class ViewPrefs:
     size: str = ""  # "WIDTHxHEIGHT" when remember_size is on and the window was closed once
 
     language: str = "en"
-    tutorial_seen: bool = False
-    guided: bool = False
 
     @property
     def scale(self) -> float:
@@ -42,13 +40,14 @@ def prefs_path(env=None) -> Path:
 
 
 def clean(raw) -> ViewPrefs:
-    """A ViewPrefs from whatever the file held; anything unknown or out of range is dropped."""
+    """A ViewPrefs from whatever the file held; anything unknown or out of range is dropped
+    (also keys older versions wrote, such as tutorial_seen and guided)."""
     if not isinstance(raw, dict):
         return ViewPrefs()
     p = ViewPrefs()
     if isinstance(raw.get("text_size"), str) and raw["text_size"] in TEXT_SIZES:
         p = replace(p, text_size=raw["text_size"])
-    for key in ("reduced_motion", "remember_size", "tutorial_seen", "guided"):
+    for key in ("reduced_motion", "remember_size"):
         if isinstance(raw.get(key), bool):
             p = replace(p, **{key: raw[key]})
     language = raw.get("language")

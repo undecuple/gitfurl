@@ -716,14 +716,14 @@ class CliTests(Fixture):
 
 class GuiTests(Fixture):
     def test_option_state(self):
-        from gitfurl.gui import scan_option_state
+        from gitfurl.gui import SCAN_NOTE, scan_option_state
 
         ok, why = scan_option_state(None)
         self.assertFalse(ok)
         self.assertIn("clamscan was not found on PATH", why)
         ok, why = scan_option_state("/usr/bin/clamscan")
         self.assertTrue(ok)
-        self.assertIn("no known signature matched", why)
+        self.assertEqual(why, SCAN_NOTE)
 
     def test_describe_plan_shows_argv_only_when_on(self):
         from gitfurl.gui import describe_plan

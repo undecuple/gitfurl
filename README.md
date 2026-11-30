@@ -70,7 +70,7 @@ In the repository folder: `nix run .` starts the app, `nix build .` builds it, a
 ### Use it
 
 1. Run `gitfurl cli doctor`. It checks what is installed and changes nothing. You need Wine to run Setup or to create a prefix. Proton has its own needs; see the [user guide](docs/user-guide.md).
-2. Start `gitfurl` with no arguments. The first time, a short guide opens (English, Spanish or Russian).
+2. Start `gitfurl` with no arguments. It opens on the Library.
 3. In the Library, create or open a prefix, then choose the installer.
 4. Read the plan, press **Run installer**, and confirm.
 5. Look at the result, the timeline and the log.
@@ -106,7 +106,7 @@ Text size, reduced motion and the window size are under **View** and in **Settin
 Gitfurl itself never goes online: no network requests, no telemetry, no uploads. `install.sh` is separate from the app: when you run it, it downloads the release's program and `SHA256SUMS` from GitHub over HTTPS, and nothing else. Two other things can use the network: umu-run, which downloads its runtime the first time, and the installer itself. Gitfurl never writes to `~/.wine`. It keeps its own files here:
 - Prefixes in `~/.local/share/gitfurl/prefixes/`.
 - Logs in `~/.local/state/gitfurl/logs/`, with each run's timeline beside its log (`.timeline.txt`), and a `.delete.log` when you delete a prefix. Before the setup's registry entries change a prefix's `system.reg` or `user.reg`, a copy of each goes into the log folder. These files are readable only by you; they can hold your user name and local paths, so remove those before sharing one, or share a scrubbed support report instead (`gitfurl cli report PREFIX`, or "Copy support report" in the window), which gitfurl only prints, copies or saves.
-- View settings, the guide's language and the guided-pages choice in `~/.config/gitfurl/view.json`. Installation defaults, only if you save them, in `~/.config/gitfurl/install-defaults.json`.
+- View settings and the language in `~/.config/gitfurl/view.json`. Installation defaults, only if you save them, in `~/.config/gitfurl/install-defaults.json`.
 - With `--link-names` on the Setup route: a staging folder of links in `~/.local/state/gitfurl/staging/`, removed after the run.
 - Menu entries in `~/.local/share/applications/`, only when you ask: `gitfurl-PREFIX-NAME.desktop` files with `--apply-setup-entries`, and `gitfurl.desktop` (with a copy of the icon) from `cli desktop-entry`.
 

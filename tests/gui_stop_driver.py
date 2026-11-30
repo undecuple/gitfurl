@@ -233,6 +233,7 @@ def main() -> int:
         True, "test", "/fake/systemd-run", "/fake/systemctl")
     gui.memory_limit_problem = lambda *_a, **_k: None
     messagebox.askyesno = ask
+    gui.ask_approval = lambda _root, title, _summary, full, *_a: ask(title, full)
     messagebox.showerror = lambda title, msg, **_k: errors.append(f"{title}: {msg}")
     filedialog.askopenfilename = lambda **_k: installer
     result = {}

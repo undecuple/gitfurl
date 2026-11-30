@@ -54,7 +54,7 @@ class ViewPrefsTests(unittest.TestCase):
         stale = self.path.with_name("view.json.tmp")
         stale.write_text("left behind")
         stale.chmod(0o644)
-        prefs = viewprefs.ViewPrefs(language="es", tutorial_seen=True)
+        prefs = viewprefs.ViewPrefs(language="es", reduced_motion=True)
         self.assertIsNone(viewprefs.save(prefs, self.path))
         self.assertEqual(stat.S_IMODE(self.path.stat().st_mode), 0o600)
         self.assertEqual(viewprefs.load(self.path), prefs)

@@ -73,6 +73,12 @@ class GuiNativeTests(unittest.TestCase):
     def test_setup_instead_switch(self):
         self.assertEqual(self.run_scenario("setup_instead"), [])
 
+    def test_choices_buttons_apply_to_one_installer(self):
+        self.assertEqual(self.run_scenario("choices_reset"), [])
+
+    def test_wine_banner_only_when_the_route_needs_wine(self):
+        self.assertEqual(self.run_scenario("banner"), [])
+
     def test_declined(self):
         self.assertEqual(self.run_scenario("declined"), [])
 
