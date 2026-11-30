@@ -1,188 +1,102 @@
-# Gitfurl design system
+# Design
+
+How the window, the guided pages and the project artwork should look and behave. This page also holds the artwork commands and the checks for a release candidate. Translations are in [localization.md](localization.md).
 
 ## Direction
-Gitfurl should feel like a professional interactive brick-building instruction book:
-warm, calm, approachable and precise. Use original brick-inspired artwork, not
-official LEGO artwork or an implication of affiliation. Clarity, accessibility and
-installation safety take precedence over decoration.
+- The window reads like a clear instruction booklet: warm, calm and precise.
+- All artwork is original. It shows an abstract installer console built from simple pieces. It must not copy any toy maker's artwork or suggest an affiliation.
+- Clarity, accessibility and the safety checks come before decoration. Artwork never replaces text or real measurements.
 
-## Palette
+## Colours
+The colours are defined once in `src/gitfurl/theme.py`. Use those names; do not copy hex values into other files.
 
-The approved pamphlet redesign uses the saturated Workshop palette in actual
-controls, not only artwork. Primary actions and the current numbered step use
-yellow (#FACC30), with charcoal labels and a visible boundary. Hover uses
-#FFE06B. Selected options use pale blue (#E4F2F6) with dark blue (#00678F)
-text and outline; the active navigation marker uses #158FC2. Keep existing
-warning, success and error roles separate. The existing brick-built g icon
-retains its original colours. Do not substitute artwork colours for status.
+| Role | Colour | `theme.py` name |
+|---|---|---|
+| Window shell | #222B29 | `CHARCOAL` |
+| Secondary surface | #303C37 | `FOREST_SLATE` |
+| Primary action, current step | #FACC30 | `PRIMARY_ACTION` |
+| Primary action, hover | #FFE06B | `PRIMARY_HOVER` |
+| Selected option (fill, text) | #E4F2F6, #00678F | `WORKSHOP_STAGE`, `SELECTION_INK` |
+| Completed step | #A4D7C2 | `MINT_SAGE` |
+| Text on dark surfaces | #FAF2E5 | `CREAM` |
+| Errors and warnings on dark surfaces | #F3A49A | `CORAL` |
+| Instruction paper | #F5EBD9 | `PAPER` |
+| Paper text, secondary paper text | #37483F, #646C60 | `PAPER_TEXT`, `PAPER_MUTED` |
+| Paper border (decorative) | #D6CBB8 | `PAPER_BORDER` |
 
-Prefer installed Exo 2 for headings and Open Sans for body and controls,
-followed by Noto Sans, Roboto and readable system fallbacks. The application packages original Exo 2, Open Sans and Press Start 2P
-files with their upstream OFL notices and registers them process-locally on
-Linux before Tk starts. Use Press Start 2P only for numbered brick markers,
-not paragraphs or critical instructions. Noto Sans and Roboto are installed
-fallbacks. Never download or install fonts system-wide at runtime. Verify
-font resolution and variable-font weights on the actual release bundle.
+Illustration pieces use the Workshop accents: red #E23839, yellow #FACC30, blue #158FC2, orange #F65A1D, lime #9BC837, on the pale-blue stage #E4F2F6.
 
+Rules:
+- Labels on yellow buttons are charcoal.
+- Status colours (success, warning, error) stay separate from artwork colours. Never show status through artwork colour alone.
+- On light paper, use the paper status colours (`PAPER_OK`, `PAPER_WARNING`, `PAPER_ERROR`).
+- Body text needs a contrast of 4.5:1; focus rings and other meaningful non-text parts need 3:1. `theme.TEXT_PAIRS` lists every pair and the tests check them.
+- The block-built g icon keeps its own colours.
 
-| Role | Colour |
-|---|---|
-| Application shell | #222B29 |
-| Secondary surface | #303C37 |
-| Primary action | #FACC30 |
-| Completed step | #A4D7C2 |
-| Text on dark surfaces | #FAF2E5 |
-| Errors and warnings | #F3A49A |
-| Instruction paper | #F5EBD9 |
-| Paper text | #37483F |
-| Secondary paper text | #646C60 |
-| Paper border | #D6CBB8 |
-| Active step | #FACC30 |
+## Fonts
+- Headings: Exo 2. Body and controls: Open Sans. Then Noto Sans, Roboto and the system's fonts (`theme.py`).
+- Press Start 2P is only for the numbered step markers, never for paragraphs or instructions.
+- The app ships Exo 2, Open Sans and Press Start 2P with their OFL notices (`src/gitfurl/fonts/`). On Linux, `fonts_local.py` registers them for the gitfurl process only, before Tk starts. Nothing is installed system-wide or downloaded.
+- Raw logs use a monospace font.
 
-Use shared tokens in theme.py. Supporting dark borders, hover and disabled fills
-are implementation colours. Charcoal labels on yellow primary buttons are
-mandatory for contrast. Normal text must reach 4.5:1 and meaningful non-text
-indicators 3:1. Paper borders are decorative; do not rely solely on colour.
+## Layout and controls
+- Spacing: 4, 8, 12, 16 and 24 px. Type sizes: 9, 10, 12 and 22 pt (caption, body, lead, title).
+- Text wraps and pages scroll. Avoid fixed widths that cut off translated text. Keep the main actions visible at the smallest window size (900 x 620).
+- Buttons are square, raised blocks with explicit labels. Every control works from the keyboard and shows a visible focus ring. A disabled action says why.
 
-## Typography, layout and controls
-Use a readable system sans-serif with Cyrillic support; monospace for raw logs.
-Reserve block lettering for the wordmark. Keep named-font scaling and the shared
-4/8/12/16/24 px spacing scale. Use the 9/10/12/22 pt caption/body/lead/title
-scale as a starting point. Wrap prose, allow scrolling, and avoid fixed widths
-that truncate translations. Keep primary actions visible at the minimum size.
-Use restrained square beveled brick buttons, small raised studs, explicit labels,
-keyboard-operable controls, visible focus, and reasons for disabled actions.
-Use original isometric illustrations with consistent perspective, upper-left
-lighting, playful accent colours and simple silhouettes. Artwork supplements text.
+## Guided pages
+"Guided pages" is an optional view of the installer page. "Show all controls" returns to the full page. The choice is saved in `view.json`. Both views use the same controls, the same plan and the same approval.
 
-## Instruction pages
-The target workflow is a cream instruction sheet inside the dark shell. Each page
-has a step number, heading, short explanation, relevant controls and stable
-Previous/Next actions.
+The five pages (`src/gitfurl/manual.py`):
+1. **Choose your installer.** You need a chosen installer to go on.
+2. **Prepare your build space.** The prefix and runtime checks must pass to go on. The page explains that a prefix is a separate set of Windows files and settings, not a security sandbox.
+3. **Choose your pieces.** Only the choices the route can honour can be changed. Interactive Setup stays available for scripts gitfurl cannot control.
+4. **Review your instructions.** Only this page offers Run, and Run still opens the normal approval.
+5. **Start building.** Progress, the result and the logs. Stop stays available.
 
-1. Choose your installer: explain user-supplied files; detect format and archives.
-2. Prepare your build space: show destination and defaults; explain a Wine prefix
-   as separate Windows files and settings, not a security sandbox.
-3. Choose your pieces: show only options the chosen route can honour. Preserve
-   interactive Setup for custom scripts that cannot be controlled.
-4. Review your instructions: show route, destination, tasks, network limitations
-   and warnings. Explicit approval remains mandatory.
-5. Start building: measured progress, logs, cancellation and current phase.
-6. Completion or failure: recovery or folder-opening actions. A successful exit
-   is not proof the installed program works.
+Rules:
+- Next never runs an installer. Changed inputs make the old plan invalid.
+- Wide windows (at least 1040 px of workspace, `pamphlet.MIN_SPREAD`) show a two-page spread: illustration and instruction on the left, the live controls on the right, with a fixed centre fold. Narrower windows show one page.
+- To turn a page, drag the lower right corner left, or the lower left corner right. Releasing past 45 % of the page width turns it (`page_turn.DRAG_THRESHOLD`); otherwise it springs back. Dragging, keys and buttons use the same checks, and no gesture approves or starts a run.
+- The turning page is drawn with Tk shapes, not screenshots of controls. Animations use Tk's `after()`. Reduced motion skips them. Nothing delays Stop or hides a warning.
 
-Preserve selections; validate prerequisites; invalidate stale plans when inputs
-change. Next must never execute an installer. Compact and advanced interfaces
-must use the same planning and approval logic.
+## First-run guide
+- On first start, a short guide opens: language, what gitfurl is for, the build space, the installer, the pieces and the review (`tutorial.PAGES`). Help > Getting started / Language opens it again.
+- Languages: English, Español, Русский. Finish or Skip saves the language and that the guide was seen. Closing the window saves nothing.
+- The guide never runs an installer and never downloads anything. It translates the guide only, not the whole window.
 
-## Motion
-Guided pages use a two-leaf spread at widths that leave sufficient room for
-the real installer controls: illustration and instruction on the left, controls
-on the right, a stationary shaded central gutter, and fixed action bars.
-At narrow widths use a readable single-page layout rather than clipping controls.
-The current split threshold is 1040 pixels of workspace. Compact mode remains
-the original single-page controls.
+## Progress illustration
+- `build_progress.py` shows the installer console filling up as gitfurl's own unpack writes measured bytes (`build_progress.PIECES` pieces in all).
+- The last piece and the lit terminal are kept for a run that finished successfully. A stopped or failed run never shows a complete console.
+- When the amount of work is unknown (for example Setup under Wine), no pieces are added. The illustration never invents a percentage.
 
-Drag the lower right corner left to advance and the lower left corner right
-to return. Release after 45% of the leaf width to commit, otherwise snap back.
-The exact same navigation guards apply to dragging, keyboard and buttons;
-no gesture may approve or start an installer. Rotate the paper leaf around
-the fixed hinge in wide mode; draw the paper face and shaded curl with Tk
-vectors, not screenshots of live controls. A drag does not change live
-controls until navigation is validated. Schedule using Tk after(), not blocking
-loops or sleep. Reduced motion skips decorative transitions. Never delay Stop
-or obscure warnings. The current renderer approximates the leaf projection;
-the printed mockup is the visual target, not a claim of physical paper simulation.
+## Artwork
+The app, the README banner, the social preview and the Project Facts pamphlet use one model, defined in `src/gitfurl/assembly_art.py`. Every piece sits on whole grid steps and on full support below it. The layouts are in `tools/manual_layouts.json`. All artwork is generated from Python and fixed data: no randomness, no diffusion-generated images, no external images, no timestamps or machine paths.
 
-## First run and localization
-Start with English, Español and Русский selection. Persist selected language and
-tutorial dismissal locally. Reopen from Help. Explain the purpose, build spaces,
-installer choice, optional tasks, approval, progress and results. Provide Back,
-Next, Skip and Finish; never run installers or download anything in a tutorial.
+    PYTHONPATH=src python tools/make_manual_assets.py              # write the SVG files
+    PYTHONPATH=src python tools/make_manual_assets.py --check      # check the tracked SVG files
+    PYTHONPATH=src python tools/make_manual_assets.py --social-png # render only assets/social-preview.png
+    PYTHONPATH=src python tools/make_manual_assets.py --png        # also the icon PNGs, src/gitfurl/icon.png and the favicon
 
-Use centralized catalogs with stable keys, English fallback and UTF-8. Preserve
-format placeholders and do not translate paths, arguments, internal IDs or raw
-logs. Keep source catalogs reviewable, compare keys and placeholders when
-updating translations, and test longer Spanish and Cyrillic strings. Clearly
-distinguish translated onboarding from full application localization.
+- `tools/make_assets.py` runs the same generator.
+- The SVG files written are `assets/banner.svg`, `assets/social-preview.svg`, `assets/icon.svg` and `docs/project-facts.svg`, plus identical copies named `manual-*`.
+- The PNG exports need resvg 0.50.0. The social PNG is rendered with only the three bundled fonts. `--png` also needs ImageMagick (`magick`) for the favicon. Use `--social-png` when only the cover changed, so the icons stay as they are.
+- CI's `artwork` job checks the SVG files, renders the social PNG twice with a pinned resvg and fails if either render differs from the tracked PNG.
+- The banner plays a fixed build animation; with reduced motion it shows the finished picture.
+- Project Facts is a numbered, two-page pamphlet. Keep every safety statement on it.
+- Browsers may show SVG text in another installed font, even when the SVG bytes match.
+- The GitHub social-preview setting is separate from the tracked PNG and must be changed by hand.
+- Screenshots come from the real app with synthetic data and no private paths. Label mock-ups as mock-ups.
 
-## Progress and errors
-Use actual byte counts and measured throughput where available, elapsed time,
-memory, phase and estimated ETA when supported. Indeterminate progress is
-appropriate for Wine when no reliable total is available. Brick assembly must
-not invent a percentage. Show plain-language failures, preserve diagnostic
-details and offer explicit recovery actions. Never automatically retry, weaken
-checks, modify system settings, or claim a prefix is isolation.
+## Accessibility
+- Keep keyboard navigation, visible focus, contrast, reduced motion, text scaling, resizing and wrapping.
+- Check Spanish and Russian text length in the guide.
+- Tk does not expose widgets to screen readers. Do not claim screen-reader support or tests on a physical desktop that were not run.
+- Avoid clutter, icon-only controls for important actions, fake progress and unexplained jargon.
 
-## Repository branding
-Use the same palette and original brick motifs for README, banner, Project Facts,
-social preview, application icon and release art. Project Facts should look like
-an instruction sheet and retain accurate claims. Keep editable artwork and
-reproducible asset scripts. Screenshots must come from the actual application
-with synthetic data and no private paths; distinguish prototypes from screenshots.
-Generating a social preview does not set the GitHub repository setting.
-
-## Accessibility and acceptance
-Maintain keyboard navigation and visible focus, sufficient contrast, reduced
-motion, text scaling, resizing and wrapping. Test supported window sizes,
-Spanish and Russian expansion, and GUI behavior under Xvfb. Do not claim
-screen-reader or physical-desktop verification without testing. Preserve the CLI,
-approval and safety checks. Prefer a numbered page with one clear primary action
-and a restrained illustration; avoid saturated toy palettes, clutter, icon-only
-critical controls, fake progress, and unexplained technical jargon.
-
-This document specifies the intended direction. A palette change alone does not
-implement the instruction-book workflow, onboarding, animations or new artwork.
-
-## Consistency pass
-
-The installer workspace (guided and all-controls modes) uses the cream sheet,
-with lighter inset control cards. Library, settings, action bars and diagnostic
-logs retain the dark shell. Dark semantic text counterparts are defined in
-`theme.py` for success, warning and error messages on light surfaces. Use the
-same `PillButton` controls and type scale in the tutorial and installer; numbered
-stud markers communicate current, visited and upcoming pages without relying
-on colour alone. On guided pages, Next is the primary action until Review;
-only Review exposes Run, which still opens the existing explicit approval.
-The running page keeps Stop available. A build space must satisfy the existing
-prefix and runtime checklist before advancing. Installer choices that cannot
-be honoured by the route are informational, not editable.
-
-The application uses an abstract installer console, not a house: studded base,
-side rails, runtime and option pieces, and a printed terminal brick. All parts
-occupy integer stud pitches and plate-height layers, with full support below
-each elevated part. Repository branding uses the same validated assembly model. Use shared
-projection, lighting and stud geometry; retain
-the original brick-built g icon. Illustrations supplement, not replace, task
-text or actual run measurements.
-
-## Workshop palette and stages
-
-| Decorative brick | Colour |
-|---|---|
-| red | #E23839 |
-| yellow | #FACC30 |
-| blue | #158FC2 |
-| orange | #F65A1D |
-| lime | #9BC837 |
-
-The original muted palette is retained for the unchanged icon and legacy
-control roles, not assembly illustrations.
-Application diagrams use the saturated Workshop colours on a pale-blue stage.
-The manual shows the baseplate, runtime supports, option pieces, review assembly
-and terminal. Tutorial illustrations are instructional, not run status. Native
-output fills actual model pieces, reserving the last piece and bright terminal
-for a successful run; unknown progress stays indeterminate. Failed or cancelled
-runs never show a completed assembly. Exploded placement diagrams and the
-parts inventory are the next illustration stage.
-
-## Deterministic art and Project Facts
-
-All project artwork uses explicit Python/vector source and fixed layout data,
-not diffusion, randomness or externally hosted art. The app, banner, social
-cover and numbered Project Facts pamphlet share the same stud-grid assembly.
-Verify generated SVG bytes and aliases with the canonical generator's
-`--check` mode. Raster exports require pinned renderer versions and the
-bundled upstream fonts; compare repeated exports before publishing. Preserve
-the original icon and the factual safety statements. Browser text fallback
-can affect rendering even when vector source bytes match.
+## Checks for a release candidate
+- Run Ruff and pytest with the versions CI pins. Run the window tests under Xvfb. Then look at real desktop layouts at 900 x 620 and 1300 x 860, at every text size.
+- Check keyboard navigation, reduced motion, the guide in all three languages, the guided pages, the run approval, Stop, and the final status and log. Use synthetic fixtures, not a real installer.
+- Run `nix flake check` and `nix build .#gitfurl`, and note the architecture.
+- Run the release workflow as a build-only dry run (see [development.md](development.md#release-build-dry-run)). On a fresh configuration, check that the built program opens the language picker. The workflow's own window check only shows that the process stays up for 6 seconds under Xvfb.
+- Compare the tracked artwork with the generator output, and look at the README animation and its reduced-motion picture.
