@@ -1551,7 +1551,10 @@ class StopTests(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertFalse(control.cancelled)
         self.assertEqual(calls, [])
-        self.assertFalse((Path(self.tmp.name) / "server.txt").exists())  # no wineserver -k
+        server = Path(self.tmp.name) / "server.txt"
+        # no wineserver -k; the only call is the wait for the prefix's settings
+        lines = server.read_text().splitlines() if server.exists() else []
+        self.assertEqual([line.split()[0] for line in lines], ["-w"] * len(lines))
         self.assertIn("--- exit status 0", Path(log).read_text())
 
     def test_stop_racing_the_leader_exit_signals_nothing_when_the_group_is_empty(self):
