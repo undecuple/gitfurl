@@ -10,7 +10,7 @@ Last updated 2026-11-30 (UTC). Each row names what was run and when. Window chec
 |---|---|---|---|
 | Python tests | `pytest`, mocks and synthetic fixtures | verified | CI at `da4bf14` on 2026-11-29: Python 3.11 and 3.12, 1,245 passed and 32 skipped on each; with the native module, 1,270 passed and 7 skipped, and 28 Rust tests passed. See [docs/testing.md](testing.md#v160-2026-11-29-utc) |
 | Graphical app | Tk and XWayland | verified on virtual displays | Xvfb tests covered the live log and text sizes (2026-11-28). Menus and shortcuts were checked in nested niri (2026-11-28). A physical desktop was not tested |
-| Guided pages, first-run guide, installation defaults (1.6.0) | the window | implemented | unit tests in CI on 2026-11-29 (`tests/test_manual.py`, `test_page_turn.py`, `test_onboarding.py`, `test_installprefs.py`). Not checked on a real display, and the translations were not reviewed by native speakers in these checks |
+| Language row in Settings > Window, installation defaults | the window | implemented | `tests/test_installprefs.py` passed in CI on 2026-11-29. `tests/test_onboarding.py` was changed for the Language row after 1.6.0 and has run only locally. The guided pages and first-run guide of 1.6.0 were removed. Not checked on a real display, and the translations were not reviewed by native speakers |
 | Bundled fonts and generated artwork (1.6.0) | `fonts_local.py`; `tools/make_manual_assets.py` | verified in CI | `tests/test_fonts_local.py`, `tests/test_manual_assets.py` and CI's `artwork` job (SVG check, two social PNG renders with pinned resvg 0.50.0) passed on 2026-11-29. How the fonts look on a real desktop was not checked |
 | Installer start, Wine | `gitfurl cli install`, in a no-network bubblewrap sandbox | verified: two user-supplied installers started and stayed open 120 s | Wine 11.0; then stopped. No install was completed. The installers are not published (see [docs/testing.md](testing.md)) |
 | Installer start, Proton | `umu-run` with GE-Proton, same sandbox | verified: one installer started and stayed open 120 s | one error line in Proton's output, source not found |
@@ -41,7 +41,7 @@ Last updated 2026-11-30 (UTC). Each row names what was run and when. Window chec
 - Compatibility with any particular installer is unverified.
 - Progress and the "installed program" guess are heuristics. They can be wrong or show nothing for installers that read their files in another way.
 - The window has adjustable text size and works from the keyboard: Tab, Return and Space work on buttons, switches and the sidebar (added 2026-11-16, lightly tested). Screen readers cannot read it: Tk does not expose its widgets to them.
-- The first-run guide is translated; the rest of the window is in English only.
+- Only the Language row's note in Settings is translated; the rest of the window is in English only.
 - Gitfurl refuses to create prefixes or run installers as root.
 - The memory limit is on by default. Without a user systemd manager, or without the memory controller delegated to it, runs are refused until you turn the limit off (`--no-memory-limit`, or the option in the window). Swap is not limited.
 - Proton needs a Proton folder you already have, and umu-run downloads its own runtime on first use if it is missing.

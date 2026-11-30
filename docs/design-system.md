@@ -1,6 +1,6 @@
 # Design
 
-How the window, the guided pages and the project artwork should look and behave. This page also holds the artwork commands and the checks for a release candidate. Translations are in [localization.md](localization.md).
+How the window, the install page and the project artwork should look and behave. This page also holds the artwork commands and the checks for a release candidate. Translations are in [localization.md](localization.md).
 
 ## Direction
 - The window reads like a clear instruction booklet: warm, calm and precise.
@@ -14,10 +14,10 @@ The colours are defined once in `src/gitfurl/theme.py`. Use those names; do not 
 |---|---|---|
 | Window shell | #222B29 | `CHARCOAL` |
 | Secondary surface | #303C37 | `FOREST_SLATE` |
-| Primary action, current step | #FACC30 | `PRIMARY_ACTION` |
+| Primary action | #FACC30 | `PRIMARY_ACTION` |
 | Primary action, hover | #FFE06B | `PRIMARY_HOVER` |
 | Selected option (fill, text) | #E4F2F6, #00678F | `WORKSHOP_STAGE`, `SELECTION_INK` |
-| Completed step | #A4D7C2 | `MINT_SAGE` |
+| Completed step (not used by the window now) | #A4D7C2 | `MINT_SAGE` |
 | Text on dark surfaces | #FAF2E5 | `CREAM` |
 | Errors and warnings on dark surfaces | #F3A49A | `CORAL` |
 | Instruction paper | #F5EBD9 | `PAPER` |
@@ -35,7 +35,7 @@ Rules:
 
 ## Fonts
 - Headings: Exo 2. Body and controls: Open Sans. Then Noto Sans, Roboto and the system's fonts (`theme.py`).
-- Press Start 2P is only for the numbered step markers, never for paragraphs or instructions.
+- Press Start 2P was for the numbered step markers of the guided pages, which are gone; the window no longer uses it. Never use it for paragraphs or instructions.
 - The app ships Exo 2, Open Sans and Press Start 2P with their OFL notices (`src/gitfurl/fonts/`). On Linux, `fonts_local.py` registers them for the gitfurl process only, before Tk starts. Nothing is installed system-wide or downloaded.
 - Raw logs use a monospace font.
 
@@ -44,26 +44,20 @@ Rules:
 - Text wraps and pages scroll. Avoid fixed widths that cut off translated text. Keep the main actions visible at the smallest window size (900 x 620).
 - Buttons are square, raised blocks with explicit labels. Every control works from the keyboard and shows a visible focus ring. A disabled action says why.
 
-## Guided pages
-"Guided pages" is an optional view of the installer page. "Show all controls" returns to the full page. The choice is saved in `view.json`. Both views use the same controls, the same plan and the same approval.
+## Install page
+- The installer page is one page with all its controls. There are no guided pages, page turns or Previous/Next buttons.
+- Show only the choices the route can honour. Interactive Setup stays available for scripts gitfurl cannot control.
+- Changed inputs make the old plan invalid. Run always opens the normal approval.
+- Stop stays available while a run is going.
 
-The five pages (`src/gitfurl/manual.py`):
-1. **Choose your installer.** You need a chosen installer to go on.
-2. **Prepare your build space.** The prefix and runtime checks must pass to go on. The page explains that a prefix is a separate set of Windows files and settings, not a security sandbox.
-3. **Choose your pieces.** Only the choices the route can honour can be changed. Interactive Setup stays available for scripts gitfurl cannot control.
-4. **Review your instructions.** Only this page offers Run, and Run still opens the normal approval.
-5. **Start building.** Progress, the result and the logs. Stop stays available.
+## Motion
+- The only motion is the mouse-wheel glide. Reduce motion turns it off.
+- Nothing delays Stop or hides a warning.
 
-Rules:
-- Next never runs an installer. Changed inputs make the old plan invalid.
-- Wide windows (at least 1040 px of workspace, `pamphlet.MIN_SPREAD`) show a two-page spread: illustration and instruction on the left, the live controls on the right, with a fixed centre fold. Narrower windows show one page.
-- To turn a page, drag the lower right corner left, or the lower left corner right. Releasing past 45 % of the page width turns it (`page_turn.DRAG_THRESHOLD`); otherwise it springs back. Dragging, keys and buttons use the same checks, and no gesture approves or starts a run.
-- The turning page is drawn with Tk shapes, not screenshots of controls. Animations use Tk's `after()`. Reduced motion skips them. Nothing delays Stop or hides a warning.
-
-## First-run guide
-- On first start, a short guide opens: language, what gitfurl is for, the build space, the installer, the pieces and the review (`tutorial.PAGES`). Help > Getting started / Language opens it again.
-- Languages: English, Español, Русский. Finish or Skip saves the language and that the guide was seen. Closing the window saves nothing.
-- The guide never runs an installer and never downloads anything. It translates the guide only, not the whole window.
+## Language
+- Settings > Window has a Language row: English, Español, Русский. The choice is saved in `view.json`.
+- For now it translates only that row's note. The rest of the window is in English. See [localization.md](localization.md).
+- There is no first-run guide. The window opens on the Library.
 
 ## Progress illustration
 - `build_progress.py` shows the installer console filling up as gitfurl's own unpack writes measured bytes (`build_progress.PIECES` pieces in all).
@@ -97,13 +91,13 @@ The README banner, the social preview and the Project Facts sheet are drawn as p
 
 ## Accessibility
 - Keep keyboard navigation, visible focus, contrast, reduced motion, text scaling, resizing and wrapping.
-- Check Spanish and Russian text length in the guide.
+- Check Spanish and Russian text length in the Language row.
 - Tk does not expose widgets to screen readers. Do not claim screen-reader support or tests on a physical desktop that were not run.
 - Avoid clutter, icon-only controls for important actions, fake progress and unexplained jargon.
 
 ## Checks for a release candidate
 - Run Ruff and pytest with the versions CI pins. Run the window tests under Xvfb. Then look at real desktop layouts at 900 x 620 and 1300 x 860, at every text size.
-- Check keyboard navigation, reduced motion, the guide in all three languages, the guided pages, the run approval, Stop, and the final status and log. Use synthetic fixtures, not a real installer.
+- Check keyboard navigation, reduced motion, the Language row in all three languages, the run approval, Stop, and the final status and log. Use synthetic fixtures, not a real installer.
 - Run `nix flake check` and `nix build .#gitfurl`, and note the architecture.
-- Run the release workflow as a build-only dry run (see [development.md](development.md#release-build-dry-run)). On a fresh configuration, check that the built program opens the language picker. The workflow's own window check only shows that the process stays up for 6 seconds under Xvfb.
+- Run the release workflow as a build-only dry run (see [development.md](development.md#release-build-dry-run)). On a fresh configuration, check that the built program opens on the Library with no guide. The workflow's own window check only shows that the process stays up for 6 seconds under Xvfb.
 - Compare the tracked artwork with the generator output, and look at the README animation and its reduced-motion picture.

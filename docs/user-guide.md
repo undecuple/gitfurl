@@ -24,7 +24,7 @@ Running a Windows installer under Wine by hand works, until it does not. Gitfurl
 - **You want a stricter box.** The repository has a bubblewrap wrapper that runs an installer with no network and an empty home folder. It is a manual script, tested on NixOS only, and it opens no window.
 
 ## Screenshots
-These were made on 2026-11-27 from the code after 1.4.0, so they do not show the 1.6.0 colours or the guided pages. They were taken on a virtual display, in a demo home folder (`/home/demo`) with empty example prefixes. No installer, Wine or other program was run: the screenshot script replaced the tool checks, the memory-limit check and the run itself with stand-ins. The "installer" is a small file that only looks like a Windows program.
+These were made on 2026-11-27 from the code after 1.4.0, so they do not show the 1.6.0 colours. They were taken on a virtual display, in a demo home folder (`/home/demo`) with empty example prefixes. No installer, Wine or other program was run: the screenshot script replaced the tool checks, the memory-limit check and the run itself with stand-ins. The "installer" is a small file that only looks like a Windows program.
 
 ![A prefix's page with an installer chosen: the checklist, the installer field and the options, with the memory limit on](screenshot-plan.png)
 
@@ -80,9 +80,9 @@ For a manual download, put the program, `THIRD_PARTY.md`, `BUNDLED.txt` and `SHA
 ## Start the app
 Start `gitfurl` with no arguments (from a source checkout: `PYTHONPATH=src python -m gitfurl`). The window has a sidebar with **Library** and **Settings**.
 
-**First-run guide.** The first time, a short guide opens. It explains prefixes, choosing an installer, the options and the approval, in English, Spanish or Russian. **Finish** or **Skip** saves your language and that you have seen it. Help > Getting started / Language opens it again. The guide never runs anything. The rest of the window is in English.
+Gitfurl opens on the Library. There is no first-run guide.
 
-**Guided pages.** On a prefix's page, **Guided pages** splits the installer page into five steps: choose the installer, prepare the prefix, choose Setup's options, review the plan, and run. **Next** and **Previous** move between them, and so does dragging a page corner. A wide window shows two pages side by side. Next never runs anything: only the review step offers **Run installer**, which still asks for your approval. **Show all controls** returns to the full page. Gitfurl remembers which view you used.
+**The installer page.** A prefix's page is one page with all its controls: the checklist, the installer, Setup's choices, the options, the plan, the progress and the activity. There are no guided pages or page turns. **Run installer** always asks for your approval first.
 
 **Menu entry (optional).** `gitfurl cli desktop-entry` adds gitfurl to your desktop's application menu. It shows the plan first and asks before it changes anything (`--dry-run` only shows it):
 - `~/.local/share/applications/gitfurl.desktop` (or under `$XDG_DATA_HOME`). It starts the window with the built program itself, else the `gitfurl` found on PATH, else `python -m gitfurl` run from the folder that holds gitfurl (so a source checkout works too), by absolute path. The plan shows the exact `Exec` line;
@@ -106,9 +106,9 @@ Keys: **Tab** and **Shift+Tab** move through everything you can use, in the orde
 If Wine is not found, an amber box on the Library and on a prefix's page says so and has a **Check again** button.
 
 ### Menu and view settings
-A menu bar at the top has **File** (Choose installer..., Ctrl+O; New prefix..., Ctrl+N; Delete prefix... (the prefix you have open); Settings, Ctrl+,; Quit, Ctrl+Q), **View** (smaller, normal or larger text, also Ctrl+-, Ctrl+0 and Ctrl+=; Reduce motion; Remember window size) and **Help** (Keys, F1; About gitfurl; Getting started / Language...). The same view settings are in the **Window** card in Settings. Reduce motion makes the page jump at once when you turn the mouse wheel, instead of gliding, and turns off page-turn animations. Remember window size starts gitfurl with the size it had when you closed it; where the window opens is up to your desktop.
+A menu bar at the top has **File** (Choose installer..., Ctrl+O; New prefix..., Ctrl+N; Delete prefix... (the prefix you have open); Settings, Ctrl+,; Quit, Ctrl+Q), **View** (smaller, normal or larger text, also Ctrl+-, Ctrl+0 and Ctrl+=; Reduce motion; Remember window size) and **Help** (Keys, F1; About gitfurl). The same view settings are in the **Window** card in Settings. The Window card also has a **Language** row (English, Español, Русский). The window is in English for now, so the choice changes only that row's note. Reduce motion makes the page jump at once when you turn the mouse wheel, instead of gliding. Remember window size starts gitfurl with the size it had when you closed it; where the window opens is up to your desktop.
 
-The view settings are kept in `$XDG_CONFIG_HOME/gitfurl/view.json` (usually `~/.config/gitfurl/view.json`, mode 0600). Besides the view settings, it holds the guide's language, whether you have seen the guide, and whether you use guided pages. It is written only when one of these changes, or when you close the window with Remember window size on.
+The view settings are kept in `$XDG_CONFIG_HOME/gitfurl/view.json` (usually `~/.config/gitfurl/view.json`, mode 0600). Besides the view settings, it holds the language. It is written only when one of these changes, or when you close the window with Remember window size on. A `view.json` from an older version still loads. Its `tutorial_seen` and `guided` keys (the removed first-run guide and guided pages) are ignored and not written back.
 
 **Installation defaults** (in Settings). **Save defaults** remembers four options for the next start: the ClamAV scan, the detailed log, the changes report and "Find the installed program". **Reset defaults** turns them off again. They are kept in `install-defaults.json` beside `view.json` (mode 0600). Nothing else is remembered: no installer path, prefix, cleanup choice, CRC opt-in, unattended choice or other safety override. Every run still shows the plan and asks for approval. Note that the changes report is a Setup-only option, so saving it on makes the automatic route Wine/Proton.
 
@@ -243,7 +243,7 @@ The run is shown as **cancelled**, not as a success or a failure. On the command
 What may remain, because nothing is deleted: files that were already copied into the prefix, registry changes, files written elsewhere on this machine (for example in your home folder), and any program that moved itself out of the run's process group. A group stop cannot reach such a program, so complete process-tree termination is **not guaranteed**: check with `ps` if something looks left over. For Proton, stopping through `umu-run` is **unverified**: it needs umu's runtime, which could not be set up offline, so whether the runtime's own container always ends with the group is untested.
 
 ### Settings
-Shows the **Environment** card (the Wine, bubblewrap and umu-run versions, the platform, a **Check again** button, and package previews for missing tools on Debian and Ubuntu), the **Window** card with the view settings, **Installation defaults** (see "Menu and view settings") and **About**.
+Shows the **Environment** card (the Wine, bubblewrap and umu-run versions, the platform, a **Check again** button, and package previews for missing tools on Debian and Ubuntu), the **Window** card with the view settings and the language, **Installation defaults** (see "Menu and view settings") and **About**.
 
 ## Command line (optional)
 The graphical app is the default. The command line is opt-in and uses the same code and the same approvals. Every command and option, with recipes, is on one page in [cli.md](cli.md); what happens at each stage of a run is in [pipeline.md](pipeline.md).
