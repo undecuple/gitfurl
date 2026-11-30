@@ -1,17 +1,16 @@
 # Command line
 
-The window is the default: `gitfurl` with no arguments opens it. The command line is opt-in, behind `gitfurl cli`, and uses the same code, the same plan and the same approval. This page lists every command and option, then recipes for common tasks. What happens inside a run is in [pipeline.md](pipeline.md); the longer explanations are in the [user guide](user-guide.md).
+`gitfurl` with no arguments opens the window. The command line is opt-in, behind `gitfurl cli`. It uses the same code, the same plan and the same approval. This page lists every command and option, then recipes for common tasks. What happens inside a run is in [pipeline.md](pipeline.md); the longer explanations are in the [user guide](user-guide.md).
 
-From the repository root, use `PYTHONPATH=src python3 -m gitfurl` where this page says `gitfurl`.
-
-See [Getting started](../README.md#get-it) for release downloads and the install script. The script's `--run` option can preview a plan without installing Gitfurl.
+In a source checkout, write `PYTHONPATH=src python3 -m gitfurl` where this page says `gitfurl`. Downloads and the install script are in the [README](../README.md#get-it); the script's `--run` option previews a plan without installing gitfurl.
 
 ## The commands
 
 ```mermaid
 flowchart LR
   g["gitfurl"] --> w["(no arguments)<br/>the window"]
-  g --> h["-h, --help<br/>two-line usage"]
+  g --> h["-h, --help<br/>three-line usage"]
+  g --> t["tui FILE<br/>terminal plan preview"]
   g --> c["cli"]
   c --> v["--version"]
   c --> doctor["doctor<br/>check the system (read-only)"]
@@ -133,7 +132,13 @@ Deletes a prefix in gitfurl's prefixes folder and the menu entries gitfurl wrote
 
 ### `gitfurl cli doctor`
 
-No options. Read-only: versions of `wine`, `bwrap`, `umu-run`, `innoextract` and `clamscan` (with the ClamAV database date), tkinter, whether the memory limit can be used, memory and CPU threads. On Debian and Ubuntu with APT on PATH, missing tools can get a package preview command. Review and run any preview yourself. `apt-get --simulate` uses current APT metadata and makes no package changes. Gitfurl never runs these commands.
+No options. Read-only. It reports:
+- the platform, memory and CPU threads;
+- the versions of `wine`, `bwrap`, `umu-run`, `innoextract` and `clamscan` (with the ClamAV database date), and whether tkinter works;
+- which stages the native module decodes (`native decoders: cm, rolz`, or "not installed");
+- whether the memory limit can be used.
+
+On Debian and Ubuntu with `apt-get` on PATH, a missing `wine`, `bwrap`, `clamscan` or tkinter gets a preview command such as `apt-get --simulate install wine`. A simulation changes no packages. Gitfurl only prints these commands and never runs them.
 
 ### `gitfurl cli log [PREFIX]`
 
@@ -288,4 +293,6 @@ Tested: this combination was run end to end in the sandbox (`tools/sandbox.sh`, 
 
 ## Terminal plan preview from source
 
-`PYTHONPATH=src python -m gitfurl tui /path/to/setup.exe` opens a terminal preview for an existing prefix when Python's optional `curses` module and an interactive terminal are available. Use Left or Right to change prefixes, Up or Down to scroll, and Q to close. The preview uses the same plan as `gitfurl cli install --dry-run`. Use the regular CLI or window when you want to approve and run the plan.
+    PYTHONPATH=src python -m gitfurl tui /path/to/setup.exe
+
+This shows the plan of `gitfurl cli install --dry-run` in the terminal, for each prefix you already have. It needs an interactive terminal and Python's `curses` module. Left and Right switch the prefix, Up and Down scroll, Q closes. It cannot approve or run anything; use the window or `gitfurl cli install` for that. It was tested from source only; whether the release program includes `curses` was not checked.

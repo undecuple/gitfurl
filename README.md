@@ -19,12 +19,12 @@
 
 <p align="center"><img src="docs/assets/divider-frame.svg" width="660" alt=""></p>
 
-Gitfurl is a Linux app with a graphical window and a command line. You supply a Windows installer. Gitfurl shows the plan and uses a dedicated prefix.
+Gitfurl is a Linux app with a window and a command line. You give it a Windows installer you already have. It shows you a plan, and nothing runs until you approve it. Each installer goes into its own Wine folder (a "prefix"), so your other Wine programs are not touched.
 
-- **Choose the route.** Gitfurl can unpack supported FreeArc archives on the native route. Otherwise it plans to run Setup through Wine or, if selected, Proton through umu-run. The plan explains its choice and lists the steps that apply.
-- **Follow the run.** The Activity card and `--progress` show work as it happens. The timeline is available during the run and afterwards in **Last run** or with `gitfurl cli log PREFIX`.
-- **Review optional steps.** You can scan before a run, choose the native destination, review archive name mappings, or ask the native route to apply supported registry entries and shortcuts. See the [user guide](docs/user-guide.md) for requirements and limits.
-- **Share a report on request.** The timeline's **Copy support report** action and `gitfurl cli report PREFIX` produce a scrubbed report for you to review before sharing.
+- **It picks a route and says why.** For some installers, gitfurl can unpack the game's archives itself, without running Setup (the "native route"). Otherwise it runs Setup with Wine, or with Proton through umu-run if you choose that.
+- **You can watch the run.** A live Activity card and a timeline show what is happening. The timeline stays available afterwards.
+- **Extra steps are optional.** A virus scan before the run, another target folder and a few more options stay off until you turn them on. The [user guide](docs/user-guide.md) explains each one.
+- **You can ask for help safely.** "Copy support report" (or `gitfurl cli report PREFIX`) makes a report with your names and paths removed. You read it before you share it.
 
 <p align="center">
   <a href="docs/project-facts.svg">
@@ -32,13 +32,11 @@ Gitfurl is a Linux app with a graphical window and a command line. You supply a 
   </a>
 </p>
 
-> **Current release: [v1.6.0](https://github.com/undecuple/gitfurl/releases/tag/v1.6.0).** The Linux x86-64 build includes the native cm and rolz decoders. CI checked the bundled decoders and that the graphical process reached its six-second timeout under Xvfb. Compatibility with any particular installer is unverified. See [tested setups and known issues](docs/status.md).
+> **Current release: [v1.6.0](https://github.com/undecuple/gitfurl/releases/tag/v1.6.0).** The Linux x86-64 program includes the native cm and rolz decoders. The release build checked that the program reports both decoders and that its window stays open for 6 seconds on a virtual display. Whether any particular installer works is not known. See [tested setups and known issues](docs/status.md).
 
 ![The Library page: a list of Wine prefixes](docs/screenshot.png)
 
-*The Library page with demo prefixes (empty folders), under the File, View and Help menus. No installer was run to make this picture. More pictures are in the [user guide](docs/user-guide.md).*
-
-*This screenshot shows the earlier interface. v1.6.0 adds an optional two-page installation guide.*
+*The Library page with demo prefixes (empty folders). No installer was run to make this picture. It was taken before v1.6.0, which changed the colours and added optional guided pages. More pictures are in the [user guide](docs/user-guide.md).*
 
 <p align="center"><img src="docs/assets/divider-rule.svg" width="660" alt=""></p>
 
@@ -52,42 +50,47 @@ Download all four files from the [v1.6.0 release](https://github.com/undecuple/g
       chmod +x gitfurl-v1.6.0-linux-x86_64 &&
       ./gitfurl-v1.6.0-linux-x86_64 cli doctor
 
-Continue only if the checksum command reports all three files as OK. The manifest and files come from the same release, so this checks download integrity. Run the program from that folder or put it on your PATH as `gitfurl`, as used below.
+Go on only if the check reports all three files as OK. `SHA256SUMS` comes from the same release as the files, so the check finds a damaged or incomplete download. It does not find a release that was changed on purpose: whoever changed the files could change `SHA256SUMS` too.
 
-The [install script](docs/user-guide.md#install-script) can also fetch and check the program without sudo. To review the script first:
+Run the program from that folder, or put it on your PATH as `gitfurl` (the name used below).
+
+The [install script](docs/user-guide.md#install-script) can also download and check the program for you, without sudo. It checks against the same release's `SHA256SUMS`, so it has the same limit. To read the script first:
 
     curl -fsSL https://raw.githubusercontent.com/undecuple/gitfurl/v1.6.0/install.sh -o install.sh &&
       less install.sh
 
-After a successful download and review:
+After you have read it:
 
     sh install.sh --version v1.6.0
 
-With `--run` you can try a plan without installing gitfurl:
+With `--run` you can preview a plan without installing gitfurl:
 
     sh install.sh --version v1.6.0 --run cli install /path/to/setup.exe --dry-run
 
 ### Nix (source checkout)
 
-From the repository directory, `nix run .` launches the application, `nix build .` builds it, and `nix profile install .` installs it into your profile. The package includes tkinter, the native cm and rolz decoders, icons and a desktop entry. Wine, umu-run and optional tools such as bubblewrap remain separate; put the ones you need on PATH. To check the packaged decoders without running an installer, use `nix run . -- cli doctor`.
+In the repository folder: `nix run .` starts the app, `nix build .` builds it, and `nix profile install .` installs it into your profile. The package includes tkinter, the native cm and rolz decoders, the icons and a menu entry. Wine, umu-run and optional tools such as bubblewrap are not included; put the ones you need on PATH. `nix run . -- cli doctor` shows whether the decoders are there.
 
 ### Use it
 
-1. Run `gitfurl cli doctor` to check the environment. Wine is the default for Setup and prefix creation. Proton and the other runtime tools have separate requirements in the [user guide](docs/user-guide.md).
-2. Open `gitfurl` with no arguments. Create or open a dedicated prefix in the library, then pick the installer.
-3. Read the plan and its route, select the run action, and confirm when ready.
-4. Check the result, timeline, and local log. You can preview the same plan from a terminal with `gitfurl cli install /path/to/setup.exe --dry-run`.
+1. Run `gitfurl cli doctor`. It checks what is installed and changes nothing. You need Wine to run Setup or to create a prefix. Proton has its own needs; see the [user guide](docs/user-guide.md).
+2. Start `gitfurl` with no arguments. The first time, a short guide opens (English, Spanish or Russian).
+3. In the Library, create or open a prefix, then choose the installer.
+4. Read the plan, press **Run installer**, and confirm.
+5. Look at the result, the timeline and the log.
 
-If you run from a source checkout instead, use Python 3.11 or newer with tkinter for the window. From the repository directory, replace `gitfurl` in the examples with `PYTHONPATH=src python -m gitfurl`. The native module is optional from source. See the [development guide](docs/development.md) for the Nix shell and native build.
+To see the same plan in a terminal without running anything: `gitfurl cli install /path/to/setup.exe --dry-run`.
 
-Text size, reduced motion, and remembering the window size are in **View** and **Settings > Window**. Optional desktop menu setup and permanent prefix deletion each show an approval plan. See the [user guide](docs/user-guide.md).
+**From a source checkout:** use Python 3.11 or newer, with tkinter for the window. In the repository folder, write `PYTHONPATH=src python -m gitfurl` where this page says `gitfurl`. The native module is optional there; see the [development guide](docs/development.md).
+
+Text size, reduced motion and the window size are under **View** and in **Settings**. Adding gitfurl to your desktop menu and deleting a prefix both show a plan and ask first.
 
 <p align="center"><img src="docs/assets/divider-stripe.svg" width="660" alt=""></p>
 
 ## When you probably do not need it
-- If you are happy running Wine yourself, you do not.
-- Gitfurl is for the installer step. It is **not** a game launcher or a library manager, and it does not claim to run any particular installer.
-- Wine prefixes are not sandboxes. Gitfurl makes the run visible and tidy; it does not make an untrusted installer safe.
+- You are happy running Wine yourself.
+- You want a game launcher or a game library. Gitfurl only handles the installer step.
+- You want to run an installer you do not trust. A Wine prefix is not a sandbox, and gitfurl does not make an untrusted installer safe.
 
 <p align="center"><img src="docs/assets/divider-rule.svg" width="660" alt=""></p>
 
@@ -100,6 +103,7 @@ Text size, reduced motion, and remembering the window size are in **View** and *
 | What it does and does not do; who it is for | [docs/scope.md](docs/scope.md) |
 | Tested setups, known issues | [docs/status.md](docs/status.md) |
 | How the core, app and progress reading fit together | [docs/architecture.md](docs/architecture.md), [docs/code-map.md](docs/code-map.md) (diagrams) |
+| How the window and artwork should look; translations | [docs/design-system.md](docs/design-system.md), [docs/localization.md](docs/localization.md) |
 | Building, tests, the sandbox wrapper, repository layout | [docs/development.md](docs/development.md), [docs/testing.md](docs/testing.md) |
 | Docker image and compose file (experimental) | [docs/docker.md](docs/docker.md) |
 | What is read from `/proc` and what is not | [SECURITY.md](SECURITY.md) |
@@ -109,10 +113,10 @@ Text size, reduced motion, and remembering the window size are in **View** and *
 <p align="center"><img src="docs/assets/divider-rule.svg" width="660" alt=""></p>
 
 ## Privacy
-Nothing goes online from gitfurl itself: no network requests, no telemetry, no uploads. The one exception is `install.sh`, which is not part of the app: when you run it yourself, it downloads the release's program and `SHA256SUMS` from GitHub (over HTTPS) and nothing else. Two other things you start yourself can use the network: umu-run downloading its runtime on first use, and anything the installer does. Nothing is written to `~/.wine`. Gitfurl keeps its own files here:
+Gitfurl itself never goes online: no network requests, no telemetry, no uploads. `install.sh` is separate from the app: when you run it, it downloads the release's program and `SHA256SUMS` from GitHub over HTTPS, and nothing else. Two other things can use the network: umu-run, which downloads its runtime the first time, and the installer itself. Gitfurl never writes to `~/.wine`. It keeps its own files here:
 - Prefixes in `~/.local/share/gitfurl/prefixes/`.
 - Logs in `~/.local/state/gitfurl/logs/`, with each run's timeline beside its log (`.timeline.txt`), and a `.delete.log` when you delete a prefix. Before the setup's registry entries change a prefix's `system.reg` or `user.reg`, a copy of each goes into the log folder. These files are readable only by you; they can hold your user name and local paths, so remove those before sharing one, or share a scrubbed support report instead (`gitfurl cli report PREFIX`, or "Copy support report" in the window), which gitfurl only prints, copies or saves.
-- View settings in `~/.config/gitfurl/view.json`.
+- View settings, the guide's language and the guided-pages choice in `~/.config/gitfurl/view.json`. Installation defaults, only if you save them, in `~/.config/gitfurl/install-defaults.json`.
 - With `--link-names` on the Setup route: a staging folder of links in `~/.local/state/gitfurl/staging/`, removed after the run.
 - Menu entries in `~/.local/share/applications/`, only when you ask: `gitfurl-PREFIX-NAME.desktop` files with `--apply-setup-entries`, and `gitfurl.desktop` (with a copy of the icon) from `cli desktop-entry`.
 
@@ -136,7 +140,7 @@ Copyright (C) 2026 undecuple. GPL-3.0-or-later; see [LICENSE](LICENSE). The imag
 <p align="center"><img src="docs/assets/divider-rule.svg" width="660" alt=""></p>
 
 ## AI use
-Gitfurl's code, tests and documentation were developed with AI assistance under the maintainer's direction. Changes are reviewed before publication, and the maintainer approves merges, tags and releases. The code has not been audited by a security professional. See [SECURITY.md](SECURITY.md) for the project’s security scope. Read the plan before you approve a run, and report problems through the issue forms.
+Gitfurl's code, tests and documentation were written with AI assistance. Changes are reviewed before they are published, and merges, tags and releases are approved by hand. The code has not been audited by a security professional. See [SECURITY.md](SECURITY.md) for the project's security scope. Read the plan before you approve a run, and report problems through the issue forms.
 
 <p align="center"><img src="docs/assets/divider-stripe.svg" width="660" alt=""></p>
 

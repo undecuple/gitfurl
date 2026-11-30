@@ -2,7 +2,7 @@
 
 What happens from choosing an installer to the end of a run, on both routes, stage by stage. Each stage says what it reads, what it may write, what can stop the run, and where the code is. The module details are in [architecture.md](architecture.md), the module graph in [code-map.md](code-map.md), every option in [cli.md](cli.md), and what each option means for you in the [user guide](user-guide.md).
 
-Checked against `main` at 0a8237ce (2026-11-27; the source is the same as at 9142afa7). The function names are from `src/gitfurl/`. The window runs the same stages through the same functions (see [code-map.md](code-map.md#control-flow-the-window)); this page follows `gitfurl cli install`.
+Traced step by step against `main` at 0a8237ce (2026-11-27). On 2026-11-30 the function names were checked again against `da4bf14`, and the doctor and after-run notes were updated; the stages were not traced again. The function names are from `src/gitfurl/`. The window runs the same stages through the same functions (see [code-map.md](code-map.md#control-flow-the-window)); this page follows `gitfurl cli install`.
 
 ```mermaid
 flowchart TD
@@ -73,7 +73,7 @@ The window makes the same choice through `gui.window_route()`; its "Run Setup in
 - **Can stop the run:** no. `preflight.measure()` is advisory: its warnings end with "You can still go ahead." The native route's own space and memory checks are in stage 4.
 - **Code:** `preflight.measure()`, `Preflight.describe()`.
 
-`gitfurl cli doctor` is a separate, read-only command; the install does not call it. It runs bounded version probes (`wine`, `bwrap`, `umu-run`, `innoextract`, `clamscan`, each with a 5 s timeout), checks tkinter and whether the memory limit can be used, and reports the machine's memory and CPU threads. Code: `doctor.run_doctor()`, `format_report()`.
+`gitfurl cli doctor` is a separate, read-only command; the install does not call it. It runs bounded version probes (`wine`, `bwrap`, `umu-run`, `innoextract`, `clamscan`, each with a 5 s timeout), checks tkinter and whether the memory limit can be used, reports which stages the native module decodes and the machine's memory and CPU threads, and on Debian and Ubuntu prints `apt-get --simulate` previews for missing tools without running them. Code: `doctor.run_doctor()`, `format_report()`, `dependency_previews()`.
 
 ## 4. The plan and the one approval
 
@@ -148,7 +148,7 @@ The parts of a run:
 - **Portable** (`--portable`, wine runtime only): Setup runs in bwrap with only the prefix writable and no network. More: [Portable install](user-guide.md#portable-install).
 - **Unattended** (`--unattended`, Inno Setup only): Setup gets `/SP- /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=C:\Games\PREFIX /LOG=C:\gitfurl-setup-<stamp>.log`, and `unattended.read_report()` reads that log afterwards. More: [Unattended install](user-guide.md#unattended-install-inno-setup).
 - **Name links** (`--link-names` with a mapping): before Setup starts, `namelinks.Staging.create()` makes `$XDG_STATE_HOME/gitfurl/staging/PREFIX-DATE-TIME-PID` (0700) with a symbolic link for every file and folder beside the installer and one for each expected name; Setup is started from there. After the run, whatever its outcome, `Staging.remove()` removes the links it made and the folder. Your files are not renamed. More: [Archives under another name](user-guide.md#archives-under-another-name).
-- **After the run:** the "after" snapshot and `changes.compare()` for `--show-changes` and `--find-exe`, Inno's log report, the memory report, and the exit status line.
+- **After the run:** the "after" snapshot and `changes.compare()` for `--show-changes` and `--find-exe`, Inno's log report, the memory report, a count of Wine's virtual-memory allocation errors in the last 2 MiB of Setup's output (`runner._wine_allocation_failures()`, advice only), and the exit status line.
 
 ## 7. Cleanup
 

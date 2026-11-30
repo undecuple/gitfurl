@@ -16,9 +16,10 @@ The [code map](code-map.md) shows how the modules, entry points, tests and CI jo
 ```
 src/gitfurl/   the app, command line and core
 tests/         mock-based tests (no Wine, no network, no installers)
-docs/          user guide, scope, status, testing, architecture, code map, development
+docs/          user guide, scope, status, testing, architecture, code map, design, development
 native/        gitfurl-codecs: the optional native decoder module (Rust, PyO3)
-tools/         sandbox wrapper, asset generator, native module build
+tools/         sandbox wrapper, artwork generator, native module build, FreeArc check,
+               benchmark, fuzz and footer-probe tools, container smoke test
 assets/        banner, icon, favicon, social preview
 .github/       CI and issue forms
 ```
@@ -49,16 +50,14 @@ CI runs these in its `native` job, builds the module and runs the Python suite w
 
 ## FreeArc footer diagnostics
 
-For a user-owned archive that fails index detection, run:
+When an archive you own is not recognised, this prints a short report about its end:
 
     PYTHONPATH=src python tools/probe_farc_footer.py /path/to/archive.bin
 
-The probe reads at most the final 64 KiB per regular file and does not follow symlinks.
-It emits signature counts, plausible descriptor CRC matches/mismatches at EOF and the
-nearest earlier matching descriptor distance. No paths, names, raw bytes, method text
-or CRC values are emitted. Review the output before sharing. A matching descriptor
-CRC does not prove block, directory or file integrity. The normal reader still searches
-the last 4096 bytes and does not accept earlier descriptors. No extraction is attempted.
+- It reads at most the last 64 KiB of each regular file, does not follow symbolic links and extracts nothing.
+- It prints one JSON line per archive: signature counts, which possible footer descriptors at the end have a matching or wrong CRC, and how far back the nearest earlier matching descriptor is.
+- It prints no paths, names, raw bytes, method text or CRC values. Still read the output before you share it.
+- A matching descriptor CRC says nothing about the blocks, the directory or the files. The normal reader still looks only in the last 4096 bytes and does not accept earlier descriptors.
 
 ## Release build dry run
 `.github/workflows/release.yml` builds the single-file program. A pushed `v*` tag builds it and attaches it to a draft release; started by hand, it is a build-only dry run:
@@ -81,34 +80,26 @@ This wrapper is a manual script, **tested on NixOS only**: it binds `/nix` and `
 Use only installers you are authorised to use. Do not copy logs, screenshots or output from such a run off the machine.
 
 ## Assets
-`tools/make_assets.py` generates `assets/*.svg` from `src/gitfurl/pixelfont.py`, which the app's wordmark also uses. It also makes the README's dividers (`docs/assets/divider-*.svg`) and recolours `docs/project-facts.svg` (made as a black-on-white label) to the same palette; running it again changes nothing. With `--png` it also renders the PNG sizes, `src/gitfurl/icon.png` (the window and menu-entry icon, 64 pixels) and the favicon, with resvg and ImageMagick from PATH (for example `nix shell nixpkgs#resvg nixpkgs#imagemagick`); the favicon's 16, 32 and 48 pixel images are drawn on the pixel grid, with the tiles shown only at 48. The social preview's tagline uses Exo 2 when it is installed.
+`tools/make_manual_assets.py` writes the banner, the social preview, the icon SVG and Project Facts; `tools/make_assets.py` runs the same generator. Commands, options and rules are in [design-system.md](design-system.md#artwork). `--png` renders the icon sizes, `src/gitfurl/icon.png` (the window and menu-entry icon, 64 pixels) and the favicon with resvg 0.50.0 and ImageMagick from PATH.
+
+The README dividers (`docs/assets/divider-*.svg`) are tracked files; the current generator does not write them.
 
 ## Decoder correctness and timing
 
-`tools/check_farc_block.py` checks a single stored data block against an independently
-obtained size, CRC-32 and SHA-256. Use an authorised local block and an oracle produced
-by an independent reference decoder, not by gitfurl itself. The existing CM per-job
-and ROLZ external-vector tests in [testing.md](testing.md) remain available.
+`tools/check_farc_block.py` decodes one stored data block and compares it with a size, CRC-32 and SHA-256 you got elsewhere. Use a block you are authorised to use, and reference values from an independent decoder, not from gitfurl. (The cm and rolz vector tests in [testing.md](testing.md) are separate.)
 
     PYTHONPATH=src python tools/check_farc_block.py "$LOCAL_FILE" \
         --method "$METHOD" --offset "$OFFSET" --packed-size "$PACKED_SIZE" \
         --size "$DECODED_SIZE" --crc32 "$REFERENCE_CRC" --sha256 "$REFERENCE_SHA" \
         --repeat 3
 
-The tool reads one regular file without following the final symlink, checks the block
-bounds, uses the normal streaming decoder, and hashes output without saving it. It
-requires exact size and both checksums; a mismatch returns a nonzero status. It reports
-wall/CPU times, median decoded MiB/s and planned decoder memory, not actual peak RSS.
-No file names, raw decoded bytes or checksums are printed. Keep local reference metadata
-private. The default 768 MiB cap is a decoder-plan estimate, not a hard process limit;
-raise `--memory-mib` deliberately if needed. Use a separate process with a bounded
-runtime and actual OS memory limits for untrusted or large inputs. The tool is not a
-sandbox or a complete archive-integrity check. It tests a block, not installer actions.
-For a single ROLZ stage `--backend both` compares both implementations with the same
-oracle; both must be installed and pass. For a single CM stage `--threads 1` through
-`--threads 4` selects job parallelism; increase the planned-memory cap accordingly.
+- It reads one regular file (not through a symbolic link), checks the block's bounds, decodes with the normal streaming decoder and hashes the output without saving it.
+- Size and both checksums must match; otherwise the exit status is not 0.
+- It prints wall and CPU time, the median decoded MiB/s and the planned decoder memory (not the real peak memory). It prints no file names, decoded bytes or checksums. Keep your reference values private.
+- `--memory-mib` (default 768) caps the decoder plan; it is an estimate, not a process limit. For untrusted or large input, run it in a separate process with real time and memory limits. The tool is not a sandbox and does not check a whole archive.
+- `--backend both` (a single rolz stage) runs the Python and the native decoder against the same reference; both must be installed and pass. `--threads 1` to `4` (a single cm stage) sets how many jobs run at once; raise `--memory-mib` to match.
 
-For repeatable development baselines without external files:
+Baselines without external files:
 
     PYTHONPATH=src:tests python tools/bench_farc_synthetic.py lzma --kib 1024
     PYTHONPATH=src:tests python tools/bench_farc_synthetic.py rolz --backend python
@@ -116,8 +107,6 @@ For repeatable development baselines without external files:
     PYTHONPATH=src:tests python tools/bench_farc_synthetic.py cm --kib 8192 --threads 1
     PYTHONPATH=src:tests python tools/bench_farc_synthetic.py cm --kib 8192 --threads 2 --memory-mib 1200
 
-The last three commands require the native module. Synthetic ROLZ records use literals
-and synthetic CM streams use stored segments; they exercise wiring and streaming but
-are not representative compression workloads. Fixture generation is outside the timed
-region. Compare medians on the same machine, same block, chunk size, build profile and
-warm-cache conditions. Do not use these runs to claim real-installer speedups.
+- The last three need the native module.
+- The synthetic rolz records hold literals only, and the cm streams hold stored segments. They test the wiring and streaming, not real compressed data. Building the input is not timed.
+- Compare medians only on the same machine, with the same block, chunk size, build profile and a warm cache. These numbers say nothing about real installers.

@@ -2,7 +2,7 @@
 
 A map of the source for people changing it: layers, which module uses which, the main control and data flows, the entry points, and which tests and CI jobs cover what. The per-module details are in [architecture.md](architecture.md); this page is the overview. What happens to an installer, stage by stage, is in [pipeline.md](pipeline.md); every command and option is in [cli.md](cli.md). The diagrams are Mermaid (GitHub draws them).
 
-Checked against `main` at 0a8237ce (2026-11-27). The import graph below was read from the source with Python's `ast` module, so it lists every `from gitfurl… import` in each file, including imports inside functions.
+Checked against `main` at da4bf14 (2026-11-30): the module list, the import graph, the entry points, the test files and the CI jobs. The import graph was read from the source with Python's `ast` module, so it lists every `from gitfurl… import` in each file, including imports inside functions. The function names in the flow diagrams were checked to exist; the flows themselves were last traced step by step at 0a8237ce (2026-11-27).
 
 ## Layers
 
@@ -14,7 +14,9 @@ flowchart TB
   subgraph ui["Interfaces"]
     gui["gui.py (default)"]
     cli["cli.py (gitfurl cli …)"]
-    widgets["widgets.py · theme.py · pixelfont.py · viewprefs.py"]
+    tui["tui.py (gitfurl tui: dry-run preview only)"]
+    widgets["widgets.py · theme.py · pixelfont.py · fonts_local.py · viewprefs.py · installprefs.py · prefsfile.py"]
+    pages["manual.py · pamphlet.py · page_turn.py · tutorial.py · i18n.py · assembly_art.py · build_progress.py · choices_panel.py"]
     report["report.py (scrubbed support report)"]
   end
   subgraph plan["Read-only: detect and plan (nothing runs, nothing is written)"]
@@ -46,36 +48,45 @@ flowchart TB
     safety["safety.py"]
     timeline["timeline.py (the run's timeline)"]
   end
-  app --> gui & cli
-  gui --> widgets
+  app --> gui & cli & tui
+  tui --> cli
+  gui --> widgets & pages
   ui --> plan
   ui --> run
   codecs -.->|when built| rust
   run --> shared
 ```
 
-- **Entry**: `app.main()` opens the window with no arguments, hands `cli …` to `cli.main()`, prints a two-line usage for `-h` or `--help`, and refuses anything else with status 2.
-- **Interfaces**: the window and the command line call the same core. Logic in `gui.py` that can be tested without a display is kept in plain functions (`describe_plan`, `plan_checklist`, `window_route_text`, …).
+- **Entry**: `app.main()` opens the window with no arguments, hands `cli …` to `cli.main()` and `tui …` to `tui.main()`, prints a three-line usage for `-h` or `--help`, and refuses anything else with status 2.
+- **Interfaces**: the window and the command line call the same core. Logic in `gui.py` that can be tested without a display is kept in plain functions (`describe_plan`, `plan_checklist`, `window_route_text`, …). The guided pages, the first-run guide and the artwork (`pages` above) only arrange and draw; none of them approves or starts a run (`manual.may_run()` allows Run only on the review page). `tui.py` runs `cli.main()` with `install --dry-run` and shows its output.
 - **Read-only layer**: reads file headers, archive indexes, the setup's header and `/proc`, and builds plans. It starts no process except the read-only probes in `doctor.py`, `memlimit.availability()` and, for the database date, `scan.database_info()`.
 - **Run layer**: anything that starts Wine, `wineboot`, `clamscan`, `bwrap` or `systemd-run`, writes into a prefix, writes the setup's entries, makes a staging folder, or deletes a prefix; also the read-only `xwininfo` and `xprop` probes in `windows.py`, used only for the stall and crash notes. It is reached only after the approval that shows the plan.
 - **Native module**: `gitfurl._codecs` is optional. `farc_codecs.py` imports it at the top inside `try`/`except ImportError`; without it the cm stage is refused when the plan is made, and rolz uses the pure-Python `farc_rolz.py`.
 
 ## Module dependencies
 
-Arrows point from a module to the modules it imports. Modules with no gitfurl imports: `changes`, `cleanup`, `desktop`, `farc_rolz`, `memlimit`, `pixelfont`, `preflight`, `prefsfile`, `procgroup`, `safety`, `theme`. `cli` and `gui` also import the package itself (`from gitfurl import __version__`).
+Arrows point from a module to the modules it imports. Modules with no gitfurl imports: `changes`, `cleanup`, `desktop`, `farc_rolz`, `fonts_local`, `i18n`, `manual`, `memlimit`, `pixelfont`, `preflight`, `prefsfile`, `procgroup`, `safety`, `theme`. `cli`, `gui` and `report` also import the package itself (`from gitfurl import __version__`).
 
 ```mermaid
 flowchart LR
   main["__main__"] --> app
-  app --> cli & gui
+  app --> cli & gui & tui
+  tui --> cli & detect & prefixes
   cli --> activity & cleanup & desktop & detect & doctor & extract & inno & memlimit & namelinks & portable & prefix_delete & prefixes & preflight & report & route & runner & safety & scan & setup_choices & setup_entries & timeline & unattended
-  gui --> activity & choices_panel & cleanup & detect & doctor & memlimit & namelinks & portable & prefix_delete & prefixes & preflight & report & route & runner & safety & scan & setup_choices & setup_entries & theme & timeline & unattended & viewprefs & widgets
+  gui --> activity & assembly_art & build_progress & choices_panel & cleanup & detect & doctor & extract & fonts_local & installprefs & manual & memlimit & namelinks & page_turn & pamphlet & portable & prefix_delete & prefixes & preflight & report & route & runner & safety & scan & setup_choices & setup_entries & theme & timeline & tutorial & unattended & viewprefs & widgets
+  tutorial --> assembly_art & i18n & theme & widgets
+  pamphlet --> assembly_art & page_turn & theme
+  build_progress --> assembly_art & theme
+  assembly_art --> theme
+  page_turn --> theme
+  viewprefs --> i18n & prefsfile
+  installprefs --> viewprefs & prefsfile
   choices_panel --> setup_choices
   setup_choices --> detect & inno
   route --> setup_choices
   timeline --> setup_choices
   prefix_delete --> desktop & prefixes & procgroup & runner & timeline
-  route --> changes & detect & extract & farc & inno & memlimit & prefixes & runner & scan & setup_entries & timeline
+  route --> changes & detect & extract & farc & inno & memlimit & namelinks & prefixes & runner & scan & setup_entries & timeline
   report --> desktop & doctor & farc & farc_codecs & inno & namelinks & prefixes & route & runner
   setup_entries --> desktop & detect & inno & procgroup & route
   runner --> changes & memlimit & portable & prefixes & preflight & procgroup & progress & scan & timeline & unattended & windows
@@ -91,7 +102,7 @@ flowchart LR
   progress --> detect & procgroup
   scan --> detect & procgroup
   unattended --> detect & prefixes
-  doctor --> memlimit & scan
+  doctor --> farc_codecs & memlimit & scan
   portable --> prefixes & safety
   prefixes --> procgroup
   widgets --> pixelfont & theme
@@ -106,7 +117,8 @@ Notes:
 - Setup's questions: `inno.choices()` reads them from the parsed setup (`Choices`: languages, setup types, components and tasks as `Item`s, postinstall entries, what is not seen) and `Choices.answer()` / `resolve()` turn answers into the `inno.Choice` that `Choice.decide()` (the condition evaluator) already uses. `setup_choices.pick()` asks them (`ask()`, `yes_no()`, `number()`), takes them from `--language`/`--type`/`--components`/`--tasks`, or takes the defaults, and returns a `Picked` that knows its mode (Inno's switches for `unattended.UnattendedPlan.choice_args`; the `choice` for `setup_entries.plan_setup_entries()` and `inno.plan_inno_extract()`; or information only). `NativeInstallPlan.choices`, `RunOptions.choices_line` and `timeline.choices_entry()` record it. `choices_panel.ChoicesPanel` is the window's card, over `setup_choices.window_rows()` / `window_choice()`.
 - `route` and `setup_entries` import each other inside functions only (`route.run_native()` calls `setup_entries.apply_entries`; `setup_entries` uses `route.written_files`), so loading either module first works.
 - `route` imports `runner` only for `logs_root()`; the Wine fallback is run by `cli.py` through `runner`. The native route starts no process except `wineboot` (and `clamscan` with `--scan`).
-- Most imports in `cli`, `gui`, `route`, `runner` and `prefix_delete` are inside functions, so `gitfurl cli doctor` does not load `extract`, `farc_codecs` or `farc_rolz` (checked by importing `cli`).
+- `route` imports `namelinks` inside `choose_route()` only, for `--link-names`.
+- Most imports in `cli`, `gui`, `route`, `runner` and `prefix_delete` are inside functions, so `gitfurl cli doctor` does not load `extract`. It does load `farc`, `farc_codecs` and `farc_rolz`: `doctor.native_decoders()` imports `farc_codecs` to report the native module (checked on 2026-11-30 by calling it and listing `sys.modules`).
 
 ## Entry points
 
@@ -115,7 +127,8 @@ Notes:
 | `gitfurl` (console script) | `app.main()` | from `pyproject.toml` `[project.scripts]` |
 | `python -m gitfurl` | `__main__.py` → `app.main()` | |
 | The window | `gui.main(start="library", prefix=None, driver=None)` | `driver` is the test hook `tests/gui_stop_driver.py`, `tests/gui_native_driver.py` and `tests/gui_delete_driver.py` use |
-| `gitfurl cli doctor` | `doctor.run_doctor()`, `format_report()` | read-only probes with a timeout |
+| `gitfurl tui FILE` | `tui.main()` → `tui.preview()` → `cli.main(["install", "--dry-run", …])` | terminal preview of the dry run for each existing prefix; needs `curses` and a terminal |
+| `gitfurl cli doctor` | `doctor.run_doctor()`, `format_report()`, `dependency_previews()` | read-only probes with a timeout; APT previews are printed, never run |
 | `gitfurl cli install` | `cli.main()` → `choose_route()` → `_native_install()` or `_real_install()` (the Wine route's dry run is printed in `main()`) | see the flow below and [pipeline.md](pipeline.md) |
 | `gitfurl cli extract` | `cli._extract_command()` → `extract.plan_extract()`, `extract.extract()` (through `route.run_native()` when a CRC opt-in is on, for the log and timeline) | FreeArc archives beside the installer, into an existing prefix |
 | `gitfurl cli extract-inno` | `cli._extract_inno_command()` → `inno.plan_inno_extract()`, `inno.extract_inno_files()` | files Inno Setup stores for `{app}` |
@@ -128,7 +141,9 @@ Notes:
 | Native checksum tool (manual) | `native/gitfurl-codecs/examples/cmcheck.rs` | prints CRC-32s and SHA-256s, writes no decoded data |
 | Install script (run by a user) | `install.sh` | downloads the release program and `SHA256SUMS` over HTTPS, checks it, installs it or runs it once; the only network-using file, never called by the app (see the [user guide](user-guide.md#install-script)) |
 | Sandbox wrapper (manual) | `tools/sandbox.sh` | bubblewrap, network off, NixOS only; not part of the app |
-| Asset generator | `tools/make_assets.py` | `assets/*.svg`, dividers, the facts label colours |
+| Artwork generator | `tools/make_manual_assets.py` (`tools/make_assets.py` runs the same `main()`) | banner, social preview, icon and Project Facts SVGs from `assembly_art.py` and `tools/manual_layouts.json`; `--check`, `--png`, `--social-png` (see [design-system.md](design-system.md#artwork)) |
+| FreeArc developer tools (manual) | `tools/check_farc_block.py`, `tools/bench_farc_synthetic.py`, `tools/fuzz_farc.py`, `tools/probe_farc_footer.py` | one block against reference checksums, synthetic timings, bounded fuzz targets, a footer report; see [development.md](development.md) and [testing.md](testing.md#bounded-freearc-fuzz-targets) |
+| Container smoke test (manual) | `tools/container_smoke.py` | a synthetic installer in the container image; see [docker.md](docker.md) |
 | Release build | `.github/workflows/release.yml` | PyInstaller single file on a `v*` tag, draft release; it builds the native module (Rust 1.99.1, maturin 1.15.0, `cargo test --locked`) and bundles it, and the smoke test requires `native decoders: cm, rolz` |
 
 ## Control flow: `gitfurl cli install`
@@ -229,7 +244,8 @@ For `extract-inno` the source is the setup file itself: `inno.read_setup()` give
 | Setup's registry values (opt-in) | `system.reg`, `user.reg` in the prefix; copies from before the change in `runner.logs_root()` (0600) | `setup_entries.apply_entries()` |
 | Setup's menu entries (opt-in, outside the prefix) | `$XDG_DATA_HOME/applications/gitfurl-NAME-*.desktop` (0644) | `setup_entries.apply_entries()` |
 | The window's menu entry and icon (opt-in) | `$XDG_DATA_HOME/applications/gitfurl.desktop`, `$XDG_DATA_HOME/icons/hicolor/64x64/apps/gitfurl.png` | `desktop.apply()` |
-| The window's view settings | `$XDG_CONFIG_HOME/gitfurl/view.json` (usually `~/.config`; 0600) | `viewprefs.py` |
+| The window's view settings, the guide's language and seen flag, guided pages on or off | `$XDG_CONFIG_HOME/gitfurl/view.json` (usually `~/.config`; 0600) | `viewprefs.py` |
+| Saved installation defaults (only when the user saves them) | `$XDG_CONFIG_HOME/gitfurl/install-defaults.json` (0600) | `installprefs.save()` |
 | Prefix deletion log `<prefix>-<stamp>.delete.log` and timeline (mode 0600) | `runner.logs_root()` | `prefix_delete.perform_delete_prefix()` (it also removes the prefix and the menu entries gitfurl wrote for it) |
 | Inno Setup's own log (unattended) | inside the prefix | Setup itself; read by `unattended.read_report()` |
 | A support report (only when asked, mode 0600, a new file, never through a link) | the file the user names (`report -o FILE`, the window's Save…) | `report.write_report()` |
@@ -252,6 +268,7 @@ flowchart LR
       n3["cm_available() check, then pytest with gitfurl._codecs"]
     end
     c5["secrets job: gitleaks over the whole history"]
+    c6["artwork job: make_manual_assets.py --check, two --social-png renders with pinned resvg 0.50.0, compared with the tracked PNG"]
   end
   codeql["codeql.yml: push, PR, weekly schedule"]
   rel["release.yml: v* tag → lint, test, native module, PyInstaller, smoke test, SHA256SUMS, draft release"]
@@ -300,6 +317,20 @@ flowchart LR
 | `tests/test_install_script.py` | `install.sh` with `sh` (fake program served from a local folder, fake curl and wget, `id` and `uname` shims) | - |
 | `tests/test_prefix_delete.py` | `prefix_delete` (refusals, `in_use`, counts, deletion with links, swaps, mounts, menu-entry matching, log and timeline), `cli prefix delete`, the window's plan and result texts | `setup_entries.shortcut_text` for the entries |
 | `tests/test_gui_delete_xvfb.py` | the library's "Delete..." in the real window (Cancel and OK) | `tests/gui_delete_driver.py` (`xvfb-run -a`) |
+| `tests/test_choices_focus.py` | `choices_panel`: keyboard focus kept on the same choice when the card is rebuilt, and not moved to a disabled control | - |
+| `tests/test_native_plan_advice.py` | `route`, `namelinks`, `detect`, `timeline`: the native plan's advice (a `--link-names` suggestion without turning it on, mapped and missing names, no Setup-only warnings on the native route, the setup-entries wording) | `tests/test_namelinks.py` (`Base`) |
+| `tests/test_wine_allocations.py` | `runner`, `timeline`: Wine's allocation errors counted in the last 2 MiB of Setup's output | `tests/test_gitfurl.py` (`RunEventHelpers`) |
+| `tests/test_farc_block_check.py` | `tools/check_farc_block.py` with synthetic blocks (lzma, rolz with each backend, cm; wrong reference, memory cap, bounds and links, no paths or hashes in the output) | `tests/rolz_writer.py`, `tests/cm_writer.py` |
+| `tests/test_farc_fuzz_harness.py` | `tools/fuzz_farc.py` smoke mode for every target, reproducibility, a seed folder that already exists | - |
+| `tests/test_installprefs.py` | `installprefs` (round trip, reset, only the allowed booleans, a link neither read nor replaced) | - |
+| `tests/test_onboarding.py` | `i18n` catalogs and placeholders, `tutorial` navigation, the language and seen flag in `viewprefs`, the guided-pages setting | - |
+| `tests/test_manual.py` | `manual`: Next and Run guards, controls keep their values between pages | - |
+| `tests/test_page_turn.py` | `page_turn`: fold direction and bounds, reduced motion without Tk, the fixed hinge, the 45 % drag threshold | - |
+| `tests/test_assembly_art.py` | `assembly_art`: the model's bounds, support and overlaps, deterministic SVG, the painter's order, the palette | - |
+| `tests/test_build_progress.py` | `build_progress`: the last piece kept for a finished run; unknown progress adds no pieces | - |
+| `tests/test_manual_assets.py` | `tools/make_manual_assets.py`: the tracked SVGs and their copies reproduce, Project Facts keeps its safety text and four steps, the social export accepts only resvg 0.50.0 and refuses renderer messages | - |
+| `tests/test_fonts_local.py` | `fonts_local`: the bundled fonts and their licences exist, only those paths are registered, fallbacks without Fontconfig or files | - |
+| `tests/test_workshop_theme.py` | `theme`: contrast of the primary and selected colours, status colours separate from the primary, the font preferences | - |
 
 Test-only helpers (not tests themselves):
 
@@ -317,7 +348,8 @@ Local check with the pinned versions: `ruff==0.11.13 check src tests` and `PYTHO
 
 ## What this map does not show
 
-- The internal structure of `gui.py` (about 2,510 lines: pages, dialogs and the run loop in one `main()` closure). Its pages are named in the [user guide](user-guide.md); the map shows only its calls into the core.
+- The internal structure of `gui.py` (about 3,350 lines: pages, dialogs and the run loop in one `main()` closure).
+- `tui.py` has no tests of its own; its pseudo-terminal check on 2026-11-28 is in [testing.md](testing.md#roadmap-previews-2026-11-28-utc). Its pages are named in the [user guide](user-guide.md); the map shows only its calls into the core.
 - Decoder internals of `farc_codecs.py`, `farc_rolz.py` and the native crate, and the record layouts of `inno.py`: they follow the clean-room specifications, which are not in the repository.
 - Timing: which calls happen on Tk's thread and which on the worker thread beyond the sequence above.
 
