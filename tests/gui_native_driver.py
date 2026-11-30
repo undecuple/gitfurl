@@ -246,7 +246,7 @@ def check_window_text_sizes(root, ui):
 
 
 def check_destination(root, ui, plan_text, texts):
-    """The Destination row: the default, Browse (the folder dialog is a stand-in) inside and
+    """The Install folder row: the default, Browse (the folder dialog is a stand-in) inside and
     outside the prefix's drive_c, a typed folder that is refused, the unpack into a nested new
     folder, and the reset when another prefix is chosen."""
     from gitfurl.prefixes import prefixes_root

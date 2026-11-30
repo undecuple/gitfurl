@@ -74,6 +74,9 @@ class Picked:
     how: str  # "asked", "the script's defaults (...)", "given on the command line", "shown"
     setup: object = None  # gitfurl.inno.Setup
     notes: list[str] = field(default_factory=list)
+    # the install folder the user chose (--dest, the window's Install folder row), as gitfurl
+    # passes it to Setup or unpacks into; "" when the route's default is used
+    folder: str = ""
 
     @property
     def applied(self) -> bool:
@@ -113,8 +116,12 @@ class Picked:
                           "does not run in a silent install") if self.mode == MODE_SWITCHES
                     else "Setup offers it at the end")
             out.append(f"  postinstall: {clean(p.description, 80)}: {what}")
-        if self.choices.default_dir:
-            out.append(f"  install folder: Setup's default is {clean(self.choices.default_dir, 120)}"
+        default = clean(self.choices.default_dir, 120) if self.choices.default_dir else ""
+        if self.folder:
+            out.append(f"  install folder: {clean(self.folder, 160)} (your answer"
+                       + (f"; Setup's default is {default}" if default else "") + ")")
+        elif default:
+            out.append(f"  install folder: Setup's default is {default}"
                        + ("; gitfurl uses C:\\Games\\PREFIX" if self.mode != MODE_WIZARD else ""))
         out.extend(f"  note: {n}" for n in self.notes)
         out.extend(f"  not seen: {u}" for u in self.choices.unseen)

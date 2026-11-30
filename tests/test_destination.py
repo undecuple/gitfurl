@@ -1,4 +1,4 @@
-"""The native route's destination (--dest, the window's Destination row).
+"""The native route's destination (--dest, the window's Install folder row).
 
 Synthetic only: FreeArc archives from tests/farc_writer.py, Inno Setup headers from
 tests/inno_writer.py, and plain temporary folders as prefixes. No Wine program runs, no real
@@ -348,14 +348,14 @@ class InstallTests(EntriesBase):
             self.assertIn("error: the destination may not contain '.' or '..'", err)
             self.assertIn("Nothing was run.", err)
 
-    def test_wine_route_says_it_does_not_apply(self):
+    def test_wine_route_passes_the_folder_to_setup(self):
         self.make_prefix()
         with no_process(), mock.patch("shutil.which", return_value="/x/wine"):
             code, out, _ = run_cli("install", str(self.setup), "--prefix", "p1", "--dry-run",
                                    "--route", "wine", "--dest", self.DEST)
         self.assertEqual(code, 0)
-        self.assertIn("--dest does not apply to the Wine/Proton route: Setup runs and picks "
-                      "its own folder", out)
+        self.assertNotIn("--dest does not apply", out)
+        self.assertIn("'/DIR=C:\\Apps\\The Game'", out)  # tests/test_wine_dest.py has more
 
 
 class WindowHelperTests(unittest.TestCase):
@@ -413,7 +413,7 @@ class WindowHelperTests(unittest.TestCase):
         self.assertEqual(gui.pick_destination(self.prefix, "C:\\Games\\p1", "p1", ask),
                          (None, None))  # cancelled
         ask.assert_called_once_with(
-            title="Choose the folder to unpack into (inside the prefix's drive C:)",
+            title="Choose the folder to install into (inside the prefix's drive C:)",
             initialdir=str(self.drive_c), mustexist=True)
         ask.return_value = str(self.drive_c / "Apps")
         self.assertEqual(gui.pick_destination(self.prefix, "C:\\Games\\Kept Name", "p1", ask),

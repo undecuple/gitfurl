@@ -172,6 +172,49 @@ def _case_variant(folder: Path, name: str) -> str | None:
     return None
 
 
+def destination_problem(prefix: Path, parts: tuple[str, ...],
+                        exists: str | None = None) -> str | None:
+    """What is wrong with the destination drive_c/<parts> in the prefix as it is now, or None:
+    the folder must be new; each folder above it that exists must be a real folder (no
+    symbolic link) spelt as on disk (Windows ignores letter case); below a Program Files
+    folder, which must exist, the folder directly below it must be new. Reads lstat and folder
+    listings only. `exists`: the text after the path when the folder itself exists (default:
+    the native route's words)."""
+    dest = prefix.joinpath("drive_c", *parts)
+    at = prefix / "drive_c"
+    pf = PROGRAM_FILES.get(parts[0].casefold())
+    for i, part in enumerate(parts):
+        win = clean(windows_path(parts[:i + 1]), 160)
+        path = at / part
+        try:
+            st = os.lstat(path)
+        except FileNotFoundError:
+            other = _case_variant(at, part)
+            if other is not None:
+                there = clean(windows_path((*parts[:i], other)), 160)
+                return (f"{win} would be the same folder as {there}, which exists (Windows "
+                        "ignores letter case); use that spelling or another name")
+            if pf is not None and i == 0:
+                return (f"{pf} does not exist in this prefix; gitfurl does not create "
+                        "Wine's own folders")
+            return None  # this folder and the ones below it are created
+        except OSError as exc:
+            return f"{win} could not be checked ({exc.strerror or exc})"
+        if i == len(parts) - 1:
+            return (f"the destination already exists: {dest}. "
+                    + (exists or "gitfurl only extracts into a new folder"))
+        if pf is not None and i == 1:
+            return (f"{win} already exists; below {pf} gitfurl only creates a folder that "
+                    f"is new directly below it (use another name, or C:\\{DEFAULT_PARENT})")
+        if stat.S_ISLNK(st.st_mode):
+            return (f"{win} is a symbolic link in the prefix ({path}); gitfurl does not "
+                    "follow links on the way to the destination")
+        if not stat.S_ISDIR(st.st_mode):
+            return f"{win} is not a folder in the prefix ({path})"
+        at = path
+    return None
+
+
 EXTRACTS_ONLY = ("This extracts files only. The installer is not run: no registry entries, no "
                  "redistributables, no shortcuts and none of its own steps. The result may "
                  "not work.")
@@ -263,44 +306,9 @@ class ExtractPlan:
         return windows_path(self.win_parts)
 
     def dest_problem(self) -> str | None:
-        """What is wrong with the destination in the prefix as it is now, or None: the folder
-        must be new; each folder above it that exists must be a real folder (no symbolic link)
-        spelt as on disk (Windows ignores letter case); below a Program Files folder, which must
-        exist, the folder directly below it must be new. Reads lstat and folder listings only.
-        """
-        parts = self.win_parts
-        at = self.prefix / "drive_c"
-        pf = PROGRAM_FILES.get(parts[0].casefold())
-        for i, part in enumerate(parts):
-            win = clean(windows_path(parts[:i + 1]), 160)
-            path = at / part
-            try:
-                st = os.lstat(path)
-            except FileNotFoundError:
-                other = _case_variant(at, part)
-                if other is not None:
-                    there = clean(windows_path((*parts[:i], other)), 160)
-                    return (f"{win} would be the same folder as {there}, which exists (Windows "
-                            "ignores letter case); use that spelling or another name")
-                if pf is not None and i == 0:
-                    return (f"{pf} does not exist in this prefix; gitfurl does not create "
-                            "Wine's own folders")
-                return None  # this folder and the ones below it are created
-            except OSError as exc:
-                return f"{win} could not be checked ({exc.strerror or exc})"
-            if i == len(parts) - 1:
-                return (f"the destination already exists: {self.dest}. gitfurl only extracts "
-                        "into a new folder")
-            if pf is not None and i == 1:
-                return (f"{win} already exists; below {pf} gitfurl only creates a folder that "
-                        f"is new directly below it (use another name, or C:\\{DEFAULT_PARENT})")
-            if stat.S_ISLNK(st.st_mode):
-                return (f"{win} is a symbolic link in the prefix ({path}); gitfurl does not "
-                        "follow links on the way to the destination")
-            if not stat.S_ISDIR(st.st_mode):
-                return f"{win} is not a folder in the prefix ({path})"
-            at = path
-        return None
+        """What is wrong with the destination in the prefix as it is now, or None (see
+        destination_problem)."""
+        return destination_problem(self.prefix, self.win_parts)
 
     def problem(self) -> str | None:
         """What stops a real extraction now (prefix missing, folder exists, space), or None."""

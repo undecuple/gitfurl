@@ -44,6 +44,9 @@ class InstallPlan:
     # A gitfurl.unattended.UnattendedPlan: run an Inno Setup installer without its wizard
     # (its switches are already in argv). Off by default.
     unattended: object = None
+    # A gitfurl.unattended.WizardFolder: the install folder the user chose, suggested to
+    # Setup's own wizard with /DIR= (already in argv). None: Setup keeps its own default.
+    wizard_folder: object = None
     # Keep Wine's Mono and Gecko install dialogs when the prefix is created (wine runtime).
     # Off by default: wineboot gets prefixes.QUIET_WINEBOOT_ENV.
     wine_addons: bool = False
@@ -97,7 +100,7 @@ def build_plan(installer: Path, prefix_name: str, env: dict[str, str] | None = N
                runtime: str = "wine", proton_path: str | None = None,
                portable: bool = False, scan=None,
                memory_limit: bool = False, unattended=None,
-               wine_addons: bool = False) -> InstallPlan:
+               wine_addons: bool = False, wizard_folder=None) -> InstallPlan:
     prefix = prefix_path(prefix_name, env)
     # Wine's menu builder is off for every run (Wine and Proton, portable or not).
     extra = without_wine_menus(runtime_env(runtime, proton_path))
@@ -119,7 +122,8 @@ def build_plan(installer: Path, prefix_name: str, env: dict[str, str] | None = N
                      "(memory limit; turn it off with --no-memory-limit)")
     return InstallPlan(
         argv=["umu-run" if runtime == "proton" else "wine", str(installer),
-              *(unattended.args() if unattended is not None else [])],
+              *(unattended.args() if unattended is not None else
+                wizard_folder.args() if wizard_folder is not None else [])],
         prefix=prefix,
         cwd=installer.parent,
         env_overrides={"WINEPREFIX": str(prefix), **extra},
@@ -129,6 +133,7 @@ def build_plan(installer: Path, prefix_name: str, env: dict[str, str] | None = N
         scan=scan,
         memory_limit=memory_limit,
         unattended=unattended,
+        wizard_folder=wizard_folder if unattended is None else None,
         wine_addons=wine_addons,
     )
 
@@ -445,6 +450,8 @@ class ExecResult:
     memory: object = None  # gitfurl.memlimit.MemoryReport when the memory limit was on
     crash_seen_s: float | None = None  # seconds into the run when Wine's crash handler was seen
     unattended: object = None  # gitfurl.unattended.UnattendedReport for an unattended run
+    # whether the install folder suggested to Setup's wizard exists after the run
+    folder_line: str | None = field(default=None, kw_only=True)
     wine_allocation_failures: int = field(default=0, kw_only=True)  # observed in output tail
     # the copy of Setup's own log kept next to the run's log (an unattended Inno run)
     setup_log: Path | None = field(default=None, kw_only=True)
@@ -495,6 +502,8 @@ def describe_result(result) -> str | None:
         text += "\n" + "\n".join(result.unattended.lines())
     if result.setup_log is not None:
         text += f"\nSetup's own log (a copy kept with the run's log): {result.setup_log}"
+    if result.folder_line:
+        text += "\n" + result.folder_line
     if result.memory is not None:
         text += "\n" + "\n".join(result.memory.lines())
     if result.wine_allocation_failures:
@@ -693,6 +702,7 @@ def execute(plan: InstallPlan, wine: str, env: dict[str, str] | None = None, run
     memory_report = None
     unattended_report = None
     setup_log = None
+    folder_line = None
     allocation_failures = 0
     fd = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
@@ -780,6 +790,9 @@ def execute(plan: InstallPlan, wine: str, env: dict[str, str] | None = None, run
                                      log_path.with_name(log_path.stem + ".setup.log"))
                 if setup_log is not None:
                     log.write(f"--- Setup's own log kept as {setup_log}\n")
+            if plan.wizard_folder is not None and started:
+                folder_line = plan.wizard_folder.after_run(plan.prefix)
+                log.write(f"--- {folder_line}\n")
             if memory_report is not None:
                 for line in memory_report.lines():
                     log.write(f"--- {line}\n")
@@ -789,6 +802,8 @@ def execute(plan: InstallPlan, wine: str, env: dict[str, str] | None = None, run
             event("progress_final", line=final.line())
         _tl_exit(options.timeline, proc.returncode, control, started, crash["seen_s"],
                  unattended_report, memory_report)
+        if folder_line:
+            _tl_add(options.timeline, "note", "Install folder checked after the run", folder_line)
         if allocation_failures:
             title, detail, _ = _allocation_texts(allocation_failures)
             _tl_add(options.timeline, "note", title, detail)
@@ -818,7 +833,8 @@ def execute(plan: InstallPlan, wine: str, env: dict[str, str] | None = None, run
             events.close()
     return ExecResult(CANCELLED_STATUS if control.cancelled else proc.returncode, log_path,
                       memory=memory_report, unattended=unattended_report, setup_log=setup_log,
-                      wine_allocation_failures=allocation_failures, **facts)
+                      wine_allocation_failures=allocation_failures, folder_line=folder_line,
+                      **facts)
 
 
 def _wait_for_settings(plan: InstallPlan, wine: str, child_env, options: RunOptions, log,
