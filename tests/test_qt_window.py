@@ -60,6 +60,10 @@ def texts(layout_owner) -> list[str]:
 class QtBase(Base):
     def setUp(self):
         super().setUp()
+        self.config = self.base / "config"
+        patcher = mock.patch.dict("os.environ", {"XDG_CONFIG_HOME": str(self.config)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.arc("NAME-01.bin", lzma_blocks())
         self.arc("NAME-02.bin", chain_blocks())
         self.win = qw.BookletWindow(which=fake_which)
@@ -260,6 +264,76 @@ class RailTests(QtBase):
             self.assertEqual(ink, theme.CREAM.upper())
             for ground in (theme.CHARCOAL, theme.FOREST_SLATE):
                 self.assertGreaterEqual(theme.contrast_ratio(ink, ground), 4.5)
+
+
+class SettingsTests(QtBase):
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(self.reset_scale)
+        self.page = self.win.settings
+        self.view = self.config / "gitfurl" / "view.json"
+        self.install = self.config / "gitfurl" / "install-defaults.json"
+
+    def reset_scale(self):
+        qw.style.TEXT_SCALE = 1.0
+        APP.setStyleSheet(qw.stylesheet())
+
+    def test_groups_and_defaults(self):
+        texts_on_page = texts(self.page.widget)
+        for word in ("Where games go", "Running Setup", "Window", "Prefixes folder",
+                     "Use the classic window", "Answer Setup's questions from gitfurl"):
+            self.assertTrue(any(word in t for t in texts_on_page + [
+                b.text() for b in self.page.widget.findChildren(qw.QCheckBox)]), word)
+        self.assertTrue(self.page.size_radio["normal"].isChecked())
+        self.assertTrue(self.page.classic.isChecked())  # plain gitfurl opens the classic one
+        self.assertFalse(self.page.prompts.isEnabled())  # until the setup prompts land
+        self.assertIn("gitfurl/prefixes", self.page.prefix_place.text())
+
+    def test_nothing_is_written_or_applied_before_save(self):
+        self.page.size_radio["larger"].setChecked(True)
+        self.page.detailed.setChecked(True)
+        self.assertEqual(self.page.status.text(), "Not saved yet.")
+        self.assertFalse(self.view.exists())
+        self.assertFalse(self.install.exists())
+        self.assertEqual(qw.style.TEXT_SCALE, 1.0)
+        self.assertFalse(self.win.opts.detailed_log)
+
+    def test_save_round_trip_through_the_prefs_files(self):
+        self.view.parent.mkdir(parents=True)
+        self.view.write_text('{"language": "es"}')  # kept by Save
+        self.page.load()
+        self.page.size_radio["larger"].setChecked(True)
+        self.page.remember.setChecked(True)
+        self.page.classic.setChecked(False)
+        self.page.detailed.setChecked(True)
+        self.page.scan.setChecked(True)
+        self.page.save_btn.click()
+        self.assertTrue(self.page.status.text().startswith("Saved."))
+        view, inst = qw.viewprefs.load(self.view), qw.installprefs.load(self.install)
+        self.assertEqual((view.text_size, view.remember_size, view.window, view.language),
+                         ("larger", True, "booklet", "es"))
+        self.assertEqual((inst.detailed_log, inst.scan, inst.show_changes), (True, True, False))
+        for path in (self.view, self.install):
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        # applied: the text size now, the detailed log for new runs
+        self.assertEqual(qw.style.TEXT_SCALE, 1.2)
+        self.assertTrue(self.win.opts.detailed_log)
+        # a new window reads the same files back
+        other = qw.BookletWindow(which=fake_which)
+        self.addCleanup(other.close)
+        self.assertTrue(other.settings.size_radio["larger"].isChecked())
+        self.assertFalse(other.settings.classic.isChecked())
+        self.assertTrue(other.settings.scan.isChecked())
+        self.assertTrue(other.opts.detailed_log)
+
+    def test_remember_size_writes_the_size_on_close_only_when_on(self):
+        self.win.resize(1000, 700)
+        self.win.close()
+        self.assertFalse(self.view.exists())
+        self.page.remember.setChecked(True)
+        self.page.save()
+        self.win.close()
+        self.assertEqual(qw.viewprefs.load(self.view).size, "1000x700")
 
 
 class RunTests(QtBase):

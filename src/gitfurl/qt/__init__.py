@@ -11,10 +11,16 @@ MISSING = ("gitfurl: the Qt window needs PySide6, which is not installed (it is 
            "'qt' extra); start gitfurl without --qt or GITFURL_UI=qt for the default window.")
 
 
-def main() -> int:
+def available() -> bool:
     try:
         import PySide6.QtWidgets  # noqa: F401
     except ImportError:
+        return False
+    return True
+
+
+def main() -> int:
+    if not available():
         print(MISSING, file=sys.stderr)
         return 2
     from gitfurl.qt.window import run

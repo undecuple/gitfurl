@@ -31,6 +31,39 @@ class SwitchTests(unittest.TestCase):
             self.assertEqual(err.strip(), MISSING)
             self.assertEqual(len(err.strip().splitlines()), 1)
 
+    def test_saved_window_choice(self):
+        """Settings' "Use the classic window" off: plain gitfurl opens the Qt window; without
+        PySide6 it says so in one line and opens the classic one; GITFURL_UI=tk wins."""
+        from gitfurl import viewprefs
+
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {"XDG_CONFIG_HOME": tmp, "GITFURL_UI": ""}
+            path = Path(tmp) / "gitfurl" / "view.json"
+            self.assertIsNone(viewprefs.save(viewprefs.ViewPrefs(window="booklet"), path))
+            with mock.patch.dict("os.environ", env), \
+                    mock.patch("gitfurl.qt.available", return_value=True), \
+                    mock.patch("gitfurl.qt.main", return_value=0) as qt:
+                self.assertEqual(app.main([]), 0)
+            qt.assert_called_once()
+            err = io.StringIO()
+            with mock.patch.dict("os.environ", env), \
+                    mock.patch("gitfurl.qt.available", return_value=False), \
+                    mock.patch("gitfurl.gui.main", return_value=0) as tk, \
+                    contextlib.redirect_stderr(err):
+                self.assertEqual(app.main([]), 0)
+            tk.assert_called_once()
+            self.assertEqual(len(err.getvalue().strip().splitlines()), 1)
+            with mock.patch.dict("os.environ", {**env, "GITFURL_UI": "tk"}), \
+                    mock.patch("gitfurl.qt.main", side_effect=AssertionError("Qt opened")), \
+                    mock.patch("gitfurl.gui.main", return_value=0) as tk:
+                self.assertEqual(app.main([]), 0)
+            self.assertEqual(viewprefs.load(path).window, "booklet")
+            self.assertIsNone(viewprefs.save(viewprefs.ViewPrefs(), path))
+            with mock.patch.dict("os.environ", env), \
+                    mock.patch("gitfurl.qt.main", side_effect=AssertionError("Qt opened")), \
+                    mock.patch("gitfurl.gui.main", return_value=0) as tk:
+                self.assertEqual(app.main([]), 0)  # the default: the classic window
+
     def test_other_arguments_still_point_to_the_cli(self):
         code, err = self.run_app(["--qt", "x"])
         self.assertEqual(code, 2)

@@ -25,7 +25,6 @@ from PySide6.QtGui import (
     QPainter,
     QPen,
     QShortcut,
-    QTextOption,
 )
 from PySide6.QtWidgets import (
     QApplication,
@@ -38,7 +37,6 @@ from PySide6.QtWidgets import (
     QFrame,
     QGridLayout,
     QHBoxLayout,
-    QLabel,
     QLineEdit,
     QMainWindow,
     QPlainTextEdit,
@@ -52,20 +50,28 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from gitfurl import __version__, activity, route, theme
+from gitfurl import __version__, activity, installprefs, route, theme, viewprefs
 from gitfurl import planview as core
 from gitfurl import summary as whatmod
 from gitfurl import timeline as tlmod
 from gitfurl.prefixes import list_prefixes, prefixes_root
-from gitfurl.qt import art, model
+from gitfurl.qt import art, model, style
 from gitfurl.qt.blocks import BlockBand, block_pixmap
+from gitfurl.qt.common import (  # noqa: F401 - mono_box and BOX_LINES for tests
+    BOX_LINES,
+    CONTENT_MAX,
+    clear,
+    label,
+    mono_box,
+    restyle,
+    scroll_page,
+)
 from gitfurl.qt.planbox import PlanView
-from gitfurl.qt.style import S, sizes, stylesheet
+from gitfurl.qt.settings_page import SettingsPage
+from gitfurl.qt.style import S, stylesheet
 from gitfurl.runner import describe_result, logs_root
 
 WIDE = 1100  # from this window width, Check and Build sit side by side
-CONTENT_MAX = 1100  # the page's content is at most this wide, centred
-BOX_LINES = 9  # the height of every scroll box, in lines
 
 NATIVE_STOP_LEAD = ("Stop ends the unpack between files. Files already written are kept and "
                     "nothing is deleted.")
@@ -90,47 +96,6 @@ def build_text(summary: str) -> str:
     return "\n".join(summary.splitlines()[1:])
 
 
-def label(text="", name=None, wrap=True) -> QLabel:
-    lab = QLabel(text)
-    lab.setWordWrap(wrap)
-    lab.setTextInteractionFlags(Qt.TextSelectableByMouse)
-    if name:
-        lab.setObjectName(name)
-    return lab
-
-
-def mono_box(text: str, lines: int = BOX_LINES) -> QPlainTextEdit:
-    """A read-only monospace box of a fixed height; long text scrolls, lines wrap at words."""
-    box = QPlainTextEdit(text)
-    box.setReadOnly(True)
-    font = QFontDatabase.systemFont(QFontDatabase.FixedFont)
-    font.setPixelSize(sizes()["mono"])
-    box.setFont(font)
-    box.setLineWrapMode(QPlainTextEdit.WidgetWidth)
-    box.setWordWrapMode(QTextOption.WordWrap)
-    box.ensurePolished()  # the stylesheet's monospace size decides the height
-    box.setFixedHeight(box.fontMetrics().lineSpacing() * lines + 14)
-    return box
-
-
-def restyle(widget, **props) -> None:
-    for key, value in props.items():
-        widget.setProperty(key, value)
-    widget.style().unpolish(widget)
-    widget.style().polish(widget)
-
-
-def clear(layout) -> None:
-    """Remove and delete every item of a layout now (hidden at once, deleted later)."""
-    while layout.count():
-        item = layout.takeAt(0)
-        if item.widget() is not None:
-            item.widget().hide()
-            item.widget().deleteLater()
-        elif item.layout() is not None:
-            clear(item.layout())
-
-
 def step_header(number: int, title: str) -> QWidget:
     """A booklet step: a large light numeral and its title."""
     box = QWidget()
@@ -140,28 +105,6 @@ def step_header(number: int, title: str) -> QWidget:
     row.addWidget(label(str(number), "numeral", wrap=False))
     row.addWidget(label(title, "steptitle", wrap=False), 1, Qt.AlignVCenter)
     return box
-
-
-def scroll_page(title: str, lead: str = "") -> tuple[QWidget, QVBoxLayout]:
-    """A rail page: a scroll area with a centred column, its title and a short lead. Returns
-    the page and the column's layout."""
-    scroll = QScrollArea(objectName="pagescroll")
-    scroll.setWidgetResizable(True)
-    scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-    body = QWidget(objectName="page")
-    centre = QHBoxLayout(body)
-    centre.setContentsMargins(S["xl"], S["xl"], S["xl"], S["lg"])
-    column = QWidget(objectName="page")
-    column.setMaximumWidth(CONTENT_MAX)
-    centre.addWidget(column, 1)
-    lay = QVBoxLayout(column)
-    lay.setContentsMargins(0, 0, 0, 0)
-    lay.setSpacing(S["md"])
-    lay.addWidget(label(title, "pagetitle"))
-    if lead:
-        lay.addWidget(label(lead, "lead"))
-    scroll.setWidget(body)
-    return scroll, lay
 
 
 class HouseView(QWidget):
@@ -270,7 +213,10 @@ class BookletWindow(QMainWindow):
         super().__init__()
         self.which = which
         self.create_prefix = route.native_prefix_create  # how a native run makes its prefix
-        self.opts = model.Options()
+        # the saved defaults (Settings): only the detailed log applies to this window's runs
+        self.opts = model.Options(detailed_log=installprefs.load().detailed_log)
+        self.switches: dict[str, QCheckBox] = {}
+        self.entered: dict = {}  # page key: called when the page is shown
         self.installer = ""
         self.title_override: str | None = None
         self.done_prefix: str | None = None  # the prefix of a finished run of this installer
@@ -499,8 +445,8 @@ class BookletWindow(QMainWindow):
         for k, tab in self.nav.items():
             restyle(tab, selected="true" if k == key else "false")
         self.current_page = key
-        entered = getattr(self.pages[key], "entered", None)
-        if callable(entered):
+        entered = self.entered.get(key)
+        if entered is not None:
             entered()
 
     def _history_page(self) -> QWidget:
@@ -509,9 +455,26 @@ class BookletWindow(QMainWindow):
         return page
 
     def _settings_page(self) -> QWidget:
-        page, lay = scroll_page("Settings", "Settings appear here.")
-        lay.addStretch(1)
-        return page
+        self.settings = SettingsPage(apply=self.apply_settings)
+        return self.settings.widget
+
+    def apply_settings(self, view, install) -> None:
+        """After Settings' Save: the text size now, the detailed-log switch for new runs."""
+        if style.TEXT_SCALE != view.scale:
+            style.TEXT_SCALE = view.scale
+            app = QApplication.instance()
+            if app is not None:
+                app.setStyleSheet(stylesheet())
+        if self.run is None:
+            self.switches["detailed_log"].setChecked(install.detailed_log)
+
+    def closeEvent(self, event):  # noqa: N802 - Qt's name
+        """With Remember window size on (saved in Settings), keep this size for the next
+        start. Nothing is written otherwise."""
+        prefs = viewprefs.load()
+        if prefs.remember_size:
+            viewprefs.save(replace(prefs, size=f"{self.width()}x{self.height()}"))
+        super().closeEvent(event)
 
     def _row(self, lay, widget, note):
         lay.addWidget(widget)
@@ -525,6 +488,7 @@ class BookletWindow(QMainWindow):
         box.setChecked(getattr(self.opts, key))
         box.toggled.connect(lambda on: self._set(**{key: on}))
         self._row(lay, box, note)
+        self.switches[key] = box
         return box
 
     def _advanced_rows(self) -> QWidget:
@@ -999,9 +963,14 @@ def application() -> QApplication:
 
 
 def run() -> int:
+    prefs = viewprefs.load()
+    style.TEXT_SCALE = prefs.scale  # the saved text size, before the stylesheet is made
     app = application()
     win = BookletWindow()
-    win.resize(1440, 900)
+    width, height = (1440, 900)
+    if prefs.remember_size and prefs.size:
+        width, height = (int(n) for n in prefs.size.split("x"))
+    win.resize(width, height)
     win.show()
     QTimer.singleShot(0, win.refresh)
     return app.exec()

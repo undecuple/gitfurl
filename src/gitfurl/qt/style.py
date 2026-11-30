@@ -4,11 +4,15 @@ Text sizes scale from the application's font (the desktop's setting): body text 
 smaller than 14 px, and the other sizes keep the booklet's ratios to it."""
 from __future__ import annotations
 
+from pathlib import Path
+
 from gitfurl import theme as t
 
 S = t.SPACE
+ART = (Path(__file__).resolve().parent.parent / "art").as_posix()  # the check box marks
 RATIOS = {"body": 14, "small": 12, "heading": 18, "title": 26, "numeral": 44, "mono": 12,
           "wordmark": 26, "dialoglead": 15, "nav": 15}
+TEXT_SCALE = 1.0  # the saved text size (viewprefs.TEXT_SIZES); body text stays at least 14 px
 
 
 def sizes(app_px: float | None = None) -> dict[str, int]:
@@ -27,7 +31,7 @@ def sizes(app_px: float | None = None) -> dict[str, int]:
                 app_px = font.pointSizeF() * dpi / 72
         except ImportError:
             app_px = None
-    base = max(14.0, app_px or 14.0)
+    base = max(14.0, (app_px or 14.0) * TEXT_SCALE)
     out = {k: round(base * v / 14) for k, v in RATIOS.items()}
     out["mono"] = max(12, round(base * 0.75))  # the plan box stays small beside the text
     return out
@@ -55,6 +59,12 @@ QPushButton#navtab[selected="true"] {{ font-weight: bold; }}
 QPushButton#navtab[accent="build"]:checked {{ border-left-color: {t.WORKSHOP_BLUE}; }}
 QPushButton#navtab[accent="history"]:checked {{ border-left-color: {t.WORKSHOP_LIME}; }}
 QPushButton#navtab[accent="settings"]:checked {{ border-left-color: {t.WORKSHOP_YELLOW}; }}
+#grouptitle {{ font-size: {z['heading']}px; font-weight: bold; color: {t.CHARCOAL}; }}
+#settingname {{ font-weight: bold; color: {t.CHARCOAL}; }}
+#settingvalue {{ color: {t.CHARCOAL}; }}
+#savestatus[state="saved"] {{ color: {t.PAPER_OK}; font-weight: bold; }}
+#savestatus[state="pending"] {{ color: {t.PAPER_WARNING}; }}
+#savestatus[state="error"] {{ color: {t.PAPER_ERROR}; font-weight: bold; }}
 #pagetitle {{ font-size: {z['title']}px; font-weight: bold; color: {t.CHARCOAL}; }}
 #muted, #houselabel {{ color: {t.PAPER_MUTED}; font-size: {z['small']}px; }}
 #houselabel[failed="true"] {{ color: {t.PAPER_ERROR}; font-weight: bold; }}
@@ -118,6 +128,17 @@ QScrollArea {{ border: none; background: transparent; }}
 QScrollArea#advanced {{ border: 1px solid {t.PAPER_BORDER}; border-radius: 3px; }}
 #advancedinner {{ background: {t.PAPER_INPUT}; }}
 QCheckBox, QRadioButton {{ spacing: {S['sm']}px; }}
+QCheckBox::indicator, QRadioButton::indicator {{ width: 16px; height: 16px;
+    border: 1px solid {t.CHARCOAL}; background: {t.PAPER_INPUT}; }}
+QCheckBox::indicator {{ border-radius: 2px; }}
+QRadioButton::indicator {{ border-radius: 8px; }}
+QCheckBox::indicator:checked {{ border: none; width: 18px; height: 18px;
+    image: url({ART}/check.svg); }}
+QRadioButton::indicator:checked {{ border: none; width: 18px; height: 18px;
+    image: url({ART}/radio-on.svg); }}
+QCheckBox::indicator:disabled, QRadioButton::indicator:disabled {{
+    border-color: {t.PAPER_BORDER}; background: {t.PAPER}; }}
+QCheckBox:disabled, QRadioButton:disabled {{ color: {t.PAPER_MUTED}; }}
 QCheckBox:focus, QRadioButton:focus {{ color: {t.SELECTION_INK}; }}
 QProgressBar {{ background: {t.PAPER_BORDER}; border: none; max-height: 6px; }}
 QProgressBar::chunk {{ background: {t.WORKSHOP_LIME}; }}
