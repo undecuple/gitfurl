@@ -11,7 +11,7 @@ from pathlib import Path
 from xml.sax.saxutils import escape
 
 from gitfurl import theme as t
-from gitfurl.brick_art import APP_MILESTONES, APP_MODEL, svg_group
+from gitfurl.assembly_art import APP_MILESTONES, APP_MODEL, svg_group
 from gitfurl.pixelfont import BIG
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -98,7 +98,7 @@ def facts():
 
 
 def icon():
-    """Keep the original block-letter g, now on a warm forest-slate studded plate."""
+    """Keep the original block-letter g, now on a warm forest-slate pegged plate."""
     body = rect(0, 0, 256, 256, t.CHARCOAL, 36)
     body += rect(14, 18, 228, 228, "#18221D", 28)
     body += rect(14, 11, 228, 228, t.FOREST_SLATE, 28)
@@ -108,7 +108,7 @@ def icon():
     def circle(x, y, radius, fill):
         return f'<circle cx="{x}" cy="{y}" r="{radius}" fill="{fill}"/>'
 
-    # Studs are subdued so the letter remains the first read at desktop sizes.
+    # Pegs are subdued so the letter remains the first read at desktop sizes.
     for row in range(7):
         for col in range(7):
             if 1 <= row <= 5 and 1 <= col <= 5 and glyph[row-1][col-1] == "X":
@@ -118,7 +118,7 @@ def icon():
             body += circle(x, y, 9, "#4D6054")
             body += circle(x, y-1, 7, "#54675C")
 
-    # Cover the original glyph with smooth one- and two-stud tiles.
+    # Cover the original glyph with smooth one- and two-cell tiles.
     for row, line in enumerate(glyph):
         col = 0
         while col < len(line):

@@ -1,8 +1,8 @@
 """Original interlocking construction model for the instruction manual and branding.
 
-Coordinates are stud pitches, with a consistent orthographic isometric projection.
-A brick is 1.2 pitches tall; a plate is 0.4. The painter orders non-overlapping
-volumes from far to near and omits studs hidden by the next layer.
+Coordinates are grid pitches, with a consistent orthographic isometric projection.
+A block is 1.2 pitches tall; a plate is 0.4. The painter orders non-overlapping
+volumes from far to near and omits pegs hidden by the next layer.
 """
 from __future__ import annotations
 
@@ -11,23 +11,8 @@ from dataclasses import dataclass
 from gitfurl import theme
 
 
-# Decorative only: used by Workshop art, never by controls or status indicators.
-BRICK_RED, BRICK_YELLOW, BRICK_BLUE, BRICK_ORANGE, BRICK_LIME = (
-    theme.WORKSHOP_RED, theme.WORKSHOP_YELLOW, theme.WORKSHOP_BLUE,
-    theme.WORKSHOP_ORANGE, theme.WORKSHOP_LIME)
-WORKSHOP_COLORS = (BRICK_RED, BRICK_YELLOW, BRICK_BLUE, BRICK_ORANGE, BRICK_LIME)
-WORKSHOP_PALETTE = {
-    theme.BRICK_CORAL: BRICK_RED,
-    theme.TANGERINE: "#F35A48",
-    theme.SUNSHINE: BRICK_YELLOW,
-    theme.SKY_BLUE: BRICK_BLUE,
-    theme.LAVENDER: BRICK_ORANGE,
-    theme.BRICK_MINT: BRICK_LIME,
-}
-
-
 @dataclass(frozen=True)
-class Brick:
+class Piece:
     x: int
     y: int
     z: float
@@ -38,24 +23,21 @@ class Brick:
     terminal: bool = False
 
 
-# Installer console: each piece is on an integer stud grid and plate-height layer.
-# The dark terminal face is a printed brick, not a floating screen or a house.
+# Installer console: each piece is on an integer grid and plate-height layer.
+# The dark terminal face is a printed block, not a floating screen or a house.
 APP_MODEL = (
-    Brick(0, 0, 0, 10, 8, 0.4, theme.WORKSHOP_LIME),
-    Brick(0, 0, 0.4, 2, 6, 1.2, theme.WORKSHOP_RED),
-    Brick(8, 0, 0.4, 2, 6, 1.2, theme.WORKSHOP_RED),
-    Brick(2, 0, 0.4, 6, 2, 1.2, theme.WORKSHOP_YELLOW),
-    Brick(2, 4, 0.4, 2, 2, 1.2, theme.WORKSHOP_ORANGE),
-    Brick(6, 4, 0.4, 2, 2, 1.2, theme.WORKSHOP_ORANGE),
-    Brick(4, 4, 0.4, 2, 2, 0.4, theme.CREAM),
-    Brick(3, 0, 1.6, 4, 2, 1.2, theme.WORKSHOP_BLUE),
-    Brick(3, 0, 2.8, 4, 2, 1.2, theme.WORKSHOP_BLUE, terminal=True),
-    Brick(3, 0, 4, 4, 2, 0.4, theme.WORKSHOP_BLUE),
+    Piece(0, 0, 0, 10, 8, 0.4, theme.WORKSHOP_LIME),
+    Piece(0, 0, 0.4, 2, 6, 1.2, theme.WORKSHOP_RED),
+    Piece(8, 0, 0.4, 2, 6, 1.2, theme.WORKSHOP_RED),
+    Piece(2, 0, 0.4, 6, 2, 1.2, theme.WORKSHOP_YELLOW),
+    Piece(2, 4, 0.4, 2, 2, 1.2, theme.WORKSHOP_ORANGE),
+    Piece(6, 4, 0.4, 2, 2, 1.2, theme.WORKSHOP_ORANGE),
+    Piece(4, 4, 0.4, 2, 2, 0.4, theme.CREAM),
+    Piece(3, 0, 1.6, 4, 2, 1.2, theme.WORKSHOP_BLUE),
+    Piece(3, 0, 2.8, 4, 2, 1.2, theme.WORKSHOP_BLUE, terminal=True),
+    Piece(3, 0, 4, 4, 2, 0.4, theme.WORKSHOP_BLUE),
 )
 APP_MILESTONES = (1, 4, 7, 8, 10)
-# Both application and branding use exactly the same parts and stage order.
-MODEL = APP_MODEL
-MILESTONES = APP_MILESTONES
 WIDTH, HEIGHT = 340, 260
 UNIT = 18
 
@@ -82,16 +64,16 @@ def paint_order(pieces):
     """Stable topological painter order; assembly order breaks unrelated ties."""
     remaining = list(pieces)
     while remaining:
-        for i, brick in enumerate(remaining):
-            if not any(_behind(other, brick) for other in remaining if other is not brick):
+        for i, piece in enumerate(remaining):
+            if not any(_behind(other, piece) for other in remaining if other is not piece):
                 yield remaining.pop(i)
                 break
         else:
-            raise ValueError("brick model has an ambiguous painter cycle")
+            raise ValueError("assembly model has an ambiguous painter cycle")
 
 
-def scene(count, background=theme.PAPER, *, lit=False, palette=None, model=MODEL):
-    """Return simple vector primitives, with realistic raised cylindrical studs."""
+def scene(count, background=theme.PAPER, *, lit=False, model=APP_MODEL):
+    """Return simple vector primitives, with raised cylindrical pegs."""
     pieces = model[:max(0, min(len(model), count))]
     shapes = []
 
@@ -112,7 +94,7 @@ def scene(count, background=theme.PAPER, *, lit=False, palette=None, model=MODEL
         x0, y0, x1, y1 = b.x+g, b.y+g, b.x+b.w-g, b.y+b.d-g
         z0, z1 = b.z, b.z+b.h
         p = project
-        color = palette.get(b.color, b.color) if palette else b.color
+        color = b.color
         edge = theme.mix(color, theme.CHARCOAL, .32)
         top = theme.mix(color, "#FFFFFF", .12)
         polygon([p(x0, y1, z0), p(x1, y1, z0), p(x1, y1, z1), p(x0, y1, z1)],
@@ -121,7 +103,7 @@ def scene(count, background=theme.PAPER, *, lit=False, palette=None, model=MODEL
                 theme.mix(color, theme.CHARCOAL, .30), edge)
         polygon([p(x0, y0, z1), p(x1, y0, z1), p(x1, y1, z1), p(x0, y1, z1)], top, edge)
         if b.terminal:
-            # A printed inset panel on a standard brick face.
+            # A printed inset panel on a standard block face.
             y = y1 + .001
             polygon([p(x0+.24, y, z0+.15), p(x1-.24, y, z0+.15),
                      p(x1-.24, y, z1-.15), p(x0+.24, y, z1-.15)],
@@ -132,8 +114,8 @@ def scene(count, background=theme.PAPER, *, lit=False, palette=None, model=MODEL
                      p(x0+1.03, y, z0+.6), p(x0+.65, y, z0+.74)], ink)
             polygon([p(x0+1.7, y, z0+.3), p(x0+2.5, y, z0+.3),
                      p(x0+2.5, y, z0+.42), p(x0+1.7, y, z0+.42)], ink)
-        studs = ((i, j) for i in range(b.x, b.x+b.w) for j in range(b.y, b.y+b.d))
-        for i, j in sorted(studs, key=lambda ij: sum(ij)):
+        pegs = ((i, j) for i in range(b.x, b.x+b.w) for j in range(b.y, b.y+b.d))
+        for i, j in sorted(pegs, key=lambda ij: sum(ij)):
             if any(abs(other.z-z1) < .01 and other.x <= i < other.x+other.w
                    and other.y <= j < other.y+other.d for other in pieces):
                 continue
@@ -154,23 +136,23 @@ def draw_canvas(canvas, count, *, lit=False):
     scale = min(width/WIDTH, height/HEIGHT)
     ox, oy = (width-WIDTH*scale)/2, (height-HEIGHT*scale)/2
     canvas.delete("all")
-    for kind, points, fill, outline in scene(
-            count, theme.WORKSHOP_STAGE, lit=lit, model=APP_MODEL):
+    for kind, points, fill, outline in scene(count, theme.WORKSHOP_STAGE, lit=lit):
         coords = [v*scale+(ox if i % 2 == 0 else oy) for i, v in enumerate(points)]
         draw = canvas.create_polygon if kind == "polygon" else canvas.create_oval
         draw(*coords, fill=fill, outline=outline, width=max(.5, scale*.7))
 
 
 def _decimal(value):
-    """Fixed two decimals, with a stable tie rule for generated vectors."""
-    units = int(value * 100 + .500000001)
-    return f"{units // 100}.{units % 100:02d}"
+    """Fixed two decimals, ties away from zero, for generated vectors."""
+    units = int(abs(value) * 100 + .500000001)
+    sign = "-" if value < 0 and units else ""
+    return f"{sign}{units // 100}.{units % 100:02d}"
 
 
-def svg_group(count, background=theme.PAPER, *, lit=False, palette=None, model=MODEL):
+def svg_group(count, background=theme.PAPER, *, lit=False, model=APP_MODEL):
     """Serialize the same scene for generated SVG artwork."""
     out = []
-    for kind, points, fill, outline in scene(count, background, lit=lit, palette=palette, model=model):
+    for kind, points, fill, outline in scene(count, background, lit=lit, model=model):
         stroke = f' stroke="{outline}" stroke-width=".7" stroke-linejoin="round"' if outline else ""
         if kind == "polygon":
             coords = " ".join(f"{_decimal(points[i])},{_decimal(points[i+1])}"

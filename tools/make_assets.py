@@ -2,9 +2,9 @@
 """Generate the banner, social preview and icon as SVG. Run: python3 tools/make_assets.py
 With --png it also renders the PNGs and favicon.ico (needs resvg and ImageMagick on PATH).
 
-The banner follows the ANSI/NFO banner of undecuple/me (block letters as bricks, dithered
+The banner follows the ANSI/NFO banner of undecuple/me (block letters as blocks, dithered
 shadow, double frame); the icon and social preview lay the letters in smooth 2x1 tiles on a
-studded plate. Colours follow vim-tictoc.
+pegged plate. Colours follow vim-tictoc.
 """
 import math
 import re
@@ -54,8 +54,8 @@ def _mix(colour, other, t):
     return "#" + "".join(f"{round(x + (y - x) * t):02X}" for x, y in zip(a, b))
 
 
-def _brick(id_, colour, s):
-    """One brick seen from above: shaded and lit edges, the face, and one stud."""
+def _block(id_, colour, s):
+    """One block seen from above: shaded and lit edges, the face, and one peg."""
     hi, lo = _mix(colour, "#FFFFFF", 0.35), _mix(colour, "#000000", 0.35)
     r, c = s * 0.29, s / 2
     return (f'<g id="{id_}"><rect width="{s}" height="{s}" fill="{lo}"/>'
@@ -66,7 +66,7 @@ def _brick(id_, colour, s):
 
 
 def banner():
-    """The word as bricks that drop into place (CSS only, no script), letter by letter, bottom
+    """The word as blocks that drop into place (CSS only, no script), letter by letter, bottom
     row first; the dithered shadow fades in last. It builds again every LOOP seconds. With
     reduced motion it is still."""
     w, h, cell = 671, 158, 11
@@ -74,7 +74,7 @@ def banner():
     n = width_cells(word, BIG)
     ox, oy = (w - n * cell) // 2, 46
     rows = len(BIG[word[0]])
-    bricks = "".join(_brick(f"k{i}", c, cell) for i, c in enumerate(ACCENTS))
+    blocks = "".join(_block(f"k{i}", c, cell) for i, c in enumerate(ACCENTS))
     cs, _ = cells(word, BIG)
     shadow = (f'<path class="s" d="{block_path(cs, cell, ox + cell, oy + cell)}" '
               f'fill="url(#d)" shape-rendering="crispEdges"/>')
@@ -89,8 +89,8 @@ def banner():
             t += 0.32
             i += 1
         x += len(BIG[ch][0]) + 1
-    # One 15 s cycle per brick: drop in (0.5 s, with a bounce), stay, fade out near the end,
-    # start again. Each brick keeps its own delay, so every cycle builds in the same order.
+    # One 15 s cycle per block: drop in (0.5 s, with a bounce), stay, fade out near the end,
+    # start again. Each block keeps its own delay, so every cycle builds in the same order.
     style = (f"<style>.b{{animation:drop {LOOP}s linear infinite both}}"
              f".s{{animation:fade {LOOP}s linear {t + 0.5:.2f}s infinite both}}"
              "@keyframes drop{0%{transform:translateY(-70px);opacity:0;"
@@ -99,18 +99,18 @@ def banner():
              "92%,100%{transform:translateY(0);opacity:0}}"
              "@keyframes fade{0%{opacity:0}3.33%,72%{opacity:1}76%,100%{opacity:0}}"
              "@media (prefers-reduced-motion:reduce){.b,.s{animation:none}}</style>")
-    body = frame(w, h) + DEFS.replace("</defs>", bricks + "</defs>") + style + shadow + "".join(uses)
+    body = frame(w, h) + DEFS.replace("</defs>", blocks + "</defs>") + style + shadow + "".join(uses)
     return (f'<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" '
             f'viewBox="0 0 {w} {h}" width="{w * 2}" height="{h * 2}" role="img" aria-labelledby="t">'
             f'<title id="t">gitfurl</title>{body}</svg>\n')
 
 
-# --- Social preview and icon: smooth 2x1 tiles laid on a studded plate ---------------------
-# A tiny 3D drawing: u runs right, v towards the viewer, z up; one unit is one stud. A View
+# --- Social preview and icon: smooth 2x1 tiles laid on a pegged plate ----------------------
+# A tiny 3D drawing: u runs right, v towards the viewer, z up; one unit is one peg. A View
 # turns that into SVG coordinates, tilted by `tilt` degrees from straight down and, with
 # `dist`, in perspective. Faces are drawn back to front, so no z-buffer is needed.
 PLATE_SOCIAL, PLATE_ICON = _mix(FRAME, BG, 0.25), "#1A1F36"
-STUD_R, STUD_H, PLATE_H, TILE_H, TILE_GAP = 0.3, 0.18, 0.35, 0.3, 0.05
+PEG_R, PEG_H, PLATE_H, TILE_H, TILE_GAP = 0.3, 0.18, 0.35, 0.3, 0.05
 TAGLINE = "Run Windows installers you already have, in their own Wine prefix"
 FONT = "'Exo 2', 'Adwaita Sans', 'DejaVu Sans', sans-serif"
 
@@ -118,7 +118,7 @@ FONT = "'Exo 2', 'Adwaita Sans', 'DejaVu Sans', sans-serif"
 class View:
     def __init__(self, tilt, dist, centre, scale, origin, clip=None):
         self.t, self.d = math.radians(tilt), dist
-        self.clip = clip  # (width, height): studs outside it are left out
+        self.clip = clip  # (width, height): pegs outside it are left out
         self.uc, self.vc = centre
         self.k = scale
         self.ox, self.oy = origin
@@ -139,17 +139,17 @@ def _area(ps):
     return sum(ps[i][0] * ps[i - 1][1] - ps[i - 1][0] * ps[i][1] for i in range(len(ps))) / 2
 
 
-def _stud(view, u, v, colour, n=16):
-    """A plate stud on cell (u, v): its side, then its top with a lit rim. The projected
+def _peg(view, u, v, colour, n=16):
+    """A plate peg on cell (u, v): its side, then its top with a lit rim. The projected
     circles are drawn as ellipses (close enough at these angles, and much smaller)."""
     def ellipse(z):
-        ps = [view.p(u + 0.5 + STUD_R * math.cos(2 * math.pi * i / n),
-                     v + 0.5 + STUD_R * math.sin(2 * math.pi * i / n), z) for i in range(n)]
+        ps = [view.p(u + 0.5 + PEG_R * math.cos(2 * math.pi * i / n),
+                     v + 0.5 + PEG_R * math.sin(2 * math.pi * i / n), z) for i in range(n)]
         xs, ys = [x for x, _ in ps], [y for _, y in ps]
         return ((max(xs) + min(xs)) / 2, (max(ys) + min(ys)) / 2,
                 (max(xs) - min(xs)) / 2, (max(ys) - min(ys)) / 2)
     bx, by, brx, bry = ellipse(0)
-    tx, ty, trx, try_ = ellipse(STUD_H)
+    tx, ty, trx, try_ = ellipse(PEG_H)
     if view.clip and not (-brx < bx < view.clip[0] + brx and -bry - (by - ty) < by < view.clip[1] + bry):
         return ""  # outside the picture
     side = _mix(colour, "#000000", 0.32)
@@ -229,11 +229,11 @@ def word_tiles(word, u0=0, v0=0, colours=ACCENTS):
 
 
 def plate_scene(view, plate, colour, tiles):
-    """A studded plate with tiles laid on it; the studs show wherever no tile covers them."""
+    """A pegged plate with tiles laid on it; the pegs show wherever no tile covers them."""
     u0, v0, u1, v1 = plate
     out = [_box(view, u0, v0, u1, v1, -PLATE_H, 0, colour, edge=False)]
     covered = {(a, b) for a0, b0, a1, b1, _ in tiles for a in range(a0, a1) for b in range(b0, b1)}
-    items = [((v, -abs(u + 0.5 - view.uc)), _stud(view, u, v, colour))
+    items = [((v, -abs(u + 0.5 - view.uc)), _peg(view, u, v, colour))
              for u in range(u0, u1) for v in range(v0, v1) if (u, v) not in covered]
     g = TILE_GAP
     items += [(((b0 + b1) / 2 - 0.5, -abs((a0 + a1) / 2 - view.uc)),
@@ -250,11 +250,11 @@ def _svg(w, h, body, width=None, height=None):
 
 
 def social():
-    """1280x640: a studded plate in perspective, edge to edge, with the word in tiles and the
+    """1280x640: a pegged plate in perspective, edge to edge, with the word in tiles and the
     tagline on a row of dark 1x8 tiles. Everything that matters sits inside GitHub's middle
     1200x600."""
     w, h = 1280, 640
-    word = word_tiles("gitfurl")  # 39 x 5 studs
+    word = word_tiles("gitfurl")  # 39 x 5 cells
     mid = width_cells("gitfurl", BIG) / 2
     view = View(40, 34, (mid, 4.5), 27, (w / 2, h / 2 + 2), clip=(w, h))
     strip = [(u, v, u + 8, v + 1, BG) for v in (7, 8) for u in range(-1, 39, 8)]
@@ -268,7 +268,7 @@ def social():
 
 
 def icon():
-    """The app icon, 256 units: a G of orange 2x1 tiles on a 7x7 studded plate, tilted 30°."""
+    """The app icon, 256 units: a G of orange 2x1 tiles on a 7x7 pegged plate, tilted 30°."""
     s = 256
     view = View(30, None, (3.5, 3.5), s / 7.2, (s / 2, s / 2 + 4))
     g = word_tiles("g", 1, 1, colours=[ACCENTS[0]])

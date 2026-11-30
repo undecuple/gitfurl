@@ -1008,7 +1008,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     nav.pack(fill="x", pady=(SP["xl"], 0), padx=10)
 
     def nav_item(key, text):
-        top = w.STUD_H  # room for the selected item's studs
+        top = w.PEG_H  # room for the selected item's pegs
         c = tk.Canvas(nav, height=38 + top, bg=SIDE, highlightthickness=0, bd=0, cursor="hand2")
         c.pack(fill="x", pady=2)
 
@@ -1021,8 +1021,8 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             width = c.winfo_width()
             on = nav_state["page"] == key or (key == "library" and nav_state["page"] == "details")
             if on:
-                w.brick(c, 0, top, width, 38 + top, w.LINE)
-            w.top_brick(c, 12, top + 12, 14, theme.WORKSHOP_BLUE if on else w.LINE)
+                w.block(c, 0, top, width, 38 + top, w.LINE)
+            w.top_block(c, 12, top + 12, 14, theme.WORKSHOP_BLUE if on else w.LINE)
             c.create_text(36, top + 18, text=text, anchor="w", fill=FG if on else w.MUTED,
                           font=F(T["body"], on))
             w.focus_ring(c, width, 38 + top, RADIUS, top=top)
@@ -1347,7 +1347,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
 
     from gitfurl.manual import STEPS, ManualPages, can_advance, may_run
     from gitfurl.page_turn import PageTurn
-    from gitfurl.brick_art import APP_MILESTONES, draw_canvas
+    from gitfurl.assembly_art import APP_MILESTONES, draw_canvas
 
     manual_header = tk.Frame(pages["details"], bg=theme.PAPER, padx=12, pady=8)
     manual_header.grid(row=0, column=0, sticky="ew", padx=SP["md"], pady=(SP["sm"], 0))
