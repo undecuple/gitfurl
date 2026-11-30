@@ -113,6 +113,18 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(p.buttons, ("OK",))
         self.assertTrue(p.text.startswith("caf"))
 
+    def test_unicode_and_ansi_builds_with_crlf(self):
+        """A Unicode build's log starts with a UTF-8 BOM; an ANSI build's is in Wine's ANSI
+        code page. Both have CRLF line ends."""
+        log = (HEAD + box("Yes/No", "Möchten Sie die Installation fortsetzen?")).replace(
+            "\n", "\r\n")
+        for data in (b"\xef\xbb\xbf" + log.encode("utf-8"), log.encode("cp1252")):
+            p = sp.pending_prompt(data)
+            self.assertEqual(p.buttons, ("Yes", "No"))
+            self.assertEqual(p.text, "Möchten Sie die Installation fortsetzen?")
+        answered = (log + entry("User chose No.", 2).replace("\n", "\r\n")).encode("cp1252")
+        self.assertIsNone(sp.pending_prompt(b"\xef\xbb\xbf" + answered))
+
     def test_empty_and_garbage(self):
         self.assertIsNone(sp.pending_prompt(b""))
         self.assertIsNone(sp.pending_prompt(os.urandom(4096).replace(b"Message", b"x")))

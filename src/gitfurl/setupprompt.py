@@ -136,8 +136,12 @@ def _entries(data: bytes, base: int) -> list[_Entry]:
     start). A line with a time stamp starts an entry; an indented line continues it; any
     other line starts an entry without a head, so text that only looks like an entry can
     never close or open a box."""
+    from gitfurl.unattended import UTF8_BOM, log_text
+
     out: list[_Entry] = []
     pos = 0
+    if base == 0 and data.startswith(UTF8_BOM):  # a Unicode build's log starts with it
+        data, pos = data[len(UTF8_BOM):], len(UTF8_BOM)
     head, start, cont = None, 0, []
     for raw in data.split(b"\n"):
         line_at = pos
@@ -148,11 +152,11 @@ def _entries(data: bytes, base: int) -> list[_Entry]:
             if head is not None:
                 out.append(_Entry(base + start, head, tuple(cont)))
             text = raw[m.end():] if m else b""
-            head, start, cont = text.decode("utf-8", errors="replace").strip(), line_at, []
+            head, start, cont = log_text(text).strip(), line_at, []
             if not m:
                 head = ""
         elif head is not None:
-            cont.append(raw.decode("utf-8", errors="replace").strip())
+            cont.append(log_text(raw).strip())
     if head is not None:
         out.append(_Entry(base + start, head, tuple(cont)))
     return out

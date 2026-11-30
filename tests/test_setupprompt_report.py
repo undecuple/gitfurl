@@ -184,6 +184,33 @@ class KeepLogTests(unittest.TestCase):
         self.assertFalse((self.dir / "elsewhere").exists())
         self.assertIsNone(keep_log(self.dir / "missing.log", self.dir / "c.setup.log"))
 
+    def test_report_of_a_kept_log_with_crlf_and_a_bom(self):
+        """Found in a real run (2026-11-30): each line of the kept log ended in '?' (its CR)."""
+        logs = self.dir / "logs"
+        logs.mkdir()
+        run_log = logs / "p1-20261130-224722.log"
+        run_log.write_text("command: wine /x/setup.exe\n---\n--- exit status 0\n")
+        lines = ["Detected previous non administrative install? No",
+                 "Message box (OK):", f"{PAD[:-3]}Möchten Sie fortfahren?", "User chose OK."]
+        unicode_build = b"\xef\xbb\xbf" + "".join(entry(t) for t in lines).replace(
+            "\n", "\r\n").encode("utf-8")
+        ansi_build = "".join(entry(t) for t in lines).replace("\n", "\r\n").encode("cp1252")
+        for data in (unicode_build, ansi_build):
+            kept = logs / "p1-20261130-224722.setup.log"
+            kept.write_bytes(data)
+            text = report.build_report(run_log, read_sources=False, machine={
+                "user": [], "real-name": [], "home": [], "host": [], "machine-id": []},
+                env={"XDG_STATE_HOME": str(self.dir), "XDG_DATA_HOME": str(self.dir / "d"),
+                     "HOME": str(self.dir)}).text
+            section = text.split("-- Setup's own log", 1)[1].splitlines()[1:]
+            self.assertEqual(len(section), 4, section)
+            self.assertTrue(section[0].endswith("Detected previous non administrative "
+                                                "install? No"), section)
+            self.assertTrue(section[2].endswith("Möchten Sie fortfahren?"), section)
+            self.assertTrue(section[3].endswith("   User chose OK."), section)
+            self.assertNotIn("\ufeff", text)
+            self.assertNotIn("\ufffd", text)
+
 
 if __name__ == "__main__":
     unittest.main()

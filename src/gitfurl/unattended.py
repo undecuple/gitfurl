@@ -49,6 +49,25 @@ EXIT_MEANINGS = {
 _ERROR_RE = re.compile(r"(?i)(exception|error|failed|abort)")
 _SUCCESS = "Installation process succeeded."
 _DEST_RE = re.compile(r"Dest filename: ")
+UTF8_BOM = b"\xef\xbb\xbf"
+# Wine's ANSI code page for English, German and the other Western European locales: what a
+# non-Unicode Inno Setup build writes its log in there. Other locales use other code pages;
+# their bytes above 0x7f then show as the wrong letters, never as an error.
+ANSI_CODEPAGE = "cp1252"
+
+
+def log_text(raw: bytes) -> str:
+    """Text of (part of) Inno Setup's log: Unicode builds write UTF-8 with a byte order mark,
+    older ANSI builds the ANSI code page. A leading BOM is dropped; bytes that are not UTF-8
+    are read as ANSI_CODEPAGE (one undecodable byte becomes U+FFFD). Line ends are Windows'
+    CRLF: a CR before LF, or alone, becomes LF. Never raises."""
+    if raw.startswith(UTF8_BOM):
+        raw = raw[len(UTF8_BOM):]
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        text = raw.decode(ANSI_CODEPAGE, errors="replace")
+    return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
 class UnattendedRefused(ValueError):
@@ -231,7 +250,7 @@ def read_report(plan: UnattendedPlan, prefix: Path, exit_status: int | None,
     except OSError:
         return rep
     rep.log_found = True
-    text = raw.decode("utf-8", errors="replace")
+    text = log_text(raw)
     for line in text.splitlines():
         if _SUCCESS in line:
             rep.file_list_success_marker = True

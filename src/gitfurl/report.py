@@ -230,8 +230,11 @@ def run_of(path: Path) -> RunFiles:
     return RunFiles(parts[0] if parts else None, parts[1] if parts else None, other=[path])
 
 
-def _read(path: Path) -> str:
-    """A file of ours, never through a link; at most READ_MAX bytes (its start and its end)."""
+def _read(path: Path, kind: str = "") -> str:
+    """A file of ours, never through a link; at most READ_MAX bytes (its start and its end).
+    The kept copy of Setup's log (`kind` "setup") is read in Inno's own encoding
+    (unattended.log_text); every file's Windows line ends (CRLF) become plain ones, so no CR
+    is shown as '?'."""
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
     with os.fdopen(fd, "rb") as fh:
         st = os.fstat(fh.fileno())
@@ -243,8 +246,14 @@ def _read(path: Path) -> str:
             head = fh.read(HEAD_KEEP)
             fh.seek(st.st_size - (READ_MAX - HEAD_KEEP))
             data = head + b"\n--- (part of the file was not read)\n" + fh.read(READ_MAX)
+    if kind == "setup":
+        from gitfurl.unattended import log_text
+
+        text = log_text(data)
+    else:
+        text = data.decode("utf-8", errors="replace").replace("\r\n", "\n")
     # Printable text only: no terminal escapes or direction overrides reach the report.
-    return _CONTROL.sub("?", data.decode("utf-8", errors="replace"))
+    return _CONTROL.sub("?", text)
 
 
 _CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f‎‏‪-‮⁦-⁩]")
@@ -1361,7 +1370,7 @@ def _read_run(r: RunFiles) -> dict[str, str]:
         p = getattr(r, kind)
         if p is not None:
             try:
-                files[kind] = _read(p)
+                files[kind] = _read(p, kind)
             except OSError as exc:
                 files[kind] = f"--- (this file could not be read: {exc.strerror or exc})"
     for p in r.other:
