@@ -6,13 +6,12 @@ Nothing else is stored there, and a missing or damaged file gives the defaults.
 """
 from __future__ import annotations
 
-import json
 import os
 import re
-import tempfile
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
+from gitfurl import prefsfile
 from gitfurl.i18n import LANGUAGES
 
 TEXT_SIZES = {"smaller": 0.9, "normal": 1.0, "larger": 1.2}
@@ -63,12 +62,7 @@ def clean(raw) -> ViewPrefs:
 
 def load(path: Path | None = None) -> ViewPrefs:
     path = prefs_path() if path is None else path
-    try:
-        if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_BYTES:
-            return ViewPrefs()
-        return clean(json.loads(path.read_text(encoding="utf-8")))
-    except (OSError, ValueError):
-        return ViewPrefs()
+    return clean(prefsfile.read_json(path, MAX_BYTES))
 
 
 def save(prefs: ViewPrefs, path: Path | None = None) -> str | None:
@@ -77,22 +71,10 @@ def save(prefs: ViewPrefs, path: Path | None = None) -> str | None:
     data = asdict(prefs)
     if not prefs.remember_size:
         data["size"] = ""
-    tmp = None
     try:
-        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        if path.is_symlink():
-            return f"{path} is a symbolic link; the view settings were not saved"
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
-                                         prefix=".view-", delete=False) as fh:
-            tmp = Path(fh.name)
-            json.dump(data, fh, indent=1)
-        os.replace(tmp, path)
+        prefsfile.write_json(path, data, prefix=".view-")
+    except prefsfile.SymlinkRefused:
+        return f"{path} is a symbolic link; the view settings were not saved"
     except OSError as exc:
         return f"the view settings were not saved: {exc}"
-    finally:
-        if tmp is not None:
-            try:
-                tmp.unlink(missing_ok=True)
-            except OSError:
-                pass
     return None
