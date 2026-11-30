@@ -10,6 +10,8 @@ from pathlib import Path
 
 from gitfurl import __version__
 from gitfurl import summary
+from gitfurl.media import AttachedDisc, DiscError
+from gitfurl.media import probe as probe_disc
 from gitfurl.activity import CliProgress, wine_progress_text
 from gitfurl.cleanup import MODES, perform_cleanup, plan_cleanup
 from gitfurl.detect import describe as describe_detection
@@ -74,7 +76,7 @@ def build_parser() -> argparse.ArgumentParser:
     gf.add_argument("--yes", action="store_true", help="approve without prompting")
     sub.add_parser("doctor", help="report the local environment (read-only)")
     inst = sub.add_parser("install", help="preview or run an installer")
-    inst.add_argument("installer", help="path to a local installer file")
+    inst.add_argument("installer", help="path to a local installer file, or a disc image (.iso) holding one")
     inst.add_argument("--prefix", help="name of a dedicated prefix")
     inst.add_argument("--dry-run", action="store_true", help="show the plan and change nothing")
     inst.add_argument("--create-prefix", action="store_true",
@@ -169,7 +171,7 @@ def build_parser() -> argparse.ArgumentParser:
                         "without running "
                         "the installer. "
                         "'install' picks this route itself when it can")
-    ext.add_argument("installer", help="the installer; FreeArc archives beside it are read")
+    ext.add_argument("installer", help="the installer, or a disc image (.iso) holding one; FreeArc archives beside it are read")
     ext.add_argument("--prefix", required=True, help="name of an existing dedicated prefix; "
                      "files go to C:\\Games\\PREFIX in it (or the folder --dest names)")
     ext.add_argument("--dry-run", action="store_true", help="show the plan and change nothing")
@@ -199,7 +201,7 @@ def build_parser() -> argparse.ArgumentParser:
     ixt = sub.add_parser(
         "extract-inno", help="extract the files an Inno Setup installer holds for its program "
                              "folder into a prefix, without running the installer")
-    ixt.add_argument("installer", help="the Inno Setup installer (setup.exe)")
+    ixt.add_argument("installer", help="the Inno Setup installer (setup.exe), or a disc image (.iso) holding one")
     ixt.add_argument("--prefix", required=True, help="name of an existing dedicated prefix; "
                      "files go to C:\\Games\\PREFIX in it")
     ixt.add_argument("--dry-run", action="store_true", help="show the plan and change nothing")
@@ -354,6 +356,46 @@ def _main(args) -> int:
         if stop:
             print(f"error: {stop} Nothing was run.", file=sys.stderr)
             return 1
+    if args.command in DISC_COMMANDS:
+        try:
+            image = probe_disc(args.installer)
+        except DiscError as exc:
+            print(f"error: {exc}. Nothing was run.", file=sys.stderr)
+            return 1
+        if image is not None:
+            return _on_disc(args, image)
+    return _command(args)
+
+
+DISC_COMMANDS = ("install", "extract", "extract-inno")
+
+
+def _on_disc(args, image) -> int:
+    """Attach a disc image read-only (after approval), run the command on the Setup it
+    holds, and detach it afterwards, whatever happens."""
+    for line in image.describe():
+        print(line)
+    if running_as_root():
+        print(f"error: {ROOT_MESSAGE}", file=sys.stderr)
+        return 1
+    if not args.yes:
+        refused = _confirm("Type 'yes' to attach the disc read-only: ", "Nothing was attached.")
+        if refused is not None:
+            return refused
+    try:
+        with AttachedDisc(image) as disc:
+            print(f"attached read-only at {disc.mountpoint}; Setup on the disc: {disc.setup}")
+            args.installer = str(disc.setup)
+            status = _command(args)
+    except DiscError as exc:
+        print(f"error: {exc}. 'udisksctl status' lists what is still attached.",
+              file=sys.stderr)
+        return 1
+    print("the disc was unmounted and its loop device removed")
+    return status
+
+
+def _command(args) -> int:
     if args.command == "doctor":
         print(format_report(run_doctor()))
         return 0

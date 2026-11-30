@@ -16,6 +16,7 @@ from pathlib import Path
 from gitfurl import __version__
 from gitfurl import activity
 from gitfurl import approval
+from gitfurl import media
 from gitfurl import summary as whatmod
 from gitfurl import scan as scanmod
 from gitfurl.cleanup import MODES, perform_cleanup, plan_cleanup
@@ -1075,11 +1076,51 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     ir = tk.Frame(c.body, bg=theme.PAPER_SURFACE)
     ir.pack(fill="x")
 
-    def browse():
-        path = filedialog.askopenfilename(title="Choose an installer",
-                                          filetypes=[("Installers", "*.exe *.msi"), ("All", "*")])
-        if path:
+    disc = {"attached": None}  # the AttachedDisc whose Setup is chosen, if any
+
+    def detach_disc():
+        attached, disc["attached"] = disc["attached"], None
+        if attached is None:
+            return
+        try:
+            attached.detach()
+        except media.DiscError as exc:
+            messagebox.showwarning("Disc not detached", f"{exc}.\n\n'udisksctl unmount' and "
+                                   "'udisksctl loop-delete' remove it.", parent=root)
+
+    def use_installer(path):
+        """An installer, or a disc image: attach that read-only (after approval) and use the
+        Setup on it. A disc attached before is detached first."""
+        try:
+            image = media.probe(path)
+        except media.DiscError as exc:
+            messagebox.showerror("Disc image", f"{exc}. Nothing was attached.", parent=root)
+            return
+        if image is None:
+            detach_disc()
             installer_var.set(path)
+            return
+        if not messagebox.askokcancel("Attach the disc image?", "\n".join(image.describe()),
+                                      parent=root):
+            return
+        detach_disc()
+        try:
+            disc["attached"] = media.AttachedDisc(image).__enter__()
+        except media.DiscError as exc:
+            messagebox.showerror("Disc not attached", f"{exc}. Nothing was attached.",
+                                 parent=root)
+            return
+        installer_var.set(str(disc["attached"].setup))
+
+    def browse():
+        if busy["on"]:
+            return
+        path = filedialog.askopenfilename(
+            title="Choose an installer or a disc image",
+            filetypes=[("Installers and disc images", "*.exe *.msi *.iso"),
+                       ("Disc images", "*.iso"), ("All", "*")])
+        if path:
+            use_installer(path)
 
     entry(ir, installer_var).pack(side="left", fill="x", expand=True, ipady=6)
     w.PillButton(ir, "Browse...", browse, "plain", F(T["body"]), outer=theme.PAPER_SURFACE
@@ -2921,6 +2962,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             return
         if view["prefs"].remember_size and root.state() == "normal":
             set_view(size=f"{root.winfo_width()}x{root.winfo_height()}")
+        detach_disc()
         root.destroy()
 
     def on_exception(exc, val, tb):
@@ -3032,6 +3074,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                     "choices_panel": choices_panel,
                     "what": what,
                     "what_details": what_details,
+                    "on_close": on_close,
                 }
                 driver(root, ui)
             except BaseException:  # noqa: BLE001 - reported on stderr, the exit status says it
