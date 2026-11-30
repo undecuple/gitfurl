@@ -26,6 +26,7 @@ Issues = "https://github.com/undecuple/gitfurl/issues"
 
 [project.optional-dependencies]
 dev = ["pytest", "ruff"]
+qt = ["PySide6>=6.6"]
 
 [project.scripts]
 gitfurl = "gitfurl.app:main"
