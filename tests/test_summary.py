@@ -151,3 +151,15 @@ def test_open_folder_starts_only_xdg_open_on_a_real_folder(tmp_path, monkeypatch
     args, kwargs = popen.call_args
     assert args[0] == ["/usr/bin/xdg-open", str(tmp_path)]
     assert kwargs["start_new_session"] and not kwargs.get("shell")
+
+
+def test_open_folder_passes_an_absolute_path(tmp_path, monkeypatch):
+    from unittest import mock
+
+    gui = __import__("pytest").importorskip("gitfurl.gui")
+    (tmp_path / "-n").mkdir()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(gui.shutil, "which", lambda name: "/usr/bin/" + name)
+    with mock.patch("subprocess.Popen") as popen:
+        assert gui.open_folder("-n") is None
+    assert popen.call_args[0][0] == ["/usr/bin/xdg-open", str(tmp_path / "-n")]

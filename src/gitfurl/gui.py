@@ -589,6 +589,8 @@ def open_folder(path) -> str | None:
     folder = Path(path)
     if folder.is_symlink() or not folder.is_dir():
         return f"The folder is not there (any more): {folder}"
+    # Always absolute, so a folder name starting with '-' is never read as an option.
+    folder = Path(os.path.abspath(folder))
     tool = shutil.which("xdg-open")
     if tool is None:
         return f"xdg-open was not found. The folder is: {folder}"
