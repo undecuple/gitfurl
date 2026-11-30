@@ -141,6 +141,7 @@ class FakeUdisks:
         self._p = [mock.patch.object(media, "_udisks", self.udisks),
                    mock.patch.object(media, "_mount_of", self.mount_of),
                    mock.patch.object(media, "_backing_file", self.backing),
+                   mock.patch.object(media, "_set_autoclear", lambda device: True),
                    mock.patch.object(media, "which", lambda tool: f"/x/{tool}")]
         for p in self._p:
             p.start()

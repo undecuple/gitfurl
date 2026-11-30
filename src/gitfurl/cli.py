@@ -388,7 +388,7 @@ def _on_disc(args, image) -> int:
             args.installer = str(disc.setup)
             status = _command(args)
     except DiscError as exc:
-        print(f"error: {exc}. 'udisksctl status' lists what is still attached.",
+        print(f"error: {exc}. 'udisksctl unmount -b /dev/loopN' detaches a disc left behind.",
               file=sys.stderr)
         return 1
     print("the disc was unmounted and its loop device removed")

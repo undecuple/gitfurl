@@ -121,6 +121,23 @@ def _backing_file(device: str) -> bytes | None:
         return None
 
 
+def _set_autoclear(device: str) -> bool:
+    """Ask UDisks to free the loop device by itself once it is unmounted, so a run that is
+    killed leaves at most a mount behind (unmounting it then frees the device). Best-effort,
+    through systemd's busctl: False when that could not be set."""
+    if which("busctl") is None:
+        return False
+    path = f"/org/freedesktop/UDisks2/block_devices/{Path(device).name}"
+    try:
+        done = subprocess.run(["busctl", "--system", "call", "org.freedesktop.UDisks2", path,
+                               "org.freedesktop.UDisks2.Loop", "SetAutoclear", "ba{sv}", "true",
+                               "1", "auth.no_user_interaction", "b", "true"],
+                              capture_output=True, text=True, timeout=TIMEOUT_S, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return done.returncode == 0
+
+
 def find_setup(root: Path) -> Path:
     """The Setup at the disc's root: setup.exe or install.exe, else the program autorun.inf
     names. Exactly one is accepted; links are not followed."""
@@ -220,6 +237,8 @@ class AttachedDisc:
         if mount.get("fstype") != self.image.filesystem or not set(MOUNT_OPTIONS) <= options:
             raise DiscError("the disc was not mounted read-only as asked")
         self.mountpoint = Path(mount["target"])
+        # Only now: set before the mount, UDisks' own probe would close the device and free it.
+        _set_autoclear(self.device)
         self.setup = find_setup(self.mountpoint)
 
     def detach(self) -> None:
