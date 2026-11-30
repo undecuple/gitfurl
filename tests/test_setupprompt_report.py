@@ -142,6 +142,18 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(s.leaks([out]), [])
         self.assertEqual(len(s.leaks(["seen on box"])), 1)  # a name outside is still found
 
+    def test_inno_success_line_is_kept(self):
+        """Found in a real run (2026-11-30): the quoted success line became '<text-2>'."""
+        line = ("--- Inno Setup's log has its 'Installation process succeeded.' line; it covers "
+                "Setup's own file list (2 file(s)), not steps the setup script runs after it.")
+        s = report.Scrubber()
+        s.known("process", "user")  # a user or host named like a word of the line
+        self.assertEqual(s.scrub(line), line)
+        self.assertEqual(s.scrub("Installation process succeeded."),
+                         "Installation process succeeded.")  # Inno's own log line
+        self.assertEqual(s.leaks([line]), [])
+        self.assertIn("'<text-1>'", report.Scrubber().scrub("its 'Plimbo Saga' line"))
+
 
 class KeepLogTests(unittest.TestCase):
     def setUp(self):

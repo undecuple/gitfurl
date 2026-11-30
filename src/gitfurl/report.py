@@ -98,7 +98,9 @@ KEEP_FILES = frozenset(x.casefold() for x in [
 KEEP_QUOTED = (re.compile(r"(?:My )?Inno Setup(?: Extensions)? Setup Data \(\d+(?:\.\d+)+[A-Za-z]?\)"
                           r"(?: \([uU]\))?"),
                re.compile(r"i1\.2\.10--(?:16|32)"),
-               re.compile(r"Program Error|Wine Mono Installer|Wine Gecko Installer|ArC"))
+               re.compile(r"Program Error|Wine Mono Installer|Wine Gecko Installer|ArC"),
+               # Inno Setup's own success line, which gitfurl quotes in its run result
+               re.compile(r"Installation process succeeded\."))
 STAGES = ("storing", "lzma", "exe", "x86", "delta", "rep", "4x4", "srep", "cm", "rolz")
 TOOLS = ("wine", "wine64", "umu-run", "bwrap", "systemd-run", "wineserver", "wineboot", "env",
          "clamscan")
@@ -134,7 +136,8 @@ PROTECTED = re.compile(
     r"|\bsuppressed message box\b|\bDefaulting to\b|\b[Tt]he box(?:'s window)?\b"
     r"|\bYou answered\b|\byour answer\b|\bSetup ask(?:s|ed)\b"
     r"|\bSetup is waiting for an answer\b|\bSetup's (?:own window|window|log)\b"
-    r"|\bNo answer given\b|\bThe answer was not sent\b")
+    r"|\bNo answer given\b|\bThe answer was not sent\b"
+    r"|\bInstallation process succeeded\.")
 _FILE_RE = re.compile(r"(?P<p>.+)-(?P<s>\d{8}-\d{6})(?:-(?P<n>\d))?"
                       r"(?P<k>\.delete\.log|\.setup\.log|\.timeline\.txt|\.events\.jsonl"
                       r"|\.log|-system\.reg|-user\.reg)")
