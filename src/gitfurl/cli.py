@@ -46,6 +46,7 @@ from gitfurl.runner import (
 )
 from gitfurl.safety import ROOT_MESSAGE, running_as_root
 from gitfurl.scan import DEFAULT_TIMEOUT_S as SCAN_TIMEOUT_S
+from gitfurl.setupprompt import TerminalPrompts
 from gitfurl.timeline import approval_entry
 
 DEFAULT_PREFIX = "default"
@@ -113,6 +114,13 @@ def build_parser() -> argparse.ArgumentParser:
                            "windows (Inno's /VERYSILENT switches), install to C:\\Games\\PREFIX "
                            "in the prefix, and read Inno's log afterwards. The installer still "
                            "does the unpacking. Default: off")
+    inst.add_argument("--setup-answer", action="append", default=[], metavar="BUTTON",
+                      type=_setup_answer,
+                      help="with --unattended: the answer to give when Setup shows one of its "
+                           "own message boxes (OK, Cancel, Yes, No, Retry, Ignore, Abort). "
+                           "Repeat it for several boxes; they are used in order, and each is "
+                           "written in the timeline. Without it gitfurl asks on the terminal, "
+                           "or only reports the box when there is no terminal")
     inst.add_argument("--no-memory-limit", action="store_true",
                       help="run without the memory limit. By default the run is put in a "
                            "systemd user scope with a soft and a hard memory limit, which reduces "
@@ -249,6 +257,15 @@ def build_parser() -> argparse.ArgumentParser:
                      help="also list what was removed, by category and count (never the "
                           "values)")
     return p
+
+
+def _setup_answer(value: str) -> str:
+    from gitfurl.setupprompt import normalize_answer
+
+    try:
+        return normalize_answer(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -415,6 +432,8 @@ def _main(args) -> int:
         print(line)
     for line in _unattended_lines(plan) + (picked.lines() if picked else []):
         print(line)
+    if plan.unattended is not None:
+        print(_prompt_line(args))
     if scan_plan is not None:
         from gitfurl.scan import describe_scan_plan
 
@@ -901,6 +920,9 @@ def _real_install(args, det, choice, links=None, picked=None) -> int:
             raise ValueError("--progress-interval must be above 0")
         if args.stall_after is not None and args.stall_after <= 0:
             raise ValueError("--stall-after must be above 0")
+        if args.setup_answer and plan.unattended is None:
+            raise ValueError("--setup-answer needs --unattended (only then does gitfurl read "
+                             "Setup's log, where its message boxes are written)")
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -933,6 +955,8 @@ def _real_install(args, det, choice, links=None, picked=None) -> int:
         print(line)
     for line in _unattended_lines(plan) + (picked.lines() if picked else []):
         print(line)
+    if plan.unattended is not None:
+        print(_prompt_line(args))
     for line in memory_lines:
         print(line)
     print("Only run installers you are authorised to use and have chosen to trust.")
@@ -972,6 +996,8 @@ def _real_install(args, det, choice, links=None, picked=None) -> int:
             detailed_log=args.detailed_log, wine_debug=args.wine_debug, control=control,
             stall_after_s=args.stall_after,
             on_note=(lambda note: print(f"[note] {note}", flush=True)),
+            on_prompt=TerminalPrompts(args.setup_answer, tty=sys.stdin.isatty())
+            if plan.unattended is not None else None,
             allow_scan_hit=args.allow_scan_hit,
             choices_line=picked.record() if picked is not None and picked.applied else None)
         result = run_staged(staging, lambda: run_tracked(
@@ -1052,6 +1078,18 @@ def _real_install(args, det, choice, links=None, picked=None) -> int:
         print("A non-zero status does not by itself say why it failed; read the log.")
     sys.stdout.flush()
     return 0 if status == 0 else 1
+
+
+def _prompt_line(args) -> str:
+    """What happens when Setup shows one of its own message boxes (the plan's line)."""
+    if args.setup_answer:
+        how = f"they are answered in order with {', '.join(args.setup_answer)} (--setup-answer)"
+    elif sys.stdin.isatty():
+        how = "gitfurl asks you here and sends your answer to Setup's window"
+    else:
+        how = "gitfurl only reports them (no terminal to ask; see --setup-answer)"
+    return ("Setup's own message boxes (read from its log after 5 s of waiting): " + how
+            + "; nothing is answered without you. Sending needs xdotool and a display")
 
 
 def _native_unused(args) -> list[str]:

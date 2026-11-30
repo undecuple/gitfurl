@@ -96,7 +96,7 @@
         };
         # Adds Wine. Large download; only for running an installer by hand.
         wine = pkgs.mkShell {
-          packages = with pkgs; [ (python pkgs) ruff bubblewrap xvfb-run xorg-server xwininfo wineWow64Packages.stable ];
+          packages = with pkgs; [ (python pkgs) ruff bubblewrap xvfb-run xorg-server xwininfo xdotool wineWow64Packages.stable ];
         };
       });
     };

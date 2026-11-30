@@ -7,6 +7,11 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 ### Added
 
 - Choose where prefixes live: Settings > Where games go has **Choose...**, **Use the default** and **Save**, and `gitfurl cli settings games-folder [DIR | --default]` saves the same setting after a typed `yes`. `gitfurl cli --games-folder DIR` uses a folder for one run without saving it. gitfurl checks the folder first: a full path, yours and writable, not a link, not a system folder, your home or one of its hidden folders (other than the data folder), and on a Linux file system (NTFS, FAT and exFAT are refused). It shows the file system and free space, and warns about network file systems and removable drives. Every plan names the chosen folder. When the chosen folder cannot be used (for example its drive is not connected), runs, prefix creation and deletion stop with a plain reason instead of using another folder; `--games-folder` or "Use the default" is the way out. Prefixes already made are not moved: the Library, `prefix list` and `doctor` say how many are still in the old folder, and "Use the default" lists them again.
+- Setup's own message boxes in an unattended Inno Setup run: gitfurl reads a box Setup wrote into its log, asks you (a small dialog in the window, a question on the terminal, or `--setup-answer BUTTON` given in advance) and sends your answer to the box's window with `xdotool`, then reads what Setup recorded. The timeline records the question and the answer. Nothing is answered without you; without an answer, a quiet run says "Setup is waiting for an answer" instead of "possibly stalled". `cli doctor` lists `xdotool` as optional.
+
+### Fixed
+
+- The Setup route's "payload read" no longer falls back to 0 once Setup has read its archives and closed them; the last position seen is kept, and the progress line says the files are closed.
 
 ### Changed
 

@@ -29,7 +29,7 @@ from pathlib import Path
 from gitfurl.detect import clean
 
 KINDS = ("plan", "approval", "prefix", "start", "progress", "window", "note", "stall", "crash",
-         "archive", "files", "skip", "changes", "cleanup", "end")
+         "prompt", "archive", "files", "skip", "changes", "cleanup", "end")
 ACTS = ("prefix", "start", "archive", "files")  # kinds of rows that mean something was done
 MAX_ENTRIES = 2000  # rows kept in memory and written to the file
 KEEP_HEAD = 40  # when over the cap, the first rows (the plan) stay; the oldest after them go

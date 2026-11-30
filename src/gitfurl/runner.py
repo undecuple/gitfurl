@@ -385,6 +385,13 @@ class RunOptions:
     # A gitfurl.timeline.Timeline: plain rows of what the run did and why, saved next to the
     # log as <prefix>-<stamp>.timeline.txt. None: no timeline (library default).
     timeline: object = None
+    # Setup's own message boxes in an unattended Inno Setup run (gitfurl.setupprompt): the
+    # hook on_prompt(prompt) -> answer or None (the window's dialog, the terminal). Without
+    # it a waiting box is only reported. prompt_answerer is injected in tests.
+    on_prompt: object = None
+    prompt_answerer: object = None
+    prompt_poll_s: float = 1.0
+    prompt_pending_s: float = 5.0
 
 
 _WINEDEBUG_OK = None
@@ -530,11 +537,14 @@ def execute(plan: InstallPlan, wine: str, env: dict[str, str] | None = None, run
                       os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         events = os.fdopen(efd, "w")
 
+    event_lock = threading.Lock()  # the progress and message box threads both write
+
     def event(kind, **data):
         if events:
-            events.write(json.dumps({"t": datetime.now().isoformat(timespec="seconds"),
-                                     "event": kind, **data}) + "\n")
-            events.flush()
+            with event_lock:
+                events.write(json.dumps({"t": datetime.now().isoformat(timespec="seconds"),
+                                         "event": kind, **data}) + "\n")
+                events.flush()
 
     monitor = None
     observer = None
@@ -608,6 +618,19 @@ def execute(plan: InstallPlan, wine: str, env: dict[str, str] | None = None, run
                         "waiting; the run goes on until the installer exits or you stop it."
                         + titles_text(titles))
             idle = stall.check(sample) if stall else None
+            waiting = watcher.pending if watcher is not None else None
+            if idle is not None and waiting is not None:
+                # Not a stall: Setup's log says it waits for an answer to its own box.
+                from gitfurl.setupprompt import waiting_note
+
+                event("setup_waiting", idle_s=round(idle), text=waiting.one_line,
+                      buttons=waiting.kind, advisory=True)
+                _tl_add(options.timeline, "stall", "Setup is waiting for an answer",
+                        waiting.one_line)
+                if options.on_note is not None:
+                    options.on_note(f"{waiting_note(waiting)} (quiet for {_dur(idle)}; "
+                                    "nothing was stopped)")
+                idle = None
             if idle is not None:
                 titles = titles_now()
                 newest = tracker.newest() if tracker is not None else None
@@ -636,6 +659,7 @@ def execute(plan: InstallPlan, wine: str, env: dict[str, str] | None = None, run
         monitor = ProgressMonitor(plan.source or plan.installer, plan.prefix, handle,
                                   options.progress_interval, options.proc_root,
                                   group=control.group_id)
+    watcher = _prompt_watcher(plan, options, control, child_env, event)
     t0 = time.monotonic()
     # Variable names only, never values: the environment can hold secrets.
     event("start", command=shlex.join(argv), cwd=str(plan.cwd), prefix=str(plan.prefix),
@@ -676,6 +700,8 @@ def execute(plan: InstallPlan, wine: str, env: dict[str, str] | None = None, run
                               "prefix before the run; it is not counted as this run's crash\n")
                     log.flush()
                 monitor.start()
+            if watcher is not None:
+                watcher.start()
             if scope is not None:
                 scope.start()
             started = True
@@ -693,6 +719,8 @@ def execute(plan: InstallPlan, wine: str, env: dict[str, str] | None = None, run
                     started = control.started
             finally:
                 try:
+                    if watcher is not None:
+                        watcher.stop()
                     final = monitor.stop() if monitor else None
                     if final is not None:
                         observer.update(final)
@@ -766,6 +794,62 @@ def execute(plan: InstallPlan, wine: str, env: dict[str, str] | None = None, run
     return ExecResult(CANCELLED_STATUS if control.cancelled else proc.returncode, log_path,
                       memory=memory_report, unattended=unattended_report,
                       wine_allocation_failures=allocation_failures, **facts)
+
+
+def _run_pids(control, prefix: Path, proc_root: str) -> list[int]:
+    """The run's own processes other than Wine's background ones: its process group and
+    the processes in its dedicated prefix (/proc only)."""
+    from gitfurl.procgroup import group_members
+    from gitfurl.progress import WINE_INFRA, process_info
+
+    try:
+        pgid = control.group_id()
+    except Exception:  # noqa: BLE001 - no group: the prefix's processes only
+        pgid = None
+    pids = set(group_members(pgid, proc_root)) | set(prefix_processes(prefix, proc_root).pids)
+    return [p.pid for p in process_info(sorted(pids), proc_root) if p.name not in WINE_INFRA]
+
+
+def _prompt_watcher(plan: InstallPlan, options: RunOptions, control, child_env, event):
+    """A watcher of Setup's own message boxes for an unattended Inno Setup run (the only
+    run whose log path gitfurl chooses), or None."""
+    if plan.unattended is None:
+        return None
+    from gitfurl.setupprompt import (
+        PromptWatcher,
+        XdoAnswerer,
+        asked_row,
+        outcome_note,
+        outcome_rows,
+        waiting_note,
+    )
+
+    tl = options.timeline
+
+    def asked(p):
+        _tl_add(tl, "prompt", *asked_row(p))
+        event("setup_prompt", buttons=p.kind, text=p.one_line)
+        if options.on_prompt is None and options.on_note is not None:
+            options.on_note(waiting_note(p))
+
+    def finished(o):
+        for what, why in outcome_rows(o):
+            _tl_add(tl, "prompt", what, why)
+        event("setup_prompt_result", answer=o.answer, sent=bool(o.sent and o.sent.sent),
+              reason=o.sent.reason if o.sent else None, recorded=o.recorded,
+              closed=o.closed, elsewhere=o.elsewhere)
+        if options.on_note is not None and (o.answer is not None or o.elsewhere):
+            options.on_note(outcome_note(o))
+
+    answerer = options.prompt_answerer
+    if answerer is None:
+        answerer = XdoAnswerer(child_env)
+    return PromptWatcher(
+        plan.unattended.log_path(plan.prefix), options.on_prompt,
+        lambda: _run_pids(control, plan.prefix, options.proc_root), answerer,
+        on_asked=asked, on_outcome=finished, can_answer=not plan.portable,
+        why_not="in a portable run the windows cannot be matched to the run's processes",
+        poll_s=options.prompt_poll_s, pending_s=options.prompt_pending_s)
 
 
 def run_with_prefix(plan: InstallPlan, wine: str, create_if_missing: bool,

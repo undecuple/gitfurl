@@ -65,6 +65,7 @@ The **Route** column says where an option has an effect: **both**, **native** (g
 | `--wine-debug CHANNELS` | Set `WINEDEBUG` for the run, for example `err+all`. Makes the automatic route Setup. | not set | Setup |
 | `--show-changes` | After the run, list what Setup changed (files, registry keys). Makes the automatic route Setup. | off | Setup |
 | `--find-exe` | After the run, guess which new program was installed. | off | Setup |
+| `--setup-answer BUTTON` | With `--unattended`: the answer to a message box Setup shows itself (OK, Cancel, Yes, No, Retry, Ignore, Abort). Repeatable; used in order, each written in the timeline. Without it gitfurl asks on a terminal, otherwise only reports the box. Sending needs `xdotool`. | none | Setup with `--unattended` |
 | `--stall-after SECONDS` | Print an advisory note each time nothing moves for this long. Never stops anything. | off | Setup |
 | `--no-memory-limit` | Setup route: run without the systemd memory scope. Native route: create the prefix without it, and skip the check of the decoders' memory against free memory. | the limit is on | both |
 | `--progress` | Print what the run is doing at each interval. Setup route: the payload read, the rate, an estimate and gitfurl's own processes with their CPU and memory. Native route: the data block, each decoder's counters, the files done, the rates and an estimate. Several lines on a terminal, one line otherwise. See [What gitfurl shows while it works](user-guide.md#what-gitfurl-shows-while-it-works). | off | both |
