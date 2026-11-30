@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 from gitfurl import __version__
+from gitfurl import summary
 from gitfurl.activity import CliProgress, wine_progress_text
 from gitfurl.cleanup import MODES, perform_cleanup, plan_cleanup
 from gitfurl.detect import describe as describe_detection
@@ -893,6 +894,8 @@ def _real_install(args, det, choice, links=None, picked=None) -> int:
             print("interrupted; the installer may still be running or half-finished.",
                   file=sys.stderr)
         return 130
+    _print_what(summary.wine(result, args.prefix, control.cancelled, _unattended_target(plan),
+                             changes=changes, entries=tl.entries()))
     if control.cancelled:
         print("The run was cancelled, not completed.")
         if describe_result(result):
@@ -1167,6 +1170,7 @@ def _native_steps(args, plan, xplan, scan_plan, clean, create, tl) -> int:
             print("interrupted before any file was written; nothing was deleted.",
                   file=sys.stderr)
         return 130
+    _print_what(summary.native(res.status, res.result, xplan.target, args.prefix, tl.entries()))
     for line in res.lines:
         print(line)
     if args.cleanup != "none":
@@ -1190,6 +1194,17 @@ def _native_steps(args, plan, xplan, scan_plan, clean, create, tl) -> int:
         print(f"timeline: {tl.path}")
     sys.stdout.flush()
     return res.status
+
+
+def _unattended_target(plan) -> str | None:
+    return plan.unattended.target if plan.unattended is not None else None
+
+
+def _print_what(result) -> None:
+    """What happened, in one to three plain lines, before the detailed result."""
+    for line in result.lines():
+        print(line)
+    print()
 
 
 # ---- the timeline (gitfurl.timeline) --------------------------------------------------------

@@ -470,6 +470,10 @@ class NativeCliTests(Base):
             self.assertTrue((dest / "data" / f).is_file())
         self.assertIn("Files extracted; nothing was installed.", out)
         self.assertNotIn("installation succeeded", out)
+        # What happened: three plain lines before the detailed result, with a short path
+        what = 'They are in Games/p1 (prefix "p1").'
+        self.assertIn("The game files are unpacked: 5 files, all checksums OK.\n" + what, out)
+        self.assertLess(out.index(what), out.index("Files extracted; nothing was installed."))
         self.assertIn("[progress] native unpack:", out)
         self.assertIn("program candidates", out)
         self.assertIn("bin/Game.exe", out)

@@ -89,6 +89,7 @@ def scenario(root, ui, name):
         assert [ui["menubar"].entrycget(i, "label") for i in (0, 1, 2)] == [
             "File", "View", "Help"], "menu bar"
         check_timeline(root, ui)
+        check_what_happened(root, ui)
     elif name == "stop":
         answers["Unpack this installer?"] = True
         ui["run_clicked"]()
@@ -103,6 +104,7 @@ def scenario(root, ui, name):
         shown = ui["timeline_box"].get("1.0", "end")
         assert "You pressed Stop" in shown, shown
         assert shown.strip().splitlines()[-1].split("  ", 1)[1].startswith("Stopped."), shown
+        assert ui["what"]["summary"].outcome.startswith("You stopped"), ui["what"]
     elif name == "setup_instead":
         ui["setup_var"].set(True)
         ui["refresh_plan"]()
@@ -358,6 +360,33 @@ def check_support_report(root, ui, path):
     assert errors and "exists" in errors[-1], errors
     errors.clear()
     shown["win"].destroy()
+
+
+def check_what_happened(root, ui):
+    """The end panel: three plain lines, Open folder and Details (the full result text, the
+    inventory and the timeline, with the careful wording kept)."""
+    got = ui["what"]["summary"]
+    assert got is not None and got.outcome.startswith("The game files are unpacked: 5 files"), got
+    assert got.where == 'They are in Games/default (prefix "default").', got.where
+    assert "drive_c" not in "\n".join(got.lines())
+    panel = [wd for wd in walk(root) if isinstance(wd, tk.Label) and wd.cget("text") ==
+             got.outcome]
+    assert panel and panel[0].winfo_manager(), "the outcome is shown"
+    head = [wd for wd in walk(root) if isinstance(wd, tk.Label) and
+            str(wd.cget("textvariable")) == str(ui["head_var"])]
+    assert head and not head[0].winfo_manager(), "the long result moved into Details"
+    opened = []
+    gui.open_folder = lambda path: opened.append(Path(path)) or None
+    button(root, "Open folder")._click(None)
+    assert opened == [got.folder] and got.folder.name == "default", opened
+    button(root, "Details")._click(None)
+    settle(root)
+    win, box = ui["what"]["details"]
+    text = box.get("1.0", "end")
+    for part in ("Files extracted; nothing was installed.", "Inventory", "Files written: 5 (",
+                 "Timeline", "Route: native"):
+        assert part in text, (part, text[-2000:])
+    win.destroy()
 
 
 def check_choices_reset(root, ui):

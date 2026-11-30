@@ -17,6 +17,7 @@ from pathlib import Path
 from gitfurl import __version__
 from gitfurl import activity
 from gitfurl import approval
+from gitfurl import summary as whatmod
 from gitfurl import scan as scanmod
 from gitfurl.cleanup import MODES, perform_cleanup, plan_cleanup
 from gitfurl.detect import clean as describe_clean
@@ -578,6 +579,26 @@ def native_end_text(outcome, cleanup_line: str | None, notes) -> tuple[str, str]
     logs = (f"\nEvent log: {res.events_path}" if res.events_path else "") + \
         f"\nLocal log: {res.log_path} (may contain your user name and paths)"
     return f"{head}\n{body}{clean}{tail}{logs}", colour
+
+
+def open_folder(path) -> str | None:
+    """Show a folder in the desktop's file manager: xdg-open with an argument list (no shell),
+    in its own session, never waited for or stopped. Returns why it was not opened, or None."""
+    import subprocess
+
+    folder = Path(path)
+    if folder.is_symlink() or not folder.is_dir():
+        return f"The folder is not there (any more): {folder}"
+    tool = shutil.which("xdg-open")
+    if tool is None:
+        return f"xdg-open was not found. The folder is: {folder}"
+    try:
+        subprocess.Popen([tool, str(folder)], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+    except OSError as exc:
+        return f"The folder could not be opened ({exc.strerror or exc}): {folder}"
+    return None
 
 
 def split_result(text: str) -> tuple[str, str]:
@@ -1320,10 +1341,82 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                            font=F(T["body"]), justify="left")
     autowrap(status_body, status_slot)
 
+    # What happened: the end of a run in three plain lines, with Open folder and Details. The
+    # result text above (head and body) then moves into Details.
+    what = {"summary": None, "for": None}
+    what_frame = tk.Frame(status_slot, bg=theme.PAPER)
+    what_head = tk.Label(what_frame, bg=theme.PAPER, fg=theme.PAPER_OK, font=F(T["lead"], True),
+                         justify="left", anchor="w")
+    what_head.pack(anchor="w", pady=(SP["sm"], 0))
+    autowrap(what_head, what_frame)
+    what_body = tk.Label(what_frame, bg=theme.PAPER, fg=theme.PAPER_TEXT, font=F(T["body"]),
+                         justify="left", anchor="w")
+    what_body.pack(anchor="w", pady=(SP["xs"], 0))
+    autowrap(what_body, what_frame)
+    what_buttons = tk.Frame(what_frame, bg=theme.PAPER)
+    what_buttons.pack(anchor="w", pady=(SP["sm"], 0))
+    for text, command in (("Open folder", lambda: what_open_folder()),
+                          ("Details", lambda: what_details())):
+        w.PillButton(what_buttons, text, command, "plain", F(T["caption"]), outer=theme.PAPER,
+                     pad=(SP["md"], 5)).pack(side="left", padx=(0, SP["sm"]))
+
+    def show_what(result):
+        """Show a summary.WhatHappened for the current result text, or hide the panel."""
+        what["summary"], what["for"] = result, status_var.get() if result else None
+        if result is None:
+            what_frame.pack_forget()
+        else:
+            what_head.configure(text=result.outcome, fg={
+                whatmod.OK: theme.PAPER_OK, whatmod.WARN: theme.PAPER_WARNING}.get(
+                    result.tone, theme.PAPER_ERROR))
+            what_body.configure(text="\n".join(result.lines()[1:]))
+            what_frame.pack(fill="x")
+        show_status()
+
+    def what_open_folder():
+        result = what["summary"]
+        problem = (open_folder(result.folder) if result is not None and result.folder
+                   else "This run has no folder to show.")
+        if problem:
+            messagebox.showinfo("Open folder", problem)
+
+    def what_details():
+        """The result's details: the full result text, the inventory and the timeline."""
+        result = what["summary"]
+        tl = tl_state["tl"]
+        parts = ["\n".join(result.lines()) if result else "", "Result",
+                 status_var.get().strip(), "Inventory",
+                 "\n".join(f"  {line}" for line in (result.inventory if result else [])),
+                 "Timeline", tl.text() if tl is not None else "(no timeline for this run)"]
+        win = tk.Toplevel(root)
+        win.title("What happened: details")
+        win.configure(bg=w.BG)
+        win.geometry("860x560")
+        top_row = tk.Frame(win, bg=w.BG)
+        top_row.pack(fill="x", padx=SP["lg"], pady=(SP["lg"], 0))
+        label(top_row, "What happened", T["lead"], True).pack(side="left")
+        w.PillButton(top_row, "Run log", lambda: open_log(), "plain", F(T["caption"]),
+                     pad=(SP["md"], 4)).pack(side="right")
+        frame = tk.Frame(win, bg=w.BG)
+        frame.pack(fill="both", expand=True, padx=SP["lg"], pady=SP["lg"])
+        box = text_box(frame, 24)
+        scroll = tk.Scrollbar(frame, orient="vertical", command=box.yview)
+        box.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")
+        box.pack(side="left", fill="both", expand=True)
+        set_text(box, "\n\n".join(parts))
+        what["details"] = (win, box)
+        return win
+
     def show_status(*_):  # no empty gap while there is nothing to say
         head, body = split_result(status_var.get())
         head_var.set(head)
         body_var.set(body)
+        if what["summary"] is not None and what["for"] != status_var.get():
+            what["summary"] = what["for"] = None  # a newer status replaces the summary
+            what_frame.pack_forget()
+        if what["summary"] is not None:  # the result text is in Details
+            head = body = ""
         if head:
             status_label.pack(anchor="w", pady=(SP["sm"], 0))
         else:
@@ -2571,6 +2664,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
 
     def start_busy(message, kind):
         busy["on"] = True
+        show_what(None)
         run["kind"], run["stopping"] = kind, False
         if kind in ("native", "install", "prefix"):
             pamphlet.cancel()
@@ -2878,7 +2972,8 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         start_busy(message, "install")
         create, track = create_var.get(), changes_var.get() or find_var.get()
         ctx = {"prefix": selected_prefix_path(), "changes": changes_var.get(), "find": find_var.get(),
-               "portable": plan.portable, "staging": staging}
+               "portable": plan.portable, "staging": staging,
+               "target": plan.unattended.target if plan.unattended is not None else None}
         bar.set(0)
         progress_var.set("Waiting for the installer to start reading its files...")
         control = RunControl()
@@ -3001,9 +3096,27 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         status_var.set(text)
         status_label.configure(fg={"ok": theme.PAPER_OK, "warn": theme.PAPER_WARNING}.get(
             colour, theme.PAPER_ERROR))
+        xplan = pending["native"][0].extract
+        res = value.result
+        show_what(whatmod.native(
+            res.status if res is not None else value.status,
+            res.result if res is not None else None, xplan.target, xplan.prefix_name,
+            run_entries(), window_words(value.message or "")))
         refresh_list()
         refresh_plan()  # the checklist now shows the unpack as done, not as a problem
         return True
+
+    def run_entries():
+        tl = tl_state["tl"]
+        return tl.entries() if tl is not None else []
+
+    def wine_summary(value, ctx, cancelled=False):
+        prefix = Path(ctx["prefix"]) if ctx else selected_prefix_path()
+        unattended = getattr(value, "unattended", None)
+        folder = (unattended.folder if unattended is not None and unattended.folder_exists
+                  else prefix / "drive_c")
+        return whatmod.wine(value, prefix.name, cancelled, ctx.get("target") if ctx else None,
+                            folder, getattr(value, "changes", None), run_entries())
 
     def note_received(message):
         """A run note (scan result, memory limit change, stall advisory): shown on the
@@ -3161,6 +3274,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                            f"{facts + chr(10) if facts else ''}Cleanup skipped. "
                            f"Local log: {log} (may contain your user name and paths)")
             status_label.configure(fg=theme.paper_ink(w.AMBER))
+            show_what(wine_summary(value, ctx, cancelled=True))
             pending["cleanup"] = None
             return
         if state == "error" and isinstance(value, scanmod.ScanBlocked):
@@ -3212,6 +3326,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             status_var.set(f"Installer exited with status {status}{note}{extra}\n"
                            f"Local log: {log} (may contain your user name and paths)")
             status_label.configure(fg=theme.paper_ink(w.CYAN if status == 0 else w.AMBER))
+            show_what(wine_summary(value, ctx))
             if changes is not None:
                 parts = []
                 if ctx and ctx["changes"]:
@@ -3342,6 +3457,8 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                     "delete_buttons": delete_buttons,
                     "lib_status_var": lib_status_var,
                     "choices_panel": choices_panel,
+                    "what": what,
+                    "what_details": what_details,
                 }
                 driver(root, ui)
             except BaseException:  # noqa: BLE001 - reported on stderr, the exit status says it
