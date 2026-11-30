@@ -127,7 +127,7 @@ class SettingsPage:
         col.setSpacing(6)
         head = QHBoxLayout()
         head.setSpacing(8)
-        head.addWidget(KnobBlock(colour, 2, "", 22))
+        head.addWidget(KnobBlock(colour, 2, "", 26))
         head.addWidget(label(title, "grouptitle"), 1)
         col.addLayout(head)
         lay.addWidget(box)

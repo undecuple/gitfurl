@@ -50,7 +50,7 @@ QPushButton#navtab {{ color: {t.CREAM}; background: transparent; border: none;
                       font-size: {z['nav']}px; padding: {S['sm']}px {S['md']}px;
                       min-height: 30px; }}
 QPushButton#navtab:hover {{ background: {t.FOREST_SLATE}; }}
-QPushButton#navtab:focus {{ border-right: {t.FOCUS_WIDTH}px solid {t.CREAM}; }}
+QPushButton#navtab:focus {{ outline: none; border-right: {t.FOCUS_WIDTH}px solid {t.CREAM}; }}
 QPushButton#navtab:checked {{ background: {t.FOREST_SLATE}; }}
 QPushButton#navtab[selected="true"] {{ font-weight: bold; }}
 QPushButton#navtab[accent="build"]:checked {{ border-left-color: {t.WORKSHOP_BLUE}; }}
@@ -92,13 +92,6 @@ QPlainTextEdit#steps {{ font-family: "Open Sans"; font-size: {z['body']}px;
 #needed QLabel#chip {{ border: 1px solid {t.CHARCOAL}; border-radius: 3px; font-weight: bold;
                        min-width: 30px; padding: 1px 4px; background: {t.PAPER}; }}
 #needed QLabel#dest {{ color: {t.PAPER_MUTED}; }}
-QFrame#block {{ border-radius: 2px; border: 1px solid {t.CHARCOAL}; }}
-QFrame#block[kind="installer"] {{ background: {t.WORKSHOP_BLUE};
-    border-top: 3px solid {t.lit(t.WORKSHOP_BLUE)}; }}
-QFrame#block[kind="archives"] {{ background: {t.WORKSHOP_LIME};
-    border-top: 3px solid {t.lit(t.WORKSHOP_LIME)}; }}
-QFrame#block[kind="prefix"] {{ background: {t.FOREST_SLATE};
-    border-top: 3px solid {t.lit(t.FOREST_SLATE)}; }}
 #stagenum {{ font-size: {z['heading']}px; font-weight: 300; color: {t.PAPER_MUTED}; }}
 #stagename {{ font-size: {z['small']}px; color: {t.PAPER_MUTED}; }}
 #stagenum[state="current"], #stagename[state="current"] {{ color: {t.FOREST_SLATE};

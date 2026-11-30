@@ -85,7 +85,7 @@ class PlanView(QScrollArea):
             head = QHBoxLayout()
             head.setSpacing(S["sm"])
             colour, knobs, mark = BLOCKS.get(sec.kind, BLOCKS["details"])
-            head.addWidget(KnobBlock(colour, knobs, mark, 22))
+            head.addWidget(KnobBlock(colour, knobs, mark, 26))
             if sec.kind == "details":
                 toggle = QToolButton()
                 toggle.setObjectName("plantoggle")

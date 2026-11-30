@@ -132,5 +132,35 @@ class TypeScaleTests(unittest.TestCase):
         self.assertEqual((sizes(14)["mono"], sizes(16)["mono"]), (12, 12))
 
 
+class BlockIconTests(unittest.TestCase):
+    def test_a_block_has_its_knobs_and_the_art_tones(self):
+        import xml.etree.ElementTree as ET
+
+        from gitfurl import blockicons, theme
+
+        svg = blockicons.block_svg(theme.WORKSHOP_BLUE, 2, 2, size=24)
+        root = ET.fromstring(svg)
+        ns = "{http://www.w3.org/2000/svg}"
+        self.assertEqual(len(root.findall(f"{ns}ellipse")), 4)  # one lit top per knob
+        fills = {e.get("fill") for e in root}
+        self.assertEqual(fills, set(blockicons.tones(theme.WORKSHOP_BLUE)))
+        self.assertEqual({e.get("stroke") for e in root}, {theme.CHARCOAL})
+        self.assertEqual(blockicons.tones(theme.WORKSHOP_BLUE),
+                         ("#67B4D2", theme.WORKSHOP_BLUE, "#18769C"))  # as in house-3.svg
+        self.assertEqual(len(ET.fromstring(blockicons.block_svg(theme.WORKSHOP_LIME, 2, 1))
+                             .findall(f"{ns}ellipse")), 2)
+
+    def test_band_is_a_row_of_knobbed_plates(self):
+        import xml.etree.ElementTree as ET
+
+        from gitfurl import blockicons
+
+        root = ET.fromstring(blockicons.band_svg(200))
+        ns = "{http://www.w3.org/2000/svg}"
+        plates = len(root.findall(f"{ns}rect")) // 2
+        self.assertGreaterEqual(plates * 20, 200)
+        self.assertEqual(len(root.findall(f"{ns}ellipse")), 2 * plates)
+
+
 if __name__ == "__main__":
     unittest.main()

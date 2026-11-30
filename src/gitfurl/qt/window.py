@@ -53,7 +53,7 @@ from gitfurl import summary as whatmod
 from gitfurl import timeline as tlmod
 from gitfurl.prefixes import list_prefixes, prefixes_root
 from gitfurl.qt import model, style
-from gitfurl.qt.blocks import BlockBand, block_pixmap
+from gitfurl.qt.blocks import BlockBand, KnobBlock, block_pixmap
 from gitfurl.qt.common import (  # noqa: F401 - mono_box and BOX_LINES for tests
     BOX_LINES,
     CONTENT_MAX,
@@ -84,6 +84,8 @@ WINE_STOP_TEXT = ("Stop sends a polite stop to the installer gitfurl started and
                   "cancelled and the log is kept.")
 EMPTY_LEAD = "Pick a setup.exe to start building"
 HOUSE_WIDE, HOUSE_NARROW = 280, 150  # the house's side in pixels
+NEEDED_COLOURS = {"installer": theme.WORKSHOP_BLUE, "archives": theme.WORKSHOP_LIME,
+                  "prefix": theme.FOREST_SLATE}  # the needed box's blocks
 NAV = (("build", "Build", theme.WORKSHOP_BLUE, 2),  # the rail's tabs: key, word, block, knobs
        ("history", "History", theme.WORKSHOP_LIME, 2),
        ("settings", "Settings", theme.WORKSHOP_YELLOW, 1))
@@ -220,8 +222,8 @@ class BookletWindow(QMainWindow):
             tab = QPushButton(text, objectName="navtab")
             tab.setProperty("accent", key)
             tab.setCheckable(True)
-            tab.setIcon(QIcon(block_pixmap(accent, knobs, 22, outline=theme.CREAM)))
-            tab.setIconSize(QSize(22, 22))
+            tab.setIcon(QIcon(block_pixmap(accent, knobs, 24)))
+            tab.setIconSize(QSize(24, 24))
             tab.setCursor(Qt.PointingHandCursor)
             tab.clicked.connect(lambda _on=False, k=key: self.show_page(k))
             group.addButton(tab)
@@ -613,9 +615,9 @@ class BookletWindow(QMainWindow):
                 chip = label(count, "chip", wrap=False)
                 chip.setAlignment(Qt.AlignCenter)
                 self.needed_grid.addWidget(chip, i, 0)
-                block = QFrame(objectName="block")
-                block.setFixedSize(20, 16)
-                restyle(block, kind=kind)
+                block = KnobBlock(NEEDED_COLOURS.get(kind, theme.PAPER_BORDER), 2, "", 26)
+                block.setObjectName("block")
+                block.setProperty("kind", kind)
                 self.needed_grid.addWidget(block, i, 1, Qt.AlignVCenter)
             self.needed_grid.addWidget(label(what, "dest" if not count else None, wrap=False),
                                        i, 2 if count else 1, 1, 1 if count else 2)

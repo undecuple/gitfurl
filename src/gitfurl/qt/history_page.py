@@ -59,7 +59,7 @@ class RunCard(QPushButton):
         row = QHBoxLayout(self)
         row.setContentsMargins(S["md"], S["sm"], S["md"], S["sm"])
         row.setSpacing(S["md"])
-        self.house = HouseView(64)
+        self.house = HouseView(84)
         self.house.show_house(house_of(run))
         row.addWidget(self.house, 0, Qt.AlignVCenter)
         col = QVBoxLayout()
@@ -79,7 +79,7 @@ class RunCard(QPushButton):
         row.addLayout(col, 1)
         for child in self.findChildren(QWidget):
             child.setAttribute(Qt.WA_TransparentForMouseEvents)
-        self.setMinimumHeight(88)
+        self.setMinimumHeight(92)
 
     def sizeHint(self):  # noqa: N802 - Qt's name
         return self.layout().sizeHint()

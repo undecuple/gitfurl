@@ -10,6 +10,9 @@ from gitfurl import theme
 from gitfurl.qt import art, model
 
 
+SMALL = 80  # below this side the settled picture is used: a lifted piece would be muddy
+
+
 class HouseView(QWidget):
     """The house that builds as the run goes (gitfurl.qt.art); a failed run gets a red outline."""
 
@@ -22,10 +25,12 @@ class HouseView(QWidget):
 
     def set_side(self, side: int):
         self.setFixedSize(side, side)
+        if self.renderer is not None:
+            self.show_house(self.house)
 
     def show_house(self, house: model.House):
         self.house = house
-        self.renderer = art.renderer(house.stage, house.plain)
+        self.renderer = art.renderer(house.stage, house.plain or self.width() < SMALL)
         self.update()
 
     def paintEvent(self, _event):
