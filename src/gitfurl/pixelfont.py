@@ -1,4 +1,4 @@
-"""Block-letter glyphs shared by the app and tools/make_assets.py (5 rows tall)."""
+"""Block-letter glyphs shared by the app and the artwork generator (5 rows tall)."""
 
 BIG = {
     "g": [".XXXX", "X....", "X.XXX", "X...X", ".XXXX"],

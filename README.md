@@ -1,23 +1,21 @@
 <p align="center">
-  <img src="assets/banner.svg" alt="gitfurl — your installer, your build; animated installer console assembly" width="660">
+  <img src="assets/banner.svg" alt="gitfurl: Windows installers on Linux, made child’s play. A house built in three steps: foundation, walls, then roof and open door" width="720">
 </p>
 
 <h1 align="center">gitfurl</h1>
 
+<p align="center">Windows installers on Linux, made child’s play<br><sub>Your installer. Your plan. Snap it together.</sub></p>
+
 <p align="center"><b>Run a Windows installer you already have on Linux, in its own Wine environment, with a plan you approve first.</b></p>
 
 <p align="center">
-  <a href="https://github.com/undecuple/gitfurl/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/undecuple/gitfurl/ci.yml?branch=main&label=CI&labelColor=222B29&style=flat-square" alt="CI status"></a>
-  <a href="https://github.com/undecuple/gitfurl/releases/latest"><img src="https://img.shields.io/github/v/release/undecuple/gitfurl?label=release&color=E9A66C&labelColor=222B29&style=flat-square" alt="Latest release"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-GPL--3.0--or--later-F2C58A?labelColor=222B29&style=flat-square" alt="Licence: GPL-3.0-or-later"></a>
-  <img src="https://img.shields.io/badge/python-3.11%2B-F5EBD9?labelColor=222B29&style=flat-square" alt="Python 3.11 or newer">
-  <img src="https://img.shields.io/badge/platform-Linux-A4D7C2?labelColor=222B29&style=flat-square" alt="Platform: Linux">
-  <img src="https://img.shields.io/badge/runtime-Wine%20%7C%20Proton-E9A66C?labelColor=222B29&style=flat-square" alt="Runtime: Wine, optional Proton">
+  <a href="https://github.com/undecuple/gitfurl/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/undecuple/gitfurl/ci.yml?branch=main&label=CI&labelColor=303C37&style=flat-square" alt="CI status"></a>
+  <a href="https://github.com/undecuple/gitfurl/releases/latest"><img src="https://img.shields.io/github/v/release/undecuple/gitfurl?label=release&color=E9A66C&labelColor=303C37&style=flat-square" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-GPL--3.0--or--later-F5EBD9?labelColor=303C37&style=flat-square" alt="Licence: GPL-3.0-or-later"></a>
+  <img src="https://img.shields.io/badge/Linux-Python%203.11%2B%20%C2%B7%20Wine%20%7C%20Proton-F5EBD9?labelColor=303C37&style=flat-square" alt="Linux, Python 3.11 or newer, Wine or optional Proton">
 </p>
 
 <p align="center"><a href="#getting-started">Getting started</a> · <a href="docs/user-guide.md">User guide</a> · <a href="docs/status.md">Status and known issues</a> · <a href="#ai-use">AI use</a> · <a href="#community">Community</a> · <a href="https://github.com/undecuple/gitfurl/issues/new/choose">Report a bug</a></p>
-
-<p align="center"><img src="docs/assets/divider-frame.svg" width="660" alt=""></p>
 
 Gitfurl is a Linux app with a window and a command line. You give it a Windows installer you already have. It shows you a plan, and nothing runs until you approve it. Each installer goes into its own Wine folder (a "prefix"), so your other Wine programs are not touched.
 
@@ -28,7 +26,7 @@ Gitfurl is a Linux app with a window and a command line. You give it a Windows i
 
 <p align="center">
   <a href="docs/project-facts.svg">
-    <img src="docs/project-facts.svg" alt="Project Facts instruction pamphlet: four assembly steps, what gitfurl does and its limits" width="660">
+    <img src="docs/project-facts.svg" alt="Project facts: four steps (choose an installer, prepare a space, review and approve, follow the build) shown as a house being built, and the limits" width="660">
   </a>
 </p>
 
@@ -37,8 +35,6 @@ Gitfurl is a Linux app with a window and a command line. You give it a Windows i
 ![The Library page: a list of Wine prefixes](docs/screenshot.png)
 
 *The Library page with demo prefixes (empty folders). No installer was run to make this picture. It was taken before v1.6.0, which changed the colours and added optional guided pages. More pictures are in the [user guide](docs/user-guide.md).*
-
-<p align="center"><img src="docs/assets/divider-rule.svg" width="660" alt=""></p>
 
 ## Getting started
 
@@ -85,14 +81,10 @@ To see the same plan in a terminal without running anything: `gitfurl cli instal
 
 Text size, reduced motion and the window size are under **View** and in **Settings**. Adding gitfurl to your desktop menu and deleting a prefix both show a plan and ask first.
 
-<p align="center"><img src="docs/assets/divider-stripe.svg" width="660" alt=""></p>
-
 ## When you probably do not need it
 - You are happy running Wine yourself.
 - You want a game launcher or a game library. Gitfurl only handles the installer step.
 - You want to run an installer you do not trust. A Wine prefix is not a sandbox, and gitfurl does not make an untrusted installer safe.
-
-<p align="center"><img src="docs/assets/divider-rule.svg" width="660" alt=""></p>
 
 ## Read more
 | Topic | Where |
@@ -110,8 +102,6 @@ Text size, reduced motion and the window size are under **View** and in **Settin
 | Pick an executable and prefix in Heroic or Faugus | [docs/launcher-handoff.md](docs/launcher-handoff.md) |
 | Plans for later | [ROADMAP.md](ROADMAP.md) |
 
-<p align="center"><img src="docs/assets/divider-rule.svg" width="660" alt=""></p>
-
 ## Privacy
 Gitfurl itself never goes online: no network requests, no telemetry, no uploads. `install.sh` is separate from the app: when you run it, it downloads the release's program and `SHA256SUMS` from GitHub over HTTPS, and nothing else. Two other things can use the network: umu-run, which downloads its runtime the first time, and the installer itself. Gitfurl never writes to `~/.wine`. It keeps its own files here:
 - Prefixes in `~/.local/share/gitfurl/prefixes/`.
@@ -120,29 +110,19 @@ Gitfurl itself never goes online: no network requests, no telemetry, no uploads.
 - With `--link-names` on the Setup route: a staging folder of links in `~/.local/state/gitfurl/staging/`, removed after the run.
 - Menu entries in `~/.local/share/applications/`, only when you ask: `gitfurl-PREFIX-NAME.desktop` files with `--apply-setup-entries`, and `gitfurl.desktop` (with a copy of the icon) from `cli desktop-entry`.
 
-<p align="center"><img src="docs/assets/divider-rule.svg" width="660" alt=""></p>
-
 ## Community
 [![Discord](https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white)](https://discord.gg/W8fMT78Q7k)
 
 Questions and discussion: the gitfurl forum on the [undecuple Discord server](https://discord.gg/W8fMT78Q7k). Bugs go to [GitHub issues](https://github.com/undecuple/gitfurl/issues/new/choose), security problems to [private advisories](SECURITY.md). Remove your user name and local paths from logs before posting them. Contributing: [CONTRIBUTING.md](CONTRIBUTING.md).
 
-<p align="center"><img src="docs/assets/divider-rule.svg" width="660" alt=""></p>
-
 ## Related projects
 [Wine](https://www.winehq.org/) (the compatibility layer gitfurl drives), [umu-launcher](https://github.com/Open-Wine-Components/umu-launcher) with [Proton](https://github.com/ValveSoftware/Proton) and [GE-Proton](https://github.com/GloriousEggroll/proton-ge-custom) (the optional runtime; gitfurl ships none of them) and [vim-tictoc](https://github.com/adonaldson/vim-tictoc) (the colour scheme). Gitfurl is not affiliated with these projects or with any software publisher.
 
-<p align="center"><img src="docs/assets/divider-rule.svg" width="660" alt=""></p>
-
 ## Licence
-Copyright (C) 2026 undecuple. GPL-3.0-or-later; see [LICENSE](LICENSE). The images in `assets/` are generated by `tools/make_assets.py` and `tools/make_manual_assets.py` and are under the same licence. The licence covers gitfurl only, not any installer or software you run with it. The release program also contains third-party components (the Rust crates in the native module, CPython, Tcl/Tk and PyInstaller's bootloader) under their own licences, listed with their texts in [THIRD_PARTY.md](THIRD_PARTY.md).
-
-<p align="center"><img src="docs/assets/divider-rule.svg" width="660" alt=""></p>
+Copyright (C) 2026 undecuple. GPL-3.0-or-later; see [LICENSE](LICENSE). The images in `assets/` and `docs/project-facts.svg` are generated by `tools/make_manual_assets.py` and are under the same licence. The licence covers gitfurl only, not any installer or software you run with it. The release program also contains third-party components (the Rust crates in the native module, CPython, Tcl/Tk and PyInstaller's bootloader) under their own licences, listed with their texts in [THIRD_PARTY.md](THIRD_PARTY.md).
 
 ## AI use
 Gitfurl's code, tests and documentation were written with AI assistance. Changes are reviewed before they are published, and merges, tags and releases are approved by hand. The code has not been audited by a security professional. See [SECURITY.md](SECURITY.md) for the project's security scope. Read the plan before you approve a run, and report problems through the issue forms.
-
-<p align="center"><img src="docs/assets/divider-stripe.svg" width="660" alt=""></p>
 
 ## Disclaimer
 Gitfurl comes with no warranty, as in section 15 of the GPL. You are responsible for what you run and for being authorised to use it. Names of other products belong to their owners; gitfurl is not affiliated with them. Running an installer can harm your system; a Wine prefix is not a sandbox.

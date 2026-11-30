@@ -141,7 +141,7 @@ Notes:
 | Native checksum tool (manual) | `native/gitfurl-codecs/examples/cmcheck.rs` | prints CRC-32s and SHA-256s, writes no decoded data |
 | Install script (run by a user) | `install.sh` | downloads the release program and `SHA256SUMS` over HTTPS, checks it, installs it or runs it once; the only network-using file, never called by the app (see the [user guide](user-guide.md#install-script)) |
 | Sandbox wrapper (manual) | `tools/sandbox.sh` | bubblewrap, network off, NixOS only; not part of the app |
-| Artwork generator | `tools/make_manual_assets.py` (`tools/make_assets.py` runs the same `main()`) | banner, social preview, icon and Project Facts SVGs from `assembly_art.py` and `tools/manual_layouts.json`; `--check`, `--png`, `--social-png` (see [design-system.md](design-system.md#artwork)) |
+| Artwork generator | `tools/make_manual_assets.py` (`tools/make_assets.py` runs the same `main()`) | banner, social preview, icon and Project Facts SVGs, drawn as booklet pages from the `theme.py` palette, and the app's house stages in `src/gitfurl/art/`; `--check`, `--png`, `--social-png` (see [design-system.md](design-system.md#artwork)) |
 | FreeArc developer tools (manual) | `tools/check_farc_block.py`, `tools/bench_farc_synthetic.py`, `tools/fuzz_farc.py`, `tools/probe_farc_footer.py` | one block against reference checksums, synthetic timings, bounded fuzz targets, a footer report; see [development.md](development.md) and [testing.md](testing.md#bounded-freearc-fuzz-targets) |
 | Container smoke test (manual) | `tools/container_smoke.py` | a synthetic installer in the container image; see [docker.md](docker.md) |
 | Release build | `.github/workflows/release.yml` | PyInstaller single file on a `v*` tag, draft release; it builds the native module (Rust 1.99.1, maturin 1.15.0, `cargo test --locked`) and bundles it, and the smoke test requires `native decoders: cm, rolz` |
@@ -328,7 +328,7 @@ flowchart LR
 | `tests/test_page_turn.py` | `page_turn`: fold direction and bounds, reduced motion without Tk, the fixed hinge, the 45 % drag threshold | - |
 | `tests/test_assembly_art.py` | `assembly_art`: the model's bounds, support and overlaps, deterministic SVG, the painter's order, the palette | - |
 | `tests/test_build_progress.py` | `build_progress`: the last piece kept for a finished run; unknown progress adds no pieces | - |
-| `tests/test_manual_assets.py` | `tools/make_manual_assets.py`: the tracked SVGs and their copies reproduce, Project Facts keeps its safety text and four steps, the social export accepts only resvg 0.50.0 and refuses renderer messages | - |
+| `tests/test_manual_assets.py` | `tools/make_manual_assets.py`: the tracked SVGs reproduce, are static and use only palette colours, README images exist, the social preview stays 1280×640, the steps are numbered, the icon tiles cover the g, Project Facts keeps its safety text and four steps, the social export accepts only resvg 0.50.0 and refuses renderer messages | - |
 | `tests/test_fonts_local.py` | `fonts_local`: the bundled fonts and their licences exist, only those paths are registered, fallbacks without Fontconfig or files | - |
 | `tests/test_workshop_theme.py` | `theme`: contrast of the primary and selected colours, status colours separate from the primary, the font preferences | - |
 
