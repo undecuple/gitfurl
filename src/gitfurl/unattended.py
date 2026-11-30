@@ -163,6 +163,58 @@ class UnattendedReport:
         return out
 
 
+KEEP_LIMIT = LOG_READ_LIMIT  # the most of Setup's log kept with the run (its end)
+
+
+def keep_log(source: Path, dest: Path, limit: int = KEEP_LIMIT) -> Path | None:
+    """Copy Setup's own log out of the prefix to `dest` (next to the run's log), so it is
+    still there after the prefix is deleted. The source is read without following a link,
+    must be a regular file of this user, and only its last `limit` bytes are kept (a clipped
+    first line left out, with a note). `dest` is new (O_EXCL, never through a link), mode
+    0600. Returns `dest`, or None when nothing was copied. Never raises."""
+    import os
+    import stat
+
+    try:
+        fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid():
+            return None
+        start = max(0, st.st_size - limit)
+        os.lseek(fd, start, os.SEEK_SET)
+        data = b""
+        while len(data) < st.st_size - start:
+            chunk = os.read(fd, st.st_size - start - len(data))
+            if not chunk:
+                break
+            data += chunk
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+    if start:
+        data = (f"--- (only the last {limit >> 20} MiB of Setup's log were kept)\n".encode()
+                + data.partition(b"\n")[2])
+    try:
+        out = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+                      0o600)
+    except OSError:
+        return None
+    try:
+        os.fchmod(out, 0o600)
+        view = memoryview(data)
+        while view:
+            view = view[os.write(out, view):]
+    except OSError:
+        return None
+    finally:
+        os.close(out)
+    return Path(dest)
+
+
 def read_report(plan: UnattendedPlan, prefix: Path, exit_status: int | None,
                 cancelled: bool = False) -> UnattendedReport:
     """Read Inno Setup's log after the run. Reads one file, bounded; never raises on its text."""

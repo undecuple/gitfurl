@@ -59,6 +59,7 @@ POLL_S = 1.0  # seconds between two looks at Setup's log
 PENDING_S = 5.0  # a box must wait this long before the hook is asked
 VERIFY_S = 6.0  # how long the log is watched for Setup's own record of the answer
 PROBE_TIMEOUT_S = 3.0  # each xdotool call
+RETRY_S = 1.0  # wait before the window search is tried a second time
 MIN_SIDE = 8  # pixels: a smaller window is a hidden helper window, never the box
 
 # Inno Setup's GetButtonsText and the answers each box offers, in its own order.
@@ -309,7 +310,13 @@ class XdoAnswerer:
         key = KEYS.get(button)
         if key is None:
             return Sent(False, f"no key is known for {button}")
+        if not pids:
+            return Sent(False, "none of the run's own processes was found (to look for "
+                        "their windows)")
         wins = self.windows(pids)
+        if not wins:  # once more after a moment: a slow probe or a window not shown yet
+            time.sleep(RETRY_S)
+            wins = self.windows(pids)
         if not wins:
             return Sent(False, "the box's window was not found among the windows of the "
                         "run's own processes")

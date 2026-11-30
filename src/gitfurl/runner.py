@@ -436,6 +436,8 @@ class ExecResult:
     crash_seen_s: float | None = None  # seconds into the run when Wine's crash handler was seen
     unattended: object = None  # gitfurl.unattended.UnattendedReport for an unattended run
     wine_allocation_failures: int = field(default=0, kw_only=True)  # observed in output tail
+    # the copy of Setup's own log kept next to the run's log (an unattended Inno run)
+    setup_log: Path | None = field(default=None, kw_only=True)
 
     def as_tuple(self):
         return (self.status, self.log_path)
@@ -481,6 +483,8 @@ def describe_result(result) -> str | None:
                  "prefix crashed. See the log.")
     if result.unattended is not None:
         text += "\n" + "\n".join(result.unattended.lines())
+    if result.setup_log is not None:
+        text += f"\nSetup's own log (a copy kept with the run's log): {result.setup_log}"
     if result.memory is not None:
         text += "\n" + "\n".join(result.memory.lines())
     if result.wine_allocation_failures:
@@ -678,6 +682,7 @@ def execute(plan: InstallPlan, wine: str, env: dict[str, str] | None = None, run
         scope.on_note = options.on_note
     memory_report = None
     unattended_report = None
+    setup_log = None
     allocation_failures = 0
     fd = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
@@ -687,6 +692,8 @@ def execute(plan: InstallPlan, wine: str, env: dict[str, str] | None = None, run
                 log.write("".join(f"scan: {ln}\n" for ln in options.scan_summary.splitlines()))
             if options.choices_line:
                 log.write(f"{options.choices_line}\n")
+            for line in _setup_name_lines(plan.source or plan.installer):
+                log.write(f"{line}\n")
             log.write("---\n")
             log.flush()
             output_start = log.tell()  # the run's own output starts here
@@ -755,6 +762,12 @@ def execute(plan: InstallPlan, wine: str, env: dict[str, str] | None = None, run
                                                 cancelled=control.cancelled)
                 for line in unattended_report.lines():
                     log.write(f"--- {line}\n")
+                from gitfurl.unattended import keep_log
+
+                setup_log = keep_log(plan.unattended.log_path(plan.prefix),
+                                     log_path.with_name(log_path.stem + ".setup.log"))
+                if setup_log is not None:
+                    log.write(f"--- Setup's own log kept as {setup_log}\n")
             if memory_report is not None:
                 for line in memory_report.lines():
                     log.write(f"--- {line}\n")
@@ -792,8 +805,19 @@ def execute(plan: InstallPlan, wine: str, env: dict[str, str] | None = None, run
         if events:
             events.close()
     return ExecResult(CANCELLED_STATUS if control.cancelled else proc.returncode, log_path,
-                      memory=memory_report, unattended=unattended_report,
+                      memory=memory_report, unattended=unattended_report, setup_log=setup_log,
                       wine_allocation_failures=allocation_failures, **facts)
+
+
+def _setup_name_lines(installer: Path) -> list[str]:
+    """The setup's own names for the log's header (gitfurl.report reads them as known names,
+    so a report made after the installer is gone still scrubs them). Never raises."""
+    try:
+        from gitfurl.report import name_lines, setup_names
+
+        return name_lines(setup_names(installer))
+    except Exception:  # noqa: BLE001 - names for a later report must never stop a run
+        return []
 
 
 def _run_pids(control, prefix: Path, proc_root: str) -> list[int]:

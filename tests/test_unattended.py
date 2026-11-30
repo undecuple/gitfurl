@@ -262,9 +262,15 @@ class CliTests(unittest.TestCase):
         self.assertIn("has its 'Installation process succeeded.' line", out)
         self.assertNotIn("says the installation succeeded", out)
         self.assertIn("1 file(s)", out)
-        logs = list((self.state / "gitfurl" / "logs").glob("p1-*.log"))
+        folder = self.state / "gitfurl" / "logs"
+        logs = [p for p in folder.glob("p1-*.log") if not p.name.endswith(".setup.log")]
         self.assertEqual(len(logs), 1)
         self.assertIn("covers Setup's own file list", logs[0].read_text())
+        kept = logs[0].with_name(logs[0].stem + ".setup.log")  # Setup's own log, kept
+        self.assertEqual(kept.stat().st_mode & 0o777, 0o600)
+        self.assertIn("Installation process succeeded.", kept.read_text())
+        self.assertIn(f"Setup's own log kept as {kept}", logs[0].read_text())
+        self.assertIn(f"Setup's own log (a copy kept with the run's log): {kept}", out)
 
     def test_nonzero_run_with_marker_in_detailed_log(self):
         import json

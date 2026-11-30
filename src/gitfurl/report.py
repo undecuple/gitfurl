@@ -126,9 +126,24 @@ CATEGORY = {  # placeholder kind -> what --show-removed calls it
 }
 
 PLACEHOLDER = re.compile(r"<[a-z][a-z0-9]*(?:-[a-z0-9]+)*>")
+# Fixed wording of gitfurl's and Inno Setup's own lines that holds plain words: a user, host
+# or software name that happens to be one of these words ("box", "User") is not replaced
+# inside them, and the check does not count them. Matched exactly (case-sensitive).
+PROTECTED = re.compile(
+    r"\bUser chose\b|\b[Mm]essage box(?:es)?\b|\b(?:TaskDialog)?MsgBox failed\b"
+    r"|\bsuppressed message box\b|\bDefaulting to\b|\b[Tt]he box(?:'s window)?\b"
+    r"|\bYou answered\b|\byour answer\b|\bSetup ask(?:s|ed)\b"
+    r"|\bSetup is waiting for an answer\b|\bSetup's (?:own window|window|log)\b"
+    r"|\bNo answer given\b|\bThe answer was not sent\b")
 _FILE_RE = re.compile(r"(?P<p>.+)-(?P<s>\d{8}-\d{6})(?:-(?P<n>\d))?"
-                      r"(?P<k>\.delete\.log|\.timeline\.txt|\.events\.jsonl|\.log|-system\.reg"
-                      r"|-user\.reg)")
+                      r"(?P<k>\.delete\.log|\.setup\.log|\.timeline\.txt|\.events\.jsonl"
+                      r"|\.log|-system\.reg|-user\.reg)")
+# A run log's header line naming one of the setup's own names (its title, publisher, folder,
+# a file its script names beside it): read by the report as a known name, never shown.
+KNOWN_NAME = "known name: "
+NAME_KINDS = ("app", "app-version", "app-folder", "publisher", "file", "folder")
+NAMES_MAX = 200
+SETUP_LOG_LINES = 60  # the last lines of the kept copy of Setup's own log shown
 _TL_ROW = re.compile(r"^(\d{2}):(\d{2}):(\d{2})  (.*)$")
 
 
@@ -159,6 +174,7 @@ class RunFiles:
     timeline: Path | None = None
     events: Path | None = None
     delete: Path | None = None
+    setup: Path | None = None  # the kept copy of Setup's own log (an unattended Inno run)
     hives: int = 0  # registry copies made before the setup entries (counted, never read)
     other: list[Path] = field(default_factory=list)  # a file given directly, not named as ours
 
@@ -191,7 +207,7 @@ def find_runs(log_dir: Path, prefix: str | None = None) -> list[RunFiles]:
         p, stamp, kind = parts
         run = runs.setdefault((p, stamp), RunFiles(p, stamp))
         attr = {".log": "log", ".timeline.txt": "timeline", ".events.jsonl": "events",
-                ".delete.log": "delete"}.get(kind)
+                ".delete.log": "delete", ".setup.log": "setup"}.get(kind)
         if attr:
             setattr(run, attr, path)
         else:
@@ -330,6 +346,9 @@ def _kind_of(token: str) -> str:
     return m.group(1) if m else "name"
 
 
+_KEEP_SPANS = re.compile(f"{PLACEHOLDER.pattern}|{PROTECTED.pattern}")
+
+
 class Scrubber:
     """Replaces names by placeholders that stay the same in one report, and counts what it
     removed by category (never the values)."""
@@ -451,9 +470,10 @@ class Scrubber:
 
     @staticmethod
     def _outside(rx, repl, text: str) -> str:
-        """rx.sub(repl) on the parts of `text` that are not placeholders."""
+        """rx.sub(repl) on the parts of `text` that are neither placeholders nor PROTECTED
+        wording."""
         out, pos = [], 0
-        for m in PLACEHOLDER.finditer(text):
+        for m in _KEEP_SPANS.finditer(text):
             out.append(rx.sub(repl, text[pos:m.start()]))
             out.append(m.group(0))
             pos = m.end()
@@ -636,7 +656,7 @@ class Scrubber:
     def leaks(self, lines) -> list[str]:
         """The categories of known names still in the scrubbed lines (placeholders are left
         out of the search)."""
-        bare = PLACEHOLDER.sub(" ", "\n".join(lines))
+        bare = PROTECTED.sub(" ", PLACEHOLDER.sub(" ", "\n".join(lines)))
         found = set()
         for name, what in self.check.items():
             if re.search(r"(?<![A-Za-z0-9])" + re.escape(name) + r"(?![A-Za-z0-9])", bare,
@@ -783,6 +803,11 @@ def _collect_from_log(s: Scrubber, text: str, facts: _Facts) -> list[str]:
     in_entries = False
     for line in text.splitlines():
         body = line[4:] if line.startswith("--- ") else line
+        if line.startswith(KNOWN_NAME):
+            kind, _s, value = line[len(KNOWN_NAME):].partition(": ")
+            if kind in NAME_KINDS:
+                s.known(value, kind)
+            continue
         key, sep, value = line.partition(": ")
         if sep and key in ("installer", "archive"):
             p = Path(value)
@@ -1025,6 +1050,53 @@ def _collect_inno(s: Scrubber, setup) -> int:
     return n
 
 
+def setup_names(installer) -> list[tuple[str, str]]:
+    """The setup's own names, for the run log's header (KNOWN_NAME lines), so a report made
+    after the installer is gone still knows them: its title, version name, publisher, folder
+    and group parts (the header's strings) and the files and folders its script names beside
+    it. Read-only and bounded; [] for anything that is not a readable Inno Setup installer."""
+    from gitfurl import inno
+    from gitfurl.detect import clean
+
+    try:
+        setup = inno.read_setup(Path(installer))
+    except Exception:  # noqa: BLE001 - not Inno Setup, damaged or hostile: no names
+        return []
+    out: dict[str, tuple[str, str]] = {}
+
+    def add(value, kind):
+        value = clean(" ".join(str(value or "").split()), 200).strip()
+        if value and len(out) < NAMES_MAX and value.casefold() not in out \
+                and not _is_generic(value):
+            out[value.casefold()] = (value, kind)
+
+    for key, kind in _INNO_FIELDS.items():
+        if kind == "url":
+            continue
+        value = str(setup.strings.get(key, "") or "")
+        if not value or (kind == "app-version" and len(value) < 6):
+            continue
+        if kind == "app-folder":
+            for part in re.split(r"[\\/]", _CONST.sub("", value)):
+                add(part, "app-folder")
+        else:
+            add(value, kind)
+    try:
+        beside = inno.beside_files(setup)
+    except Exception:  # noqa: BLE001 - names beside are extra; none is fine
+        beside = []
+    for b in beside:
+        parts = [x for x in re.split(r"[\\/]", b.name) if x]
+        for i, part in enumerate(parts):
+            add(part, "file" if i == len(parts) - 1 else "folder")
+    return list(out.values())
+
+
+def name_lines(names) -> list[str]:
+    """The KNOWN_NAME header lines for `names` ((name, kind) pairs)."""
+    return [f"{KNOWN_NAME}{kind}: {name}" for name, kind in names if kind in NAME_KINDS]
+
+
 def plan_names(det=None, choice=None) -> list[tuple[str, str]]:
     """Known names from a plan in memory (the window's): the installer, the archives and
     every file they hold. For build_report(names=...)."""
@@ -1120,10 +1192,17 @@ def _log_lines(s: Scrubber, text: str) -> list[str]:
     lines = text.splitlines()
     sep = lines.index("---") if "---" in lines else -1
     out: list[str] = []
+    named = 0
     for line in lines[:sep + 1]:
+        if line.startswith(KNOWN_NAME):
+            named += 1
+            continue
         key, colon, value = line.partition(": ")
         out.append("command: " + _command_line(s, value) if colon and key == "command"
                    else s.scrub(line))
+    if named:
+        out.insert(max(0, len(out) - 1), f"(the setup's own names: {named}, used for "
+                   "scrubbing, not shown)")
     wine: deque[tuple[str, int]] = deque()
     dropped = 0
     adjacent = False
@@ -1184,7 +1263,10 @@ _EVENT_KEEP = {"start": ("route", "files", "total_bytes", "portable", "unattende
                "wine_allocation_failures": ("count",),
                "unattended_result": ("log_found", "file_list_success_marker", "files",
                                      "cancelled", "outcome", "setup_exit_status"),
-               "setup_entries": ()}
+               "setup_entries": (),
+               "setup_prompt": ("buttons",),
+               "setup_prompt_result": ("answer", "sent", "recorded", "closed", "elsewhere"),
+               "setup_waiting": ("idle_s", "buttons", "advisory")}
 _EVENT_SIZES = ("total_bytes", "bytes_written", "memory_high", "memory_max", "reserve",
                 "mem_total", "mem_available")
 
@@ -1272,7 +1354,7 @@ def _resolve(source, log_dir: Path | None, run: str | None, all_runs: bool) -> l
 
 def _read_run(r: RunFiles) -> dict[str, str]:
     files: dict[str, str] = {}
-    for kind in ("log", "timeline", "events", "delete"):
+    for kind in ("log", "timeline", "events", "delete", "setup"):
         p = getattr(r, kind)
         if p is not None:
             try:
@@ -1312,7 +1394,8 @@ def _facts_lines(facts: _Facts, files: dict, hives: int) -> list[str]:
     if facts.status is not None:
         lines.append(f"exit status: {facts.status}")
     read = [w for w, key in (("log", "log"), ("timeline", "timeline"),
-                             ("detailed log", "events"), ("delete log", "delete"))
+                             ("detailed log", "events"), ("delete log", "delete"),
+                             ("Setup's own log (the copy kept with the run)", "setup"))
             if key in files]
     lines.append("files read: " + (", ".join(read) or "none")
                  + (f"; registry copies made before the setup entries: {hives} (not read)"
@@ -1403,6 +1486,10 @@ def build_report(source, *, run: str | None = None, all_runs: bool = False,
         if "delete" in files:
             sections.append(("-- delete log --", [s.scrub(x) for x in
                                                   files["delete"].splitlines()]))
+        if "setup" in files:
+            tail = files["setup"].splitlines()[-SETUP_LOG_LINES:]
+            sections.append((f"-- Setup's own log (its last {len(tail)} lines) --",
+                             [s.scrub(x) for x in tail]))
         for title, body in sections:
             lines += ["", title, *body]
             scrubbed += body
