@@ -18,6 +18,7 @@ flowchart TB
     widgets["widgets.py · theme.py · pixelfont.py · fonts_local.py · viewprefs.py · installprefs.py · prefsfile.py"]
     pages["i18n.py · assembly_art.py · build_progress.py · choices_panel.py"]
     report["report.py (scrubbed support report)"]
+    results["approval.py (the run approval) · summary.py (What happened)"]
   end
   subgraph plan["Read-only: detect and plan (nothing runs, nothing is written)"]
     detect["detect.py"]
@@ -50,7 +51,8 @@ flowchart TB
   end
   app --> gui & cli & tui
   tui --> cli
-  gui --> widgets & pages
+  gui --> widgets & pages & results
+  cli --> results
   ui --> plan
   ui --> run
   codecs -.->|when built| rust
@@ -58,7 +60,7 @@ flowchart TB
 ```
 
 - **Entry**: `app.main()` opens the window with no arguments, hands `cli …` to `cli.main()` and `tui …` to `tui.main()`, prints a three-line usage for `-h` or `--help`, and refuses anything else with status 2.
-- **Interfaces**: the window and the command line call the same core. Logic in `gui.py` that can be tested without a display is kept in plain functions (`describe_plan`, `plan_checklist`, `window_route_text`, …). The language texts, the artwork and the Setup choices card (`pages` above) only arrange and draw; none of them approves or starts a run. `tui.py` runs `cli.main()` with `install --dry-run` and shows its output.
+- **Interfaces**: the window and the command line call the same core. Logic in `gui.py` that can be tested without a display is kept in plain functions (`describe_plan`, `plan_checklist`, `window_route_text`, …). The language texts, the artwork and the Setup choices card (`pages` above) only arrange and draw; none of them approves or starts a run. `approval.ask()` is the window's approval dialog: a short summary above the full plan, with Cancel as the default. `summary.py` turns a recorded result into three plain lines (what happened, where the files are, what to do next) for the window's end panel and the command line's end text. Neither starts anything. `tui.py` runs `cli.main()` with `install --dry-run` and shows its output.
 - **Read-only layer**: reads file headers, archive indexes, the setup's header and `/proc`, and builds plans. It starts no process except the read-only probes in `doctor.py`, `memlimit.availability()` and, for the database date, `scan.database_info()`.
 - **Run layer**: anything that starts Wine, `wineboot`, `clamscan`, `bwrap` or `systemd-run`, writes into a prefix, writes the setup's entries, makes a staging folder, or deletes a prefix; also the read-only `xwininfo` and `xprop` probes in `windows.py`, used only for the stall and crash notes. It is reached only after the approval that shows the plan.
 - **Native module**: `gitfurl._codecs` is optional. `farc_codecs.py` imports it at the top inside `try`/`except ImportError`; without it the cm stage is refused when the plan is made, and rolz uses the pure-Python `farc_rolz.py`.
@@ -72,8 +74,10 @@ flowchart LR
   main["__main__"] --> app
   app --> cli & gui & tui
   tui --> cli & detect & prefixes
-  cli --> activity & cleanup & desktop & detect & doctor & extract & inno & memlimit & namelinks & portable & prefix_delete & prefixes & preflight & report & route & runner & safety & scan & setup_choices & setup_entries & timeline & unattended
-  gui --> activity & assembly_art & build_progress & choices_panel & cleanup & detect & doctor & extract & fonts_local & i18n & installprefs & memlimit & namelinks & portable & prefix_delete & prefixes & preflight & report & route & runner & safety & scan & setup_choices & setup_entries & theme & timeline & unattended & viewprefs & widgets
+  cli --> activity & cleanup & desktop & detect & doctor & extract & inno & memlimit & namelinks & portable & prefix_delete & prefixes & preflight & report & route & runner & safety & scan & setup_choices & setup_entries & summary & timeline & unattended
+  gui --> activity & approval & assembly_art & build_progress & choices_panel & cleanup & detect & doctor & extract & fonts_local & i18n & installprefs & memlimit & namelinks & portable & prefix_delete & prefixes & preflight & report & route & runner & safety & scan & setup_choices & setup_entries & summary & theme & timeline & unattended & viewprefs & widgets
+  approval --> theme
+  summary --> timeline
   build_progress --> assembly_art & theme
   assembly_art --> theme
   viewprefs --> i18n & prefsfile
@@ -185,7 +189,7 @@ sequenceDiagram
   U->>G: choose installer and prefix
   G->>G: window_route_text(): detect + choose_route (shows what the CLI would pick)
   G->>G: describe_plan(), plan_checklist(), preflight
-  U->>G: Run (confirmation dialog shows the plan)
+  U->>G: Run (approval.ask(): the summary and the full plan)
   G->>T: run_in_thread(run_tracked(...))
   T->>R: run_tracked → run_with_prefix → execute
   R-->>G: progress lines and result via queue.Queue (polled by Tk's after())
@@ -297,6 +301,8 @@ flowchart LR
 | `tests/test_progress.py` | `progress` (monitor stop), the memory limit's adjuster stop | - |
 | `tests/test_activity.py` | `activity` (the live record through chains, srep, cm jobs, wording, rates and estimate, the command line and window text), the stages' counters in `farc_codecs`, `progress.process_info`, `tree_scan` and `procgroup.group_members` (fake `/proc`, a real child), the counters' cost | `tests/farc_writer.py`, `tests/cm_writer.py` |
 | `tests/test_crash.py` | `progress.prefix_processes` (crash handler), `windows` (fake `xwininfo`/`xprop`: order, size and map-state filters, the newest and top window), the crash and stall notes in `runner` | `tests/test_gitfurl.py` (`RunEventHelpers`) |
+| `tests/test_approval.py` | `approval`: the summary lines for both routes, one-sentence option notes, and (under `xvfb-run -a`) the dialog holds the full plan unchanged and Cancel answers no | - |
+| `tests/test_summary.py` | `summary`: native and Wine results, checksum warnings, a non-zero exit, Wine allocation messages, a stop, nothing written; `gui.open_folder` starts only `xdg-open` on a real folder | - |
 | `tests/test_gui_polish.py` | `theme`, `widgets`, window polish (window parts skipped without `xvfb-run` or tkinter) | - |
 | `tests/test_timeline.py` | `timeline` (format, folding, caps, cleaning, the file), rows from a mocked Wine run and a native unpack, `cli log` and `install --timeline` | `tests/test_gitfurl.py` (`RunEventHelpers`), `tests/test_native_run.py` (`NativeBase`), `tests/test_route.py` |
 | `tests/test_report.py` | `report` (the three passes, stable placeholders, rounded and exact sizes, the check that refuses a name left in, `-o` mode 0600 without overwrite or links), `cli report`, `gui.support_report_view`; the logs a mocked Wine run and a native unpack really write | `tests/test_gitfurl.py` (`RunEventHelpers`), `tests/test_native_run.py` (`NativeBase`), `tests/inno_writer.py`, `tests/farc_writer.py` |

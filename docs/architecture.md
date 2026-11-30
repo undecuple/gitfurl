@@ -43,6 +43,8 @@ A dry run never falls through to real execution.
 - `installprefs.py`: the four installation defaults the user can save in Settings (scan, detailed log, changes report, find program), in `install-defaults.json` beside `view.json`. Only these booleans are read or written; a symbolic link is refused.
 - `activity.py`: the live Activity record (block, chain, file, each decoder's counters, rates, estimate) for the window and `--progress`, read from another thread about once a second.
 - `setup_choices.py`, `choices_panel.py`: Setup's own questions (language, type, components, tasks), asked on the terminal, taken from options, or shown as the window's card.
+- `approval.py`: the window's run approval. `native_summary()` and `wine_summary()` give a few short lines (what runs, where it goes, the caution); `ask()` shows them above the full plan text, unchanged, with Cancel as the default. It approves nothing by itself.
+- `summary.py`: What happened. Turns the recorded result (`ExtractResult`, `ExecResult`, the timeline's rows) into one outcome sentence, a short place (`Games/<name>`) and a next step, for the window's end panel and the command line. Pure: no Tk, reads and runs nothing.
 - `i18n.py`: the Language row's English, Spanish and Russian texts, with English fallback.
 - `assembly_art.py`, `build_progress.py`: the installer-console artwork (one model for the window, the README and Project Facts) and the native-route progress picture, which fills only from measured bytes.
 - `fonts_local.py`: registers the bundled fonts for the gitfurl process only (Fontconfig, Linux), before Tk starts; falls back to installed fonts.
