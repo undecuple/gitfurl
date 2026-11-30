@@ -62,7 +62,7 @@ flowchart TB
 
 ## Module dependencies
 
-Arrows point from a module to the modules it imports. Modules with no gitfurl imports: `changes`, `cleanup`, `desktop`, `farc_rolz`, `memlimit`, `pixelfont`, `preflight`, `procgroup`, `safety`, `theme`, `viewprefs`. `cli` and `gui` also import the package itself (`from gitfurl import __version__`).
+Arrows point from a module to the modules it imports. Modules with no gitfurl imports: `changes`, `cleanup`, `desktop`, `farc_rolz`, `memlimit`, `pixelfont`, `preflight`, `prefsfile`, `procgroup`, `safety`, `theme`. `cli` and `gui` also import the package itself (`from gitfurl import __version__`).
 
 ```mermaid
 flowchart LR
