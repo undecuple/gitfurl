@@ -79,6 +79,9 @@ class GuiNativeTests(unittest.TestCase):
     def test_wine_banner_only_when_the_route_needs_wine(self):
         self.assertEqual(self.run_scenario("banner"), [])
 
+    def test_network_mount_note_in_both_approvals(self):
+        self.assertEqual(self.run_scenario("network"), [])
+
     def test_declined(self):
         self.assertEqual(self.run_scenario("declined"), [])
 
