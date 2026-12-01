@@ -189,7 +189,12 @@ class SwitchTests(unittest.TestCase):
         path, argv, env = exec_.call_args.args
         self.assertEqual(path, sys.executable)
         self.assertEqual(argv, [sys.executable, "-P", "-m", "gitfurl", "--classic"])
-        self.assertEqual(env, {**os.environ, **self.env, "GITFURL_UI": "tk"})
+        home = str(Path(app.__file__).resolve().parent.parent)  # the folder holding gitfurl
+        outer = {**os.environ, **self.env}
+        self.assertEqual(env, {**outer, "GITFURL_UI": "tk", "PYTHONPATH": os.pathsep.join(
+            p for p in (home, outer.get("PYTHONPATH", "")) if p)})
+        self.assertTrue(env["PYTHONPATH"].startswith(home + os.pathsep)
+                        or env["PYTHONPATH"] == home)
         exit_.assert_called_once_with(1)  # reached only because execve is mocked
 
     def test_qt_failing_to_start_frozen(self):
@@ -329,6 +334,38 @@ class SwitchTests(unittest.TestCase):
                                   timeout=60)
             self.assertEqual(done.stdout, "planted\n")  # the check above can fail
             self.assertTrue(marker.exists())
+
+    def test_the_restart_finds_a_checkout_started_from_its_own_folder(self):
+        """`python -m gitfurl` run from the folder that holds the package, with no
+        PYTHONPATH (how the desktop entry starts an uninstalled checkout): -P drops that
+        folder from sys.path, so restart_env puts it first on PYTHONPATH. Run for real with
+        the restart's argv (--classic swapped for --help, so no window opens) and
+        restart_env's environment, in that folder: the real gitfurl prints its usage."""
+        home = Path(app.__file__).resolve().parent.parent
+        outer = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+        with mock.patch.dict("os.environ", {**outer, "GITFURL_PORTABLE": ""}, clear=True), \
+                mock.patch.object(sys, "frozen", False, create=True):
+            argv = app.classic_argv()
+            env = app.restart_env()
+        self.assertEqual(env["PYTHONPATH"], str(home))
+        self.assertEqual(env["GITFURL_UI"], "tk")
+        done = subprocess.run(argv[:-1] + ["--help"], cwd=home, env=env, capture_output=True,
+                              text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertTrue(done.stdout.startswith("usage: gitfurl "), done.stdout)
+        # without that PYTHONPATH the same run does not find gitfurl, unless an installed
+        # copy elsewhere on sys.path answers instead (then this check says nothing)
+        bare = {k: v for k, v in env.items() if k != "PYTHONPATH"}
+        done = subprocess.run(argv[:-1] + ["--help"], cwd=home, env=bare, capture_output=True,
+                              text=True, timeout=60)
+        if "No module named gitfurl" not in done.stderr:
+            self.assertEqual(done.returncode, 0, done.stderr)  # an installed gitfurl ran
+
+    def test_the_restart_env_from_the_release_program(self):
+        """The release program: no PYTHONPATH added (it carries its own gitfurl)."""
+        with mock.patch.dict("os.environ", {"GITFURL_PORTABLE": "", "PYTHONPATH": ""}), \
+                mock.patch.object(sys, "frozen", True, create=True):
+            self.assertEqual(app.restart_env()["PYTHONPATH"], "")
 
     def test_the_line_before_a_restart_is_written_to_the_descriptor(self):
         """say_now writes to stderr's file descriptor with os.write (nothing left in a Python

@@ -93,6 +93,25 @@ def portable_env() -> dict[str, str]:
     return {} if root is None else {paths.ENV: str(root)}
 
 
+def restart_env() -> dict[str, str]:
+    """The restarted process's environment: this one, plus GITFURL_UI=tk, GITFURL_PORTABLE
+    when portable mode is on (portable_env), and from source PYTHONPATH starting with the
+    folder that holds this gitfurl package. -P keeps the current folder off sys.path, so a
+    checkout started as `python -m gitfurl` from that folder (as the desktop entry does)
+    would otherwise not find gitfurl; the folder named is the one this process imported
+    gitfurl from, not the current folder. Raises PortableRefused (portable_env)."""
+    env = {**os.environ, "GITFURL_UI": TK, **portable_env()}
+    if not getattr(sys, "frozen", False):
+        from pathlib import Path
+
+        import gitfurl
+
+        home = str(Path(gitfurl.__file__).resolve().parent.parent)
+        rest = env.get("PYTHONPATH", "")
+        env["PYTHONPATH"] = home + (os.pathsep + rest if rest else "")
+    return env
+
+
 def restart_classic() -> None:
     """Replace this process (Qt failed while starting, inside its message handler) with a
     fresh one that opens the classic window. GITFURL_UI=tk as well as --classic, so it can
@@ -102,7 +121,7 @@ def restart_classic() -> None:
     from gitfurl.paths import PortableRefused
 
     try:
-        env = {**os.environ, "GITFURL_UI": TK, **portable_env()}
+        env = restart_env()
     except PortableRefused as exc:  # never restart into the home folder instead
         say_now(f"gitfurl: {exc}. Nothing was run.")
         os._exit(2)
