@@ -17,6 +17,7 @@ Printing a script writes no file. Nothing here runs a program.
 from __future__ import annotations
 
 import argparse
+import re
 from dataclasses import dataclass, field
 
 from gitfurl import __version__
@@ -120,8 +121,27 @@ def _value_options(levels: list[Level]) -> list[tuple[str, Option]]:
             for flag in opt.flags]
 
 
+# The fixed words (subcommands, options, choices) go unquoted into bash and zsh case patterns
+# and into bash's `compgen -W '...'`, which expands its words. They must stay plain words; only
+# the prefix names are read at Tab time, and those never go through compgen -W.
+FIXED_WORD = re.compile(r"-{0,2}[A-Za-z0-9][A-Za-z0-9_.=-]*")
+
+
+def check_words(levels: list[Level]) -> None:
+    """Raise ValueError when a subcommand, option or choice is not a plain word."""
+    for lv in levels:
+        words = [name for name, _ in lv.commands]
+        for opt in lv.options:
+            words += [*opt.flags, *opt.choices]
+        for word in words:
+            if not FIXED_WORD.fullmatch(word):
+                raise ValueError(f"completion word {word!r} at {lv.path or 'gitfurl'} is not "
+                                 "a plain word")
+
+
 def script(shell: str, parser: argparse.ArgumentParser) -> str:
     levels = walk(parser)
+    check_words(levels)
     return {"fish": _fish, "bash": _bash, "zsh": _zsh}[shell](levels)
 
 
@@ -201,8 +221,12 @@ def _fish_value(kind, choices, option: bool) -> str:
 
 def _bash(levels: list[Level]) -> str:
     out = [_header("bash"),
-           "_gitfurl_prefixes() {",
-           f'    COMPREPLY=($(compgen -W "$({PREFIXES_CALL})" -- "$1"))',
+           "_gitfurl_prefixes() {  # never through compgen -W, which expands its words",
+           "    local name",
+           "    COMPREPLY=()",
+           "    while IFS= read -r name; do",
+           '        [[ $name == "$1"* ]] && COMPREPLY+=("$name")',
+           f"    done < <({PREFIXES_CALL})",
            "}", "",
            "_gitfurl_kind() {  # kind word: complete a value of this kind",
            '    case "$1" in',
@@ -338,10 +362,19 @@ def _zsh(levels: list[Level]) -> str:
 def prefix_names() -> list[str]:
     """The prefix names in the games folder in use (portable mode and the saved games folder
     included, as `prefix list`); empty when there is no such folder or it cannot be read.
-    Reads folder names only."""
-    from gitfurl.prefixes import list_prefixes
+    Only names a prefix can have (prefixes.validate_prefix_name, the rule for creating one)
+    are given: a folder named like `$(cmd)`, or with a space, quote, newline or leading dash,
+    is left out, so a shell never sees it. Reads folder names only."""
+    from gitfurl.prefixes import list_prefixes, validate_prefix_name
 
     try:
-        return list_prefixes()
+        names = list_prefixes()
     except Exception:  # noqa: BLE001 - completion prints nothing rather than an error
         return []
+    out = []
+    for name in names:
+        try:
+            out.append(validate_prefix_name(name))
+        except ValueError:
+            continue
+    return out

@@ -224,3 +224,135 @@ def test_complete_prefixes_with_a_refused_portable_folder_prints_nothing(home, t
 def test_complete_knows_only_prefixes(home):
     code, out, err = run_cli("_complete", "other")
     assert code == 2 and out == "" and "prefixes" in err
+
+
+# ---- hostile folder names: never run, never offered ------------------------------------------
+
+HOSTILE = ["$(touch X)", "`touch X`", "has space", "it's", "new\nline", "-dash"]
+LINES = ["gitfurl cli prefix delete ", "gitfurl cli install --prefix "]
+
+
+def _hostile_home(tmp_path: Path) -> tuple[Path, Path]:
+    """HOME with the hostile prefix folders and one valid one, and an empty working folder."""
+    home, cwd = tmp_path / "home", tmp_path / "cwd"
+    root = home / ".local/share/gitfurl/prefixes"
+    for name in [*HOSTILE, "good"]:
+        (root / name).mkdir(parents=True)
+    cwd.mkdir()
+    return home, cwd
+
+
+def _bin(tmp_path: Path, body: str) -> str:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake = bin_dir / "gitfurl"
+    fake.write_text(body)
+    fake.chmod(0o755)
+    return f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}"
+
+
+def _real_gitfurl(tmp_path: Path, home: Path) -> dict:
+    """PATH with a `gitfurl` that runs this checkout's gitfurl, HOME set to `home`."""
+    import sys
+
+    import gitfurl
+
+    env = {k: v for k, v in os.environ.items() if not k.startswith("XDG_") and k != paths.ENV}
+    env.update(HOME=str(home),
+               PATH=_bin(tmp_path, f'#!/bin/sh\nexec "{sys.executable}" -m gitfurl "$@"\n'),
+               PYTHONPATH=str(Path(gitfurl.__file__).resolve().parent.parent))
+    return env
+
+
+def _raw_gitfurl(tmp_path: Path, home: Path) -> dict:
+    """PATH with a `gitfurl` whose callback prints the hostile names unfiltered (as a broken
+    or older gitfurl might): the scripts themselves must not run them."""
+    listing = tmp_path / "names.txt"
+    listing.write_text("".join(f"{n}\n" for n in [*HOSTILE, "good"]))
+    body = f'#!/bin/sh\n[ "$*" = "cli _complete prefixes" ] && cat "{listing}"\n'
+    return {**os.environ, "HOME": str(home), "PATH": _bin(tmp_path, body)}
+
+
+def _offered(shell: str, script: Path, env: dict, cwd: Path) -> list[list[str]]:
+    """What the shell offers for each of LINES (one list per line)."""
+    if shell == "bash":
+        body = [f"source '{script}'"]
+        for line in LINES:
+            body += [f"read -ra COMP_WORDS <<<'{line}'", 'COMP_WORDS+=("")',
+                     "COMP_CWORD=$((${#COMP_WORDS[@]} - 1))", "COMPREPLY=()", "_gitfurl",
+                     "printf '%s\\0' \"${COMPREPLY[@]}\"", "printf '\\1\\0'"]
+        argv = ["bash", "-c", "\n".join(body)]
+    elif shell == "zsh":
+        body = ["compdef() { :; }", "_describe() { :; }", "_files() { :; }",
+                "_directories() { :; }", "compset() { :; }",
+                "compadd() { [[ $1 == -- ]] && shift; printf '%s\\0' \"$@\"; }",
+                f"source '{script}'"]
+        for line in LINES:
+            body += [f"words=(${{(z):-{line}}} '')", "CURRENT=${#words}", "_gitfurl",
+                     "printf '\\1\\0'"]
+        argv = ["zsh", "-f", "-c", "\n".join(body)]
+    else:
+        body = [f"source '{script}'"]
+        for line in LINES:
+            body += [f"complete -C'{line}' | string split -f1 \\t | string join0",
+                     "printf '\\1\\0'"]
+        argv = ["fish", "--no-config", "-c", "\n".join(body)]
+    done = subprocess.run(argv, capture_output=True, text=True, env=env, cwd=cwd, timeout=120)
+    assert done.returncode == 0, done.stderr
+    groups: list[list[str]] = []
+    cur: list[str] = []
+    for item in done.stdout.split("\0"):
+        if item == "\1":
+            groups.append(cur)
+            cur = []
+        elif item.strip():
+            cur.append(item.strip("\n"))
+    return groups
+
+
+def _script(shell: str, tmp_path: Path) -> Path:
+    if shutil.which(shell) is None:
+        pytest.skip(f"{shell} is not installed")
+    script = tmp_path / f"gitfurl.{shell}"
+    script.write_text(completions.script(shell, cli.build_parser()))
+    return script
+
+
+@pytest.mark.parametrize("shell", completions.SHELLS)
+def test_hostile_prefix_folders_are_never_run_or_offered(shell, tmp_path):
+    script = _script(shell, tmp_path)
+    home, cwd = _hostile_home(tmp_path)
+    groups = _offered(shell, script, _real_gitfurl(tmp_path, home), cwd)
+    assert groups == [["good"]] * len(LINES)
+    assert not (home / "X").exists()
+    assert list(cwd.iterdir()) == []
+
+
+@pytest.mark.parametrize("shell", completions.SHELLS)
+def test_the_scripts_do_not_run_unfiltered_names(shell, tmp_path):
+    """Even when the callback printed them, a script offers the names as plain text only."""
+    script = _script(shell, tmp_path)
+    home, cwd = _hostile_home(tmp_path)
+    groups = _offered(shell, script, _raw_gitfurl(tmp_path, home), cwd)
+    assert len(groups) == len(LINES)
+    for offered in groups:
+        assert {"good", "$(touch X)", "`touch X`"} <= set(offered), offered
+    assert not (home / "X").exists()
+    assert list(cwd.iterdir()) == []
+
+
+def test_complete_prefixes_gives_only_valid_prefix_names(home):
+    root = home / ".local/share/gitfurl/prefixes"
+    for name in [*HOSTILE, "good", "Also_ok-2", "x" * 65]:
+        (root / name).mkdir(parents=True)
+    assert run_cli("_complete", "prefixes") == (0, "Also_ok-2\ngood\n", "")
+    assert completions.prefix_names() == ["Also_ok-2", "good"]
+
+
+def test_the_generator_refuses_a_word_that_is_not_plain():
+    parser = cli.build_parser()
+    sub = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
+    sub.choices["doctor"].add_argument("--mode", choices=["ok", "$(boom)"])
+    for shell in completions.SHELLS:
+        with pytest.raises(ValueError, match="not a plain word"):
+            completions.script(shell, parser)
