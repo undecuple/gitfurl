@@ -1230,3 +1230,20 @@ class ChoicesState:
             return []
         ch = self.loaded[1]
         return sc.window_rows(ch, self.choice() if self.applied else ch.defaults())
+
+
+# --- portable runs: Setup in bwrap (both windows) ------------------------------------------
+PORTABLE_TITLE = "Offline Setup (portable install)"
+PORTABLE_NOTE = (
+    "Runs Setup in bwrap with the network off and reduced access to your files. "
+    "Downloads may fail rather than be skipped. Prefix creation runs outside bwrap. "
+    "Not a security boundary.")
+
+
+def portable_option_state(runtime: str, bwrap_path: str | None) -> tuple[bool, str]:
+    """(available, reason) for the portable toggle. The reason is shown next to it."""
+    if runtime != "wine":
+        return False, "Not available with the proton runtime (untested under bwrap)."
+    if not bwrap_path:
+        return False, "Not available: bwrap (bubblewrap) was not found on PATH."
+    return True, PORTABLE_NOTE

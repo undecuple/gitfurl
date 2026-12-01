@@ -105,6 +105,10 @@ WINE_STOP_TEXT = ("Stop sends a polite stop to the installer gitfurl started and
                   "A program that moved itself out of the run's group, or (for Proton) the "
                   "runtime's own container, may keep running. The run is reported as "
                   "cancelled and the log is kept.")
+PORTABLE_STOP_TEXT = WINE_STOP_TEXT.replace(
+    "Then this prefix's Wine server is asked to exit (wineserver -k).",
+    "This was a portable run: the sandbox ends with the run's process group, so wineserver -k "
+    "is not run.")
 EMPTY_LEAD = "Pick a setup.exe to start building"
 PREFIX_STOP_LEAD = ("Stop ends the prefix creation. The new folder is kept and marked incomplete, "
                     "so gitfurl will not use it.")
@@ -263,6 +267,7 @@ class BookletWindow(QMainWindow):
         self.choice_controls: dict = {}  # row key: QCheckBox or {value: QRadioButton}
         self.setup_for: str | None = None  # the installer "Choose tasks here" switched
         self.switches: dict[str, QCheckBox] = {}
+        self.advanced_notes: dict = {}  # a switch's note label, by its key
         self.entered: dict = {}  # page key: called when the page is shown
         self.installer = ""
         self.title_override: str | None = None
@@ -692,12 +697,14 @@ class BookletWindow(QMainWindow):
             n = label(note, "muted")
             n.setContentsMargins(28, 0, 0, S["xs"])
             lay.addWidget(n)
+            return n
+        return None
 
     def _switch(self, lay, text, note, key):
         box = QCheckBox(text)
         box.setChecked(getattr(self.opts, key))
         box.toggled.connect(lambda on: self._switched(key, on))
-        self._row(lay, box, note)
+        self.advanced_notes[key] = self._row(lay, box, note)
         self.switches[key] = box
         return box
 
@@ -761,6 +768,8 @@ class BookletWindow(QMainWindow):
         prow.addWidget(self.proton_btn)
         self.proton_row.hide()
         lay.addWidget(self.proton_row)
+        self._switch(lay, core.PORTABLE_TITLE, core.PORTABLE_NOTE, "portable")
+        self.portable_note = self.advanced_notes["portable"]
         self._switch(lay, "Let Wine offer Mono and Gecko", "Wine may then download them.",
                      "wine_addons")
         self._switch(lay, "Link archives under the names Setup expects",
@@ -907,6 +916,10 @@ class BookletWindow(QMainWindow):
         scan_ok, scan_reason = core.scan_option_state(scanmod.find_clamscan())
         if not scan_ok:
             self.opts.scan = False  # as the classic window: off while clamscan is missing
+        # Offline Setup: Wine only, and bwrap on PATH (planview.portable_option_state)
+        self.portable_state = core.portable_option_state(self.opts.runtime, self.which("bwrap"))
+        if not self.portable_state[0]:
+            self.opts.portable = False
         try:
             opts = self.opts
             if self.done_prefix:  # after a run: this page shows that run's prefix
@@ -981,6 +994,11 @@ class BookletWindow(QMainWindow):
         for w in (self.cleanup_pick, self.delete_image_box, self.changes_check,
                   self.find_check):
             w.setEnabled(not busy)
+        # Offline Setup: Wine only, and bwrap on PATH (planview.portable_option_state)
+        ok, reason = self.portable_state
+        synced(self.switches["portable"], opts.portable)
+        self.switches["portable"].setEnabled(ok and not busy)
+        self.portable_note.setText(reason)
 
     def _fill_choices(self, page, busy: bool):
         """Step 2b: Setup's questions, drawn again only when they or the route changed."""
@@ -1500,7 +1518,9 @@ class BookletWindow(QMainWindow):
             return
         native = run["kind"] == "native"
         dialog = TextDialog(self, "Stop the run?", NATIVE_STOP_LEAD if native else WINE_STOP_LEAD,
-                            core.NATIVE_STOP_LINE if native else WINE_STOP_TEXT, ok="Stop",
+                            core.NATIVE_STOP_LINE if native else
+                            PORTABLE_STOP_TEXT if run["plan"] is not None and run["plan"].portable
+                            else WINE_STOP_TEXT, ok="Stop",
                             cancel="Keep running")
         if not self.confirm(dialog) or self.run is not run:
             return
@@ -1607,7 +1627,8 @@ class BookletWindow(QMainWindow):
             if changes is not None and not run["control"].cancelled:
                 after = core.after_install_text(changes, extras.get("changes", False),
                                                 extras.get("find", False),
-                                                prefixes_root() / page.prefix)
+                                                prefixes_root() / page.prefix,
+                                                bool(plan is not None and plan.portable))
         lines = [ln for ln in lines if ln]
         result += "".join(f"\n{ln}" for ln in lines)
         lines = shown + lines

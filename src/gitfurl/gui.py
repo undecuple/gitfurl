@@ -73,17 +73,11 @@ from gitfurl.planview import (  # noqa: F401 - the Tk window's names for them
     window_route, window_route_text, window_setup_options, window_words,
     CREATE_NOTE, CREATE_TITLE, LIBRARY_LEAD, PREFIX_INCOMPLETE, PREFIX_MISSING, WINE_MISSING,
     CreateRefused, delete_end_text, delete_refused_text, delete_result_text, library_rows,
-    prefix_create_plan,
+    prefix_create_plan, PORTABLE_NOTE, PORTABLE_TITLE, portable_option_state,
 )
 from gitfurl.theme import FG, MUTED, RADIUS, SIDE, SPACE, TYPE  # noqa: F401
 
 APP_CLASS = "gitfurl"  # the window class; desktop entries use StartupWMClass=Gitfurl
-
-
-PORTABLE_NOTE = (
-    "Runs Setup in bwrap with the network off and reduced access to your files. "
-    "Downloads may fail rather than be skipped. Prefix creation runs outside bwrap. "
-    "Not a security boundary.")
 
 
 def describe_environment(report: dict) -> str:
@@ -92,15 +86,6 @@ def describe_environment(report: dict) -> str:
         t = report[key]
         lines.append(f"{t.name}: " + (f"unavailable ({t.problem})" if t.problem else t.version))
     return "\n".join(lines)
-
-
-def portable_option_state(runtime: str, bwrap_path: str | None) -> tuple[bool, str]:
-    """(available, reason) for the portable toggle. The reason is shown next to it."""
-    if runtime != "wine":
-        return False, "Not available with the proton runtime (untested under bwrap)."
-    if not bwrap_path:
-        return False, "Not available: bwrap (bubblewrap) was not found on PATH."
-    return True, PORTABLE_NOTE
 
 
 ask_approval = approval.ask  # module level, so a test driver can answer it
@@ -1255,7 +1240,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         portable_switch["w"] = w.Switch(p, portable_var, command=lambda: refresh_plan())
         return portable_switch["w"]
 
-    portable_row = row(c, "Offline Setup (portable install)", PORTABLE_NOTE,
+    portable_row = row(c, PORTABLE_TITLE, PORTABLE_NOTE,
                        portable_widget)
 
     def refresh_portable():

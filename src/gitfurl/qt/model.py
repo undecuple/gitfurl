@@ -36,6 +36,7 @@ class Options:
     wine_addons: bool = False
     link_names: bool = False
     setup_entries: bool = False  # native route: add the setup's registry entries and shortcuts
+    portable: bool = False  # Wine route: Setup in bwrap with the network off (Offline Setup)
     detailed_log: bool = False
     # offered inline only when this installer needs them; never remembered
     accept_bad_index_crc: bool = False
@@ -256,7 +257,7 @@ def prepare(installer_text: str, opts: Options, title: str | None = None,
         page.problems.append(PREFIX_MISSING)
     if running_as_root():
         page.problems.append(ROOT_MESSAGE)
-    options = core.window_setup_options(False, False, opts.runtime, opts.show_changes)
+    options = core.window_setup_options(opts.portable, False, opts.runtime, opts.show_changes)
     det, choice, error = core.window_route(
         installer, page.prefix, setup_instead=opts.setup_instead, setup_options=options,
         link_names=opts.link_names, accept_bad_index_crc=opts.accept_bad_index_crc,
@@ -390,7 +391,7 @@ def wine_plan(page: Booklet, opts: Options, now, scan_plan=None,
 
     proton = opts.proton_path.strip() or None
     text, err = core.describe_plan(str(page.installer), page.prefix, opts.runtime, proton,
-                                   scan=scan_plan is not None,
+                                   portable=opts.portable, scan=scan_plan is not None,
                                    memory_limit=opts.memory_limit, unattended=opts.unattended,
                                    now=now, wine_addons=opts.wine_addons,
                                    link_names=opts.link_names, choices=page.picked,
@@ -400,10 +401,11 @@ def wine_plan(page: Booklet, opts: Options, now, scan_plan=None,
     # the same folder and switches as in the approved text (same time stamp)
     unattended, wizard = setup_folder(page, opts, now)
     plan = build_plan(page.installer, page.prefix, runtime=opts.runtime, proton_path=proton,
-                      scan=scan_plan, memory_limit=opts.memory_limit, unattended=unattended,
+                      portable=opts.portable, scan=scan_plan,
+                      memory_limit=opts.memory_limit, unattended=unattended,
                       wizard_folder=wizard, wine_addons=opts.wine_addons)
     staging, _lines, links = core.window_links(page.installer, page.prefix, opts.link_names,
-                                               False, now)
+                                               opts.portable, now)
     if staging is not None:
         plan = staged_plan(plan, staging)
     extra = (f"\n\nThe prefix does not exist yet and will be created first:\n{plan.prefix}"
@@ -422,6 +424,8 @@ def wine_plan(page: Booklet, opts: Options, now, scan_plan=None,
         extra += "\n\n" + core.PROMPT_PLAN_LINE
     if opts.show_changes:
         extra += "\n\n" + core.CHANGES_PLAN_LINE
+        if plan.portable:
+            extra += " (checked places only)"
     if opts.find_program:
         extra += "\n\n" + core.FIND_PLAN_LINE
     if scan_plan is not None:  # a bounded version probe for the database date, as doctor
