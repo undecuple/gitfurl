@@ -146,7 +146,7 @@ Notes:
 | FreeArc developer tools (manual) | `tools/check_farc_block.py`, `tools/bench_farc_synthetic.py`, `tools/fuzz_farc.py`, `tools/probe_farc_footer.py` | one block against reference checksums, synthetic timings, bounded fuzz targets, a footer report; see [development.md](development.md) and [testing.md](testing.md#bounded-freearc-fuzz-targets) |
 | Container smoke test (manual) | `tools/container_smoke.py` | a synthetic installer in the container image; see [docker.md](docker.md) |
 | Documentation screenshots (manual) | `tools/screenshots.py` | drives `gui.main(driver=...)` in an empty demo home under Xvfb with a synthetic installer; writes the PNGs for the README and the user guide |
-| Release build | `.github/workflows/release.yml` | PyInstaller single file on a `v*` tag, draft release; it builds the native module (Rust 1.99.1, maturin 1.15.0, `cargo test --locked`) and bundles it, and the smoke test requires `native decoders: cm, rolz, tor, grzip` |
+| Release build | `.github/workflows/release.yml`, `packaging/gitfurl.spec`, `packaging/release-requirements.txt` | PyInstaller single file on a `v*` tag, draft release; hash-pinned Python tools; it builds the native module (Rust 1.99.1, maturin 1.15.0, `cargo test --locked`) and bundles it with the Qt window (PySide6 Essentials, xcb only) and the house pictures; the smoke test requires `native decoders: cm, rolz, tor, grzip`, `--qt-selftest` offscreen and both windows under Xvfb |
 
 ## Control flow: `gitfurl cli install`
 

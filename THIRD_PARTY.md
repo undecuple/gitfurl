@@ -50,6 +50,20 @@ CPython's build on that runner links these libraries; PyInstaller bundles a libr
 
 The copyright lines of these libraries, and the X11 and font libraries Tk may load, are in their own notices; they were not checked against local copies for this file. The versions are listed in `BUNDLED.txt`.
 
+## The Qt window (PySide6)
+
+The release program also carries the Qt window (`gitfurl --qt`; the Tk window stays the default). The build installs PySide6's Essentials wheel from PyPI (`packaging/release-requirements.txt`, hash-pinned) and `packaging/gitfurl.spec` keeps only QtCore, QtGui, QtWidgets and QtSvg, the xcb and offscreen platform plugins, the xcb GL integrations, the compose and ibus input plugins, the SVG image and icon plugins, Qt's translations and the libraries those link.
+
+| Component | Version | Licence | Copyright | Upstream |
+|---|---|---|---|---|
+| Qt (libQt6Core, Gui, Widgets, Svg, DBus, XcbQpa and the plugins above) | 6.12.0 (from the PySide6 wheel) | LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only (gitfurl uses it under GPL-3.0; the text is in [LICENSE](LICENSE)) | Copyright (C) The Qt Company Ltd. and other contributors | https://www.qt.io/ |
+| PySide6 (Qt for Python) and shiboken6 | 6.12.0 | LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only (used under GPL-3.0) | Copyright (C) The Qt Company Ltd. | https://wiki.qt.io/Qt_for_Python |
+| ICU (libicuuc, libicui18n, libicudata, shipped in the PySide6 wheel) | 73 | Unicode License v3 (ICU) | Copyright (c) Unicode, Inc. and others | https://icu.unicode.org/ |
+
+Qt's libraries contain further third-party code (for example PCRE2, HarfBuzz, double-conversion, md4c and parts of zlib), listed with their licences in Qt's own documentation ("Licenses Used in Qt", https://doc.qt.io/qt-6/licenses-used-in-qt.html). That list was not checked against these particular libraries for this file.
+
+PyInstaller also copies, from the build runner, the system libraries the Qt plugins link (EGL, GL and libxcb itself are left to the user's system). On a local test build these were: libxkbcommon and libxkbcommon-x11 (MIT), the libxcb-* utility libraries (cursor, icccm, image, keysyms, randr, render-util, shape, shm, sync, util, xfixes, xkb, glx, render; MIT/X11), libX11, libX11-xcb, libXau, libXdmcp and libXext (MIT/X11), fontconfig (MIT-style) and FreeType (FreeType Licence), libpng (libpng licence), D-Bus (libdbus-1; AFL-2.1 OR GPL-2.0-or-later), GLib (libglib, libgobject, libgio, libgmodule, libgthread; LGPL-2.1-or-later), libsystemd (LGPL-2.1-or-later), util-linux's libmount and libblkid (LGPL-2.1-or-later), libselinux (public domain), PCRE2 (BSD-3-Clause), zstd (BSD-3-Clause), brotli (MIT), MIT Kerberos (libkrb5, libgssapi_krb5, libk5crypto, libkrb5support, libcom_err; MIT-style), keyutils (LGPL-2.1-or-later), Wayland client libraries (MIT) and GCC's libstdc++ and libgcc_s (GPL-3.0 with the GCC Runtime Library Exception). The set and versions on the release runner may differ: `BUNDLED.txt` lists the files in the program and the Debian package versions of the main ones.
+
 ## Packaged instruction-manual fonts
 
 Unmodified upstream font files, under SIL Open Font License 1.1, from

@@ -71,13 +71,17 @@ Apt packages are not pinned to exact versions. The hosted Ubuntu images are upda
 
     gh workflow run release.yml --ref main
 
-The dry run runs the same steps as a release build (lint, tests, `cargo test --locked`, the native module, PyInstaller, the smoke test with `cli doctor` and the window under Xvfb) and uploads one workflow artifact, `gitfurl-linux-x86_64`, holding:
+The dry run runs the same steps as a release build (lint, tests, `cargo test --locked`, the native module, PyInstaller, the smoke test with `cli doctor`, `--qt-selftest` offscreen and both windows under Xvfb) and uploads one workflow artifact, `gitfurl-linux-x86_64`, holding:
 - `gitfurl-main-linux-x86_64`: the program (named after the ref; slashes in a branch name become `-`);
 - `THIRD_PARTY.md`: the third-party notices;
 - `BUNDLED.txt`: what PyInstaller put into the program (`pyi-archive_viewer -l -r -b`), with the runner image and the CPython, OpenSSL, SQLite, zlib, expat and Tcl/Tk versions the runner's CPython reports;
 - `SHA256SUMS`: checksums of those three files.
 
 It creates no release, tag or draft, and so does not start the notify workflow; the draft-release job runs only when `github.event_name` is `push`, even if the run is started on a tag. Fetch the artifact with `gh run download RUN_ID -n gitfurl-linux-x86_64`. A release gets the same four files as assets. When `BUNDLED.txt` lists a library that `THIRD_PARTY.md` does not name, add it there before the release.
+
+What goes into the program is set by `packaging/gitfurl.spec` (`pyinstaller --noconfirm packaging/gitfurl.spec`): the Tk window, the native module, the fonts, the icon, the house pictures in `src/gitfurl/art/`, and the Qt window when PySide6 is installed. Of Qt it keeps QtCore, QtGui, QtWidgets and QtSvg, the xcb and offscreen platform plugins and the plugins and libraries those need; Qml, Quick, WebEngine, Multimedia, Network, the Wayland and EGLFS plugins and the rest are left out, and the workflow fails if `BUNDLED.txt` lists them. In the smoke test, `gitfurl --qt-selftest` (a hidden flag, not in `--help`) builds the Qt window with `QT_QPA_PLATFORM=offscreen`, checks that the six house pictures, Open Sans and the xcb plugin load, and exits 0, or 1 naming what is missing; the Qt window must then also stay open for 6 seconds under Xvfb, like the Tk window.
+
+The Python tools and libraries the build installs (pytest, ruff, PyInstaller, maturin, PySide6's Essentials wheel and their dependencies) are pinned with PyPI's SHA-256 hashes in `packaging/release-requirements.txt` and installed with `pip install --require-hashes --only-binary :all: --no-deps`. To change one, edit `packaging/release-requirements.in` and regenerate the file with the `uv pip compile` command at its top. The Essentials wheel is used instead of the `PySide6` package, which would also download Addons, WebEngine and Pdf. The PySide6 6.12 wheels are built for glibc 2.34 or later (`manylinux_2_34`), so the Qt window needs that too; the Tk window does not load Qt.
 
 ## Running an installer in a sandbox
 This wrapper is a manual script, **tested on NixOS only**: it binds `/nix` and `/run/current-system` and exits on other systems. It is not part of the app. It sets no `DISPLAY`, so a graphical installer opens no window unless you start Xvfb inside it. With `SANDBOX_ETC=1` it also exposes `/etc/passwd`, `/etc/group`, `/etc/hosts`, `/etc/machine-id`, `/etc/zoneinfo` and `/sys` read-only, which weakens the "empty home" idea.
