@@ -314,3 +314,86 @@ fn damaged_fixtures_never_panic() {
         let _ = decode(&d, 1 << 22, Some(1 << 16), false).map(|o| assert!(o.len() <= 1 << 16));
     }
 }
+
+/// Runs `f` on its own thread and fails the test if it takes over 5 s (a hang is caught here;
+/// the thread is left behind and ends with the test process).
+fn within_5s<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(f());
+    });
+    rx.recv_timeout(std::time::Duration::from_secs(5))
+        .expect("the decoder did not finish within 5 s")
+}
+
+/// Bits in stream order (each char '0' or '1'), packed first bit in bit 0.
+fn pack_bits(bits: &str) -> Vec<u8> {
+    let mut out = vec![0u8; bits.len().div_ceil(8)];
+    for (i, c) in bits.bytes().enumerate() {
+        if c == b'1' {
+            out[i / 8] |= 1 << (i % 8);
+        }
+    }
+    out
+}
+
+#[test]
+fn hostile_coder3_stream_of_only_eobs_is_refused() {
+    // EOB is 010101100 in the starting tree; m = 000 keeps every counter at 1, so the tree and
+    // the code stay the same: a million EOBs, each a full rebuild if allowed
+    let body = pack_bits(&"010101100000".repeat(1 << 20));
+    let mut data = vec![3, 4];
+    data.extend_from_slice(&(8u32 << 20).to_le_bytes());
+    data.extend(body);
+    let err = within_5s(move || decode(&data, CAP, Some(1000), false))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("rebuilds"), "{err}");
+}
+
+#[test]
+fn hostile_skewed_counters_still_give_a_complete_code() {
+    // Fibonacci counters give the deepest tree 842 counters can; the code must stay complete
+    // (Kraft sum exactly 1: neither oversubscribed nor with gaps) and every lookup-table
+    // entry must be a leaf or an internal node
+    let mut cnt = vec![u32::MAX / 2; NSYM];
+    let (mut a, mut b) = (1u32, 1u32);
+    for c in cnt.iter_mut().take(46) {
+        *c = a;
+        (a, b) = (b, a.saturating_add(b));
+    }
+    for cnt in [
+        cnt,
+        vec![1; NSYM],
+        (0..NSYM as u32).map(|i| 1 + i * i).collect(),
+    ] {
+        let h = Huff::with_counts(&cnt);
+        let mut kraft = 0u128;
+        let mut stack = vec![(h_root(&h), 0u32)];
+        while let Some((node, d)) = stack.pop() {
+            assert!(d < 100);
+            if node < NSYM {
+                kraft += 1u128 << (100 - d);
+            } else {
+                let [l, r] = h_kids(&h, node);
+                stack.push((l, d + 1));
+                stack.push((r, d + 1));
+            }
+        }
+        assert_eq!(kraft, 1u128 << 100);
+        for &e in h.table_entries() {
+            assert!(e & Huff::leaf_flag() != 0 || (e as usize) >= NSYM, "{e:#x}");
+        }
+    }
+    // random bits through coder 3 end in an error or output, within the time
+    let mut rng = Rng(77);
+    for _ in 0..200 {
+        let mut data = vec![3, 4];
+        data.extend_from_slice(&(1u32 << 20).to_le_bytes());
+        data.extend((0..4000).map(|_| rng.next() as u8));
+        let r = within_5s(move || decode(&data, CAP, Some(1 << 16), false));
+        if let Ok(out) = r {
+            assert!(out.len() <= 1 << 16);
+        }
+    }
+}

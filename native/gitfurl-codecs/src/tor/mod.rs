@@ -28,6 +28,16 @@ pub const IMPDIST: u64 = 0x3FFF_FFFF;
 /// Missing bytes read as zero past the end of the input before the stream is refused (the
 /// coders read ahead a few bytes).
 pub const PAST_END: u32 = 16;
+/// Window bytes beyond one chunk that a fill may add (the last element decoded, and one more
+/// when a partly decoded table element is held back).
+const WIN_EXTRA: usize = 64;
+/// SliceInput hands its data out in pieces of this size.
+const SLICE_PIECE: usize = 1 << 20;
+
+/// Finished window bytes kept before trim() drops them: half the window, at least 1 MiB.
+fn slack(window: u64) -> usize {
+    ((window / 2) as usize).max(1 << 20)
+}
 
 #[derive(Debug)]
 pub enum TorError {
@@ -60,18 +70,25 @@ pub trait Input {
     fn more(&mut self) -> Result<Vec<u8>, TorError>;
 }
 
-/// A byte slice as the input (handed out whole).
-pub struct SliceInput<'a>(pub Option<&'a [u8]>);
+/// A byte slice as the input, handed out a piece of at most SLICE_PIECE bytes at a time (so
+/// it is never copied whole).
+pub struct SliceInput<'a>(pub &'a [u8]);
 
 impl<'a> SliceInput<'a> {
     pub fn new(data: &'a [u8]) -> Self {
-        SliceInput(Some(data))
+        SliceInput(data)
     }
 }
 
 impl Input for SliceInput<'_> {
     fn more(&mut self) -> Result<Vec<u8>, TorError> {
-        Ok(self.0.take().map(|d| d.to_vec()).unwrap_or_default())
+        let (piece, rest) = self.0.split_at(self.0.len().min(SLICE_PIECE));
+        self.0 = rest;
+        let mut v = Vec::new();
+        v.try_reserve_exact(piece.len())
+            .map_err(|_| TorError::Memory)?;
+        v.extend_from_slice(piece);
+        Ok(v)
     }
 }
 
@@ -248,6 +265,19 @@ impl Stream {
             return Err(bad("a tor buffer larger than gitfurl allows"));
         }
         self.window = window;
+        // The window buffer is reserved once, at the most it can hold (see reserve), and never
+        // grows: the window, the slack trim() leaves, and one chunk being decoded plus one
+        // element; never more than the output limit.
+        let mut cap = window
+            .saturating_add(slack(window) as u64)
+            .saturating_add(self.chunk as u64 + WIN_EXTRA as u64);
+        if let Some(l) = self.limit {
+            cap = cap.min(l);
+        }
+        let cap = usize::try_from(cap).map_err(|_| TorError::Memory)?;
+        self.win
+            .try_reserve_exact(cap)
+            .map_err(|_| TorError::Memory)?;
         let coder = match h.coder {
             1 => Coder::Byte(ByteCoder::new()),
             2 => Coder::Bit(Bits::default()),
@@ -278,8 +308,13 @@ impl Stream {
         }
     }
 
+    /// Room for `n` more window bytes within the buffer reserved in start(); the buffer is
+    /// never grown, so its size stays what the plan counts.
     fn reserve(&mut self, n: usize) -> Result<(), TorError> {
-        self.win.try_reserve(n).map_err(|_| TorError::Memory)
+        if self.win.capacity() - self.win.len() < n {
+            return Err(bad("the tor window outgrew its buffer (an internal limit)"));
+        }
+        Ok(())
     }
 
     /// Copy up to `room` bytes of the pending match.
@@ -474,8 +509,7 @@ impl Stream {
     fn trim(&mut self) {
         let keep_from = self.fin.min(self.total().saturating_sub(self.window));
         let drop = (keep_from - self.base) as usize;
-        let slack = (self.window as usize / 2).max(1 << 20);
-        if drop > slack {
+        if drop > slack(self.window) {
             self.win.drain(..drop);
             self.base += drop as u64;
         }

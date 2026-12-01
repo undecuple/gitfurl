@@ -284,18 +284,22 @@ fn stored(data: &[u8]) -> Vec<u8> {
 
 #[test]
 fn stored_lzp_and_split_blocks() {
-    assert_eq!(decode(&stored(b"hello")).unwrap(), b"hello");
+    assert_eq!(decode(&stored(b"hello"), usize::MAX).unwrap(), b"hello");
     assert_eq!(
-        decode(&[stored(b"ab"), stored(b""), stored(b"cd")].concat()).unwrap(),
+        decode(
+            &[stored(b"ab"), stored(b""), stored(b"cd")].concat(),
+            usize::MAX
+        )
+        .unwrap(),
         b"abcd"
     );
-    assert_eq!(decode(b"").unwrap(), b"");
+    assert_eq!(decode(b"", usize::MAX).unwrap(), b"");
     // stored after LZP
     let s = [b"xyzw".as_slice(), &[0u8; 3000]].concat();
     let u = fwd_lzp(&s, 32, 15);
     let mut b = header(s.len(), -1, 32 << 16 | 15 << 8, 0, u.len());
     b.extend(&u);
-    assert_eq!(decode(&b).unwrap(), s);
+    assert_eq!(decode(&b, usize::MAX).unwrap(), s);
     // split and filtered: sub-blocks of the filtered bytes
     let mut rng = Rng(8);
     let s = rng.bytes(3001, 256);
@@ -315,24 +319,24 @@ fn stored_lzp_and_split_blocks() {
         }
         let mut b = header(o, -2, r, 0x1234, pay.len());
         b.extend(&pay);
-        assert_eq!(decode(&b).unwrap(), s, "r {r}");
+        assert_eq!(decode(&b, usize::MAX).unwrap(), s, "r {r}");
         // a split block inside a split block is refused
         let mut outer = header(o, -2, r, 0, b.len() + 28);
         outer.extend(&b);
         outer.extend(stored(&[]));
-        assert!(decode(&outer).is_err());
+        assert!(decode(&outer, usize::MAX).is_err());
     }
 }
 
 #[test]
 fn bad_headers_are_refused() {
     let good = stored(b"abc");
-    assert!(decode(&good[..27]).is_err());
-    assert!(decode(&good[..30]).is_err());
+    assert!(decode(&good[..27], usize::MAX).is_err());
+    assert!(decode(&good[..30], usize::MAX).is_err());
     for at in [20, 24] {
         let mut b = good.clone();
         b[at] = 1;
-        assert!(decode(&b).is_err());
+        assert!(decode(&b, usize::MAX).is_err());
     }
     for (orig, mode, plen) in [
         (-1, -1, 3),
@@ -345,27 +349,27 @@ fn bad_headers_are_refused() {
             b.extend_from_slice(&v.to_le_bytes());
         }
         b.extend(b"abc");
-        assert!(decode(&b).is_err(), "{orig} {mode} {plen}");
+        assert!(decode(&b, usize::MAX).is_err(), "{orig} {mode} {plen}");
     }
     // a stored block whose payload is not its size
     let mut b = header(4, -1, 0, 0, 3);
     b.extend(b"abc");
-    assert!(decode(&b).is_err());
+    assert!(decode(&b, usize::MAX).is_err());
     // decode_block takes exactly one block
     assert!(decode_block(&[stored(b"a"), stored(b"b")].concat()).is_err());
 }
 
 #[test]
 fn fixtures_decode() {
-    assert_eq!(decode(TEXT_GRZ).unwrap(), TEXT);
+    assert_eq!(decode(TEXT_GRZ, usize::MAX).unwrap(), TEXT);
     assert_eq!(decode_block(TEXT_GRZ).unwrap(), TEXT);
-    let runs = decode(RUNS_M1).unwrap();
+    let runs = decode(RUNS_M1, usize::MAX).unwrap();
     assert_eq!(runs.len(), 50_000);
-    assert_eq!(decode(RUNS_M1S).unwrap(), runs);
-    assert_eq!(decode(RUNS_M4).unwrap(), runs);
-    assert_eq!(decode(REP_64K).unwrap().len(), 100_000);
-    assert_eq!(decode(REC_D).unwrap().len(), 60_000);
-    assert_eq!(decode(ZEROS).unwrap(), vec![0; 4096]);
+    assert_eq!(decode(RUNS_M1S, usize::MAX).unwrap(), runs);
+    assert_eq!(decode(RUNS_M4, usize::MAX).unwrap(), runs);
+    assert_eq!(decode(REP_64K, usize::MAX).unwrap().len(), 100_000);
+    assert_eq!(decode(REC_D, usize::MAX).unwrap().len(), 60_000);
+    assert_eq!(decode(ZEROS, usize::MAX).unwrap(), vec![0; 4096]);
 }
 
 #[test]
@@ -388,8 +392,71 @@ fn damaged_fixtures_never_panic() {
             }
             _ => d.truncate(rng.below(d.len() as u64) as usize),
         }
-        if let Ok(out) = decode(&d) {
+        if let Ok(out) = decode(&d, usize::MAX) {
             assert!(out.len() <= 2 * MAX_BLOCK);
         }
     }
+}
+
+/// Runs `f` on its own thread and fails the test if it takes over 5 s (a hang is caught here;
+/// the thread is left behind and ends with the test process).
+fn within_5s<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(f());
+    });
+    rx.recv_timeout(std::time::Duration::from_secs(5))
+        .expect("the decoder did not finish within 5 s")
+}
+
+/// A stored-after-LZP block of `orig` bytes: LZP data `u`, minimum length `ml`, `hb` bits.
+fn lzp_block(orig: usize, ml: i32, hb: i32, u: &[u8]) -> Vec<u8> {
+    let mut b = header(orig, -1, ml << 16 | hb << 8, 0, u.len());
+    b.extend_from_slice(u);
+    b
+}
+
+#[test]
+fn hostile_lzp_minimum_length_zero_is_refused() {
+    // four zeros, a literal zero (its context now has a position), a match of total 1 (no
+    // bytes with ml 0, yet the position is stored), then a match of total 2 from there
+    let u = [0, 0, 0, 0, 0, 0xF2, 0x0D, 0xF2, 0x0E];
+    let b = lzp_block(6, 0, 15, &u);
+    assert!(within_5s(move || decode(&b, usize::MAX)).is_err());
+    assert!(within_5s(move || unlzp(&u, 0, 15, 6)).is_err());
+}
+
+#[test]
+fn hostile_tiny_lzp_blocks_with_big_hash_tables_are_cheap() {
+    // 3000 blocks of 5 bytes, each naming 2^24 hash entries (a 64 MiB table if allocated
+    // whole): each block's table follows its size, so this ends well within the time
+    let one = lzp_block(5, 32, 24, b"abcde");
+    let data = one.repeat(3000);
+    let out = within_5s(move || decode(&data, usize::MAX)).unwrap();
+    assert_eq!(out, b"abcde".repeat(3000));
+    // with a limit, no block is decoded after it: the junk after three blocks is not read
+    let mut data = one.repeat(3);
+    data.extend_from_slice(&[0xEE; 40]);
+    assert_eq!(decode(&data, 10).unwrap(), b"abcdeabcde");
+    assert_eq!(decode(&data, 7).unwrap(), b"abcdeab");
+    assert!(decode(&data, usize::MAX).is_err());
+}
+
+#[test]
+fn hostile_trailing_data_after_the_last_block() {
+    let mut data = stored(b"abc");
+    data.extend_from_slice(b"junk!");
+    assert!(within_5s({
+        let d = data.clone();
+        move || decode(&d, usize::MAX)
+    })
+    .is_err());
+    assert!(decode(&data, 4).is_err());
+    // the output wanted ends with the block: the bytes after it are never read
+    assert_eq!(decode(&data, 3).unwrap(), b"abc");
+    // one block is exactly its header and payload
+    assert!(decode_block(&data).is_err());
+    let mut two = stored(b"abc");
+    two.extend(stored(b"d"));
+    assert!(decode_block(&two).is_err());
 }

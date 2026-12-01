@@ -198,12 +198,14 @@ pub fn decode_block(data: &[u8]) -> R<Vec<u8>> {
     Ok(out)
 }
 
-/// A whole stream held in memory.
-pub fn decode(data: &[u8]) -> R<Vec<u8>> {
+/// A whole stream held in memory, giving at most `limit` bytes: no block is decoded once that
+/// much was output (the rest of the data is not read), and the last block is cut to fit.
+pub fn decode(data: &[u8], limit: usize) -> R<Vec<u8>> {
     let mut out = Vec::new();
     let mut at = 0;
-    while at < data.len() {
-        let (part, used) = block(&data[at..], false)?;
+    while at < data.len() && out.len() < limit {
+        let (mut part, used) = block(&data[at..], false)?;
+        part.truncate(limit - out.len());
         out.try_reserve(part.len())
             .map_err(|_| GrzipError::Memory)?;
         out.extend_from_slice(&part);

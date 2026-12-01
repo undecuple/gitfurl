@@ -84,7 +84,7 @@ fn main() {
                 r.map(|_| out)
             }
             "4x4" => x4(&data),
-            "grzip" => grzip::decode(&data).map_err(|e| e.to_string()),
+            "grzip" => grzip::decode(&data, usize::MAX).map_err(|e| e.to_string()),
             _ => panic!("kind {kind}"),
         };
         let secs = t.elapsed().as_secs_f64();

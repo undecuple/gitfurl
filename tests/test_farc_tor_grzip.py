@@ -16,6 +16,8 @@ import hashlib
 import json
 import os
 import random
+import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -266,6 +268,107 @@ class Fixtures(unittest.TestCase):
         dest = prefix / "drive_c" / "Games" / "p1"
         for i in range(len(methods)):
             self.assertEqual((dest / f"f{i}.txt").read_bytes(), TEXT)
+
+
+_CHILD = """
+import os, resource, sys, time
+from gitfurl import farc, farc_codecs as fc
+method, size = sys.argv[1], int(sys.argv[2])
+for path in sys.argv[3:]:
+    before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    t = time.monotonic()
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        r = fc.open_chain(farc.parse_method(method), fd, 0, os.path.getsize(path), size,
+                          1 << 20, lambda: None)
+        n = 0
+        while p := r.read(1 << 20):
+            n += len(p)
+        res = f"ok {n}"
+    except fc.CodecError as e:
+        res = f"error {e}"
+    finally:
+        os.close(fd)
+    grow = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss - before
+    print(f"{grow} {time.monotonic() - t:.3f} {res}", flush=True)
+"""
+
+
+def _grz_header(orig: int, mode: int, f8: int, f12: int, plen: int) -> bytes:
+    return b"".join(v.to_bytes(4, "little", signed=True) for v in (orig, mode, f8, f12, plen, 0, 0))
+
+
+def _pack_bits(bits: str) -> bytes:
+    """Bits in stream order, the first in bit 0 of the first byte."""
+    return int(bits[::-1] or "0", 2).to_bytes((len(bits) + 7) // 8, "little")
+
+
+@unittest.skipUnless(TOR and GRZIP, "gitfurl's native decoder module is not built")
+class HostileStreams(unittest.TestCase):
+    """Streams built to hang or to cost much memory, each decoded through its stage in a child
+    process that is killed after a timeout (a native decoder cannot be interrupted). The child
+    reports, per stream, its peak RSS growth in KiB, the seconds taken and the outcome."""
+
+    TIMEOUT = 20
+
+    def _run(self, method: str, size: int,
+             streams: list[bytes]) -> list[tuple[int, float, str]]:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        paths = []
+        for i, data in enumerate(streams):
+            p = Path(tmp.name) / f"s{i}"
+            p.write_bytes(data)
+            paths.append(str(p))
+        env = dict(os.environ, PYTHONPATH=os.pathsep.join(p for p in sys.path if p))
+        try:
+            done = subprocess.run([sys.executable, "-c", _CHILD, method, str(size), *paths],
+                                  capture_output=True, text=True, env=env,
+                                  timeout=self.TIMEOUT)
+        except subprocess.TimeoutExpired:  # subprocess.run kills its own child
+            self.fail(f"{method}: no result within {self.TIMEOUT} s")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        rows = [line.split(" ", 2) for line in done.stdout.splitlines()]
+        self.assertEqual(len(rows), len(streams))
+        return [(int(kib), float(secs), res) for kib, secs, res in rows]
+
+    def test_lzp_minimum_length_zero(self):
+        u = bytes([0, 0, 0, 0, 0, 0xF2, 0x0D, 0xF2, 0x0E])
+        ((_, _, res),) = self._run("grzip", 6, [_grz_header(6, -1, 15 << 8, 0, len(u)) + u])
+        self.assertTrue(res.startswith("error"), res)
+
+    def test_many_tiny_lzp_blocks_with_big_hash_tables(self):
+        block = _grz_header(5, -1, 32 << 16 | 24 << 8, 0, 5) + b"abcde"
+        ((grow_kib, secs, res),) = self._run("grzip", 5 * 3000, [block * 3000])
+        self.assertEqual(res, f"ok {5 * 3000}")
+        # a 2^24-entry table would be 64 MiB, zeroed for every block
+        self.assertLess(grow_kib, 16 * 1024)
+        self.assertLess(secs, 5)
+
+    def test_tor_coder3_stream_of_only_eobs(self):
+        # EOB (010101100 in the starting tree) with m = 000, a million times
+        data = bytes([3, 4]) + (8 << 20).to_bytes(4, "little") \
+            + _pack_bits("010101100000" * 2) * (1 << 19)
+        ((_, secs, res),) = self._run("tor:3:8mb", 1000, [data])
+        self.assertIn("too many Huffman rebuilds", res)
+        self.assertLess(secs, 5)
+
+    def test_tor_coder3_random_bits(self):
+        # the code is built from counters, so it is always complete (never oversubscribed);
+        # random bits after a coder-3 header decode or fail, within the time
+        rnd = random.Random(31)
+        head = bytes([3, 4]) + (1 << 20).to_bytes(4, "little")
+        streams = [head + rnd.randbytes(4000) for _ in range(100)]
+        for _, _, res in self._run("tor:3:1mb", 1 << 16, streams):
+            self.assertTrue(res.startswith("error") or int(res.split()[1]) <= 1 << 16, res)
+
+    def test_grzip_trailing_data(self):
+        data = _grz_header(3, -1, 0, 0, 3) + b"abc" + b"junk!"
+        # the files end with the block: the bytes after it are never read
+        ((_, _, whole),) = self._run("grzip", 3, [data])
+        self.assertEqual(whole, "ok 3")
+        ((_, _, more),) = self._run("grzip", 8, [data])
+        self.assertTrue(more.startswith("error"), more)
 
 
 @unittest.skipUnless(VECTORS, "GITFURL_TOR_GRZIP_VECTORS is not set")

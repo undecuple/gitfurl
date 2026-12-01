@@ -459,18 +459,19 @@ fn tor_stream(
     }
 }
 
-/// The whole output of a Tornado stream held in memory.
+/// The output of a Tornado stream held in memory: at most `limit` bytes (exactly that many
+/// with `exact`).
 #[pyfunction]
-#[pyo3(signature = (data, window_cap, limit = None, exact = false))]
+#[pyo3(signature = (data, window_cap, limit, exact = false))]
 fn tor_decode<'py>(
     py: Python<'py>,
     data: &[u8],
     window_cap: u64,
-    limit: Option<u64>,
+    limit: u64,
     exact: bool,
 ) -> PyResult<Bound<'py, PyBytes>> {
     let out = py
-        .detach(|| tor::decode(data, window_cap, limit, exact))
+        .detach(|| tor::decode(data, window_cap, Some(limit), exact))
         .map_err(|e| tor_err(e, None))?;
     Ok(PyBytes::new(py, &out))
 }
@@ -500,10 +501,11 @@ fn grzip_block<'py>(py: Python<'py>, data: &[u8]) -> PyResult<Bound<'py, PyBytes
     Ok(PyBytes::new(py, &out))
 }
 
-/// Decodes a whole stream held in memory.
+/// Decodes a stream held in memory, giving at most `limit` bytes (no block is decoded once
+/// that much was output).
 #[pyfunction]
-fn grzip_decode<'py>(py: Python<'py>, data: &[u8]) -> PyResult<Bound<'py, PyBytes>> {
-    let out = py.detach(|| grzip::decode(data)).map_err(grz_err)?;
+fn grzip_decode<'py>(py: Python<'py>, data: &[u8], limit: usize) -> PyResult<Bound<'py, PyBytes>> {
+    let out = py.detach(|| grzip::decode(data, limit)).map_err(grz_err)?;
     Ok(PyBytes::new(py, &out))
 }
 

@@ -220,7 +220,16 @@ pub struct Huff {
     /// after TB bits.
     table: Vec<u32>,
     root: u16,
+    /// symbols decoded and rebuilds done, for the rebuild budget
+    symbols: u64,
+    rebuilds: u64,
 }
+
+/// Rebuilds allowed: REBUILD_FREE, plus one per REBUILD_EVERY symbols decoded. The encoder
+/// rebuilds once per 1250 or 5000 symbols, so a stream that rebuilds far more often (an EOB
+/// flood, each EOB costing a sort of all 842 counters) is damaged.
+const REBUILD_FREE: u64 = 16;
+const REBUILD_EVERY: u64 = 64;
 
 impl Huff {
     pub fn new() -> Self {
@@ -229,6 +238,8 @@ impl Huff {
             kids: vec![[0, 0]; NSYM - 1],
             table: vec![0; 1 << TB],
             root: 0,
+            symbols: 0,
+            rebuilds: 0,
         };
         h.rebuild();
         h.rescale(2);
@@ -322,11 +333,16 @@ impl Huff {
             let s = self.symbol(bits, b, src)?;
             if s == EOB {
                 let m = bits.get(3, b, src)? as usize;
+                self.rebuilds += 1;
+                if self.rebuilds > REBUILD_FREE + self.symbols / REBUILD_EVERY {
+                    return Err(bad("damaged tor data (too many Huffman rebuilds)"));
+                }
                 self.rebuild();
                 self.rescale(F[m & 7]);
                 continue;
             }
-            self.cnt[s] += 1;
+            self.symbols += 1;
+            self.cnt[s] = self.cnt[s].saturating_add(1);
             return Ok(s);
         }
     }
@@ -453,5 +469,22 @@ impl Huff {
     pub fn kids_of(&self, node: usize) -> [usize; 2] {
         let [a, b] = self.kids[node - NSYM];
         [a as usize, b as usize]
+    }
+
+    /// A tree built from the given counters.
+    pub fn with_counts(cnt: &[u32]) -> Self {
+        let mut h = Huff::new();
+        h.cnt.copy_from_slice(cnt);
+        h.rebuild();
+        h
+    }
+
+    /// The lookup table's entries: LEAF | len << 16 | symbol, or an internal node id.
+    pub fn table_entries(&self) -> &[u32] {
+        &self.table
+    }
+
+    pub fn leaf_flag() -> u32 {
+        LEAF
     }
 }

@@ -1,6 +1,8 @@
 //! The inverse block transforms of a normal grzip block (BWT, fast and strong, and ST4), LZP
 //! and the delta/record filter. Every index taken from the data is checked first.
 
+use std::collections::HashMap;
+
 use super::{bad, zeroed, GrzipError};
 
 type R<T> = Result<T, GrzipError>;
@@ -138,9 +140,39 @@ pub fn inverse_st4(l: &[u8], index: u32) -> R<Vec<u8>> {
     Ok(out)
 }
 
+/// LZP's table of positions: a plain array when it has at most 16 entries per byte of the block
+/// (or of 4096 bytes), otherwise a map of only the entries used (at most one per byte). Either
+/// way the work space of a small block is small, whatever hash bits its header names.
+enum Positions {
+    Dense(Vec<u32>),
+    Sparse(HashMap<u32, u32>),
+}
+
+impl Positions {
+    fn new(hb: u32, orig: usize) -> R<Self> {
+        if (1usize << hb) <= orig.max(1 << 12).saturating_mul(16) {
+            Ok(Positions::Dense(zeroed::<u32>(1usize << hb)?))
+        } else {
+            Ok(Positions::Sparse(HashMap::new()))
+        }
+    }
+
+    /// The position stored under `h` (0: none), replaced by `t`.
+    fn swap(&mut self, h: u32, t: u32) -> R<u32> {
+        match self {
+            Positions::Dense(v) => Ok(std::mem::replace(&mut v[h as usize], t)),
+            Positions::Sparse(m) => {
+                m.try_reserve(1).map_err(|_| GrzipError::Memory)?;
+                Ok(m.insert(h, t).unwrap_or(0))
+            }
+        }
+    }
+}
+
 /// Undoes LZP; `hb` hash bits, `ml` minimum match length, `orig` the size wanted.
 pub fn unlzp(u: &[u8], ml: u32, hb: u32, orig: usize) -> R<Vec<u8>> {
-    if hb > super::MAX_HASH_BITS {
+    if hb > super::MAX_HASH_BITS || ml == 0 {
+        // a minimum length of 0 would make a match of total 1 copy nothing
         return Err(bad("grzip LZP settings gitfurl does not handle"));
     }
     let mut out = zeroed::<u8>(0)?;
@@ -149,14 +181,13 @@ pub fn unlzp(u: &[u8], ml: u32, hb: u32, orig: usize) -> R<Vec<u8>> {
     let head = u.len().min(4);
     out.extend_from_slice(&u[..head]);
     let mask = ((1u64 << hb) - 1) as u32;
-    let mut table = zeroed::<u32>(1usize << hb)?;
+    let mut table = Positions::new(hb, orig)?;
     let mut i = head;
     while i < u.len() {
         let t = out.len();
         let ctx = u32::from_be_bytes([out[t - 4], out[t - 3], out[t - 2], out[t - 1]]);
-        let h = (((ctx >> 15) ^ ctx ^ (ctx >> 3)) & mask) as usize;
-        let rf = table[h] as usize;
-        table[h] = t as u32;
+        let h = ((ctx >> 15) ^ ctx ^ (ctx >> 3)) & mask;
+        let rf = table.swap(h, t as u32)? as usize;
         let b = u[i];
         i += 1;
         if rf == 0 || b != 0xF2 {
@@ -189,10 +220,17 @@ pub fn unlzp(u: &[u8], ml: u32, hb: u32, orig: usize) -> R<Vec<u8>> {
         if len > (orig - t) as u64 {
             return Err(bad("damaged grzip data (more bytes than the block holds)"));
         }
+        // a match copies at least one byte, from a position before the end of the output
+        if len == 0 || rf >= t {
+            return Err(bad("damaged grzip data (a bad LZP match)"));
+        }
         let mut k = len as usize;
         // out[rf..] repeats with period t - rf, so whole periods can be copied at once
         while k > 0 {
             let m = (out.len() - rf).min(k);
+            if m == 0 {
+                return Err(bad("damaged grzip data (a bad LZP match)"));
+            }
             out.extend_from_within(rf..rf + m);
             k -= m;
         }
