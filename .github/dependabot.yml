@@ -19,3 +19,26 @@ updates:
     open-pull-requests-limit: 1
     commit-message:
       prefix: docker
+  # The native decoder crate (native/gitfurl-codecs: PyO3 and what Cargo.lock pins).
+  - package-ecosystem: cargo
+    directory: /native/gitfurl-codecs
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 2
+    commit-message:
+      prefix: cargo
+    groups:
+      cargo:
+        patterns: ["*"]
+  # pyproject.toml's optional extras (dev, qt). The exact pins in the workflows'
+  # pip install lines are not read by Dependabot; update those by hand.
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 2
+    commit-message:
+      prefix: pip
+    groups:
+      pip:
+        patterns: ["*"]

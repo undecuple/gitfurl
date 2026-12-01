@@ -1,0 +1,12 @@
+# The last matching line wins. The paths below stay with the owner even if the
+# catch-all line changes: the workflows, the release download script, the sandbox, and
+# the code that deletes prefixes, disc images and files or attaches disc images.
+* @undecuple
+
+/.github/ @undecuple
+/install.sh @undecuple
+/tools/sandbox.sh @undecuple
+/src/gitfurl/prefix_delete.py @undecuple
+/src/gitfurl/discdelete.py @undecuple
+/src/gitfurl/cleanup.py @undecuple
+/src/gitfurl/media.py @undecuple
