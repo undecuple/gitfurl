@@ -317,6 +317,7 @@ Options for `install`:
 | `--scan-timeout SECONDS` | With `--scan`: stop the scan after this long (default 600; a finite number above 0); a timeout stops the run. |
 | `--runtime wine\|proton` | Runtime to use (default `wine`). `--proton-path DIR` or `PROTONPATH` names the Proton folder. |
 | `--cleanup installer\|folder` | Delete the installer (file or folder) after exit status 0. |
+| `--delete-image` | For a disc image (`.iso`) gitfurl attaches: after a successful install, detach the disc and delete the image file, after a last question (see "Deleting the disc image"). `--yes` alone never deletes it. |
 
 Exit status: 0 on success, 1 on an error or a non-zero installer status, 2 when not approved, 130 when stopped.
 
@@ -411,6 +412,18 @@ Deleting the original installer is off by default. `folder` mode **deletes every
 - The dialog lists exactly what will be deleted before you approve.
 - Symlinks are removed as links and never followed.
 - It refuses your home folder, general-purpose folders directly under it (`Downloads`, `Desktop`, `Documents`, `Music`, `Pictures`, `Videos`, `Public`, `Templates`, `Games`, `Projects`), the filesystem root, mount points, system folders (`/usr`, `/nix`, `/var` and similar), folders holding gitfurl's own data, and folders with more than 200 entries. Put an installer in its own folder to use `folder` mode; `installer` mode works anywhere that is not a system folder.
+
+## Deleting the disc image
+When the installer you choose is a disc image (`.iso`), gitfurl attaches it read-only, uses the Setup on it and detaches it afterwards. Deleting the image afterwards is an opt-in for one run: `--delete-image` on the command line, or the checkbox "Delete the disc image after a successful install" in the window, which appears only while the installer is a disc gitfurl attached. It is off by default, goes back to off when you choose another installer and after each approval, and is never saved with the installation defaults.
+
+- **Shown first.** The plan and the approval say "after a successful install: delete NAME.iso (SIZE); this cannot be undone". A dry run says "would delete NAME.iso (SIZE) after a successful install (dry run: nothing is deleted)".
+- **Only after success.** The Wine route must exit with status 0 without a Stop; the native route must finish with every file's CRC-32 matching and nothing stopped (a run with `--keep-bad-file-crc` that kept a file does not count). Otherwise the image is kept.
+- **Then the detach.** The disc is unmounted and its loop device removed first. If that fails, the image is kept.
+- **Then the checks.** The image must be the same file gitfurl read when it planned the run (device, inode, size and modification time), a regular file that is not a link and has no other names (hard links), in a folder reached without links, both yours. An image in the games folder, the default or saved games folder, the logs folder or a Wine prefix is refused; the command line refuses it before anything is attached.
+- **Then a last question.** "Delete NAME.iso (SIZE)? It cannot be undone." Keeping it is the default: the window's dialog has Cancel as its default button, and the command line needs a typed `yes` unless you gave both `--yes` and `--delete-image`. The checkbox alone is not enough.
+- **Only the file.** Nothing beside it (a `.cue` file, say) and not its folder.
+
+The result line, the timeline and the log say "Deleted NAME.iso" or "Kept NAME.iso: the reason". A delete that is refused or fails is only a message; it does not change the install's result or exit status.
 
 ## Portable install
 Two modes per run. **Normal install** (default) is the installer's usual behaviour inside the dedicated prefix. **Portable install** (the **Offline Setup** switch or `--portable`/`--offline`) wraps the same Wine command in `bwrap`:

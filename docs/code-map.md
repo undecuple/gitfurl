@@ -42,7 +42,7 @@ flowchart TB
     staging["namelinks.Staging (links for Setup)"]
     apply["setup_entries.apply_entries()"]
     progress["progress.py · windows.py · activity.py · setupprompt.py"]
-    changes["changes.py · cleanup.py · prefix_delete.py · desktop.py"]
+    changes["changes.py · cleanup.py · discdelete.py · prefix_delete.py · desktop.py"]
   end
   subgraph shared["Shared helpers"]
     procgroup["procgroup.py"]
