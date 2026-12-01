@@ -23,6 +23,7 @@ flowchart LR
   prefix --> pl["list"]
   prefix --> pd["delete NAME"]
   c --> log["log [PREFIX]<br/>the last run's timeline (read-only)"]
+  c --> check["check PREFIX<br/>check the files gitfurl unpacked (read-only)"]
   c --> rep["report [PREFIX]<br/>a scrubbed support report (read-only)"]
   c --> desk["desktop-entry<br/>add or remove gitfurl's menu entry"]
   c --> sets["settings games-folder [DIR]<br/>show, check or save the games folder"]
@@ -161,6 +162,19 @@ On Debian and Ubuntu with `apt-get` on PATH, a missing `wine`, `bwrap`, `clamsca
 | `PREFIX` | Print this prefix's latest timeline. | needed unless `--all` |
 | `--all` | List the timelines kept, for this prefix or for every prefix. | off |
 
+### `gitfurl cli check PREFIX`
+
+Checks the files the native route wrote into a prefix against the record gitfurl kept while it unpacked them: each file is read again and its size and CRC-32 compared. Read-only: nothing is run, created, changed or deleted, and only files gitfurl itself wrote are read; files added since are not looked at. It prints "N of M files match; K changed; J missing." and then the changed and missing paths, relative to the folder they were unpacked into. Ctrl-C stops it between files (status 130). See [Checking installed files](user-guide.md#checking-installed-files).
+
+| Option | What it does | Default |
+|---|---|---|
+| `PREFIX` | The prefix to check. | needed |
+| `--json` | Print the result as one JSON object (`gitfurl.check/1`). | off |
+
+Exit status: 0 every file the record lists matches, the record is whole and its unpack finished; 1 a file changed or is missing, a line of the record could not be read (it is reported, and its file is not counted as matching), the record has lost lines (its end line counts another number of files), or the unpack it records did not finish; 2 nothing to check (gitfurl has no record of these files: they were installed by Setup on the Wine/Proton route, or unpacked before this version; the record lists no files ("The record lists no files."); the record cannot be read; it names a folder outside the prefix, or a folder on the way is now a link; or there is no such prefix); 130 stopped.
+
+The record is `<prefix>-<stamp>.files.jsonl` in gitfurl's log folder (`logs/` in the portable folder in portable mode), mode 0600; gitfurl trusts nothing in it beyond what it checks: the folder it names must be the prefix folder or below it (as written, and with links resolved) and is then opened from the prefix without following a link, a file line must be a plain relative path below that folder with at most 64 parts, and a line longer than 64 KiB is skipped and reported. A destination that cannot be a file name on this system (for example one with a lone surrogate) is refused like one outside the prefix. Which records count: a record made in another prefix folder of the same name is left aside; for each folder, only the newest record; an older record whose folder is gone, when a newer unpack went to another folder, is left aside (with a note); every other record is checked.
+
 ### `gitfurl cli report [PREFIX]`
 
 A support report of a run: its log, timeline and detailed log with the software's name, file names, checksums, your user and host names and paths replaced by placeholders, and sizes rounded. It is printed, or written to a new file. Nothing is sent anywhere; read it before you share it. See [Getting help: a support report](user-guide.md#getting-help-a-support-report).
@@ -212,7 +226,7 @@ Prints a completion script for that shell to stdout. It writes no file; see [She
 
 ## JSON output
 
-`--json` prints one JSON object on stdout instead of the text, for scripts: on `doctor`, `prefix list`, and the dry runs of `install`, `extract` and `extract-inno`. The object is built from the same data as the text, so both say the same things.
+`--json` prints one JSON object on stdout instead of the text, for scripts: on `doctor`, `prefix list`, `check`, and the dry runs of `install`, `extract` and `extract-inno`. The object is built from the same data as the text, so both say the same things.
 
 - Every object has a `"schema"` field, `gitfurl.<thing>/1`. A later change that removes or renames a key gets a new number; new keys may be added within the same number.
 - Paths are strings. A key that does not apply is `null` (or an empty list or object); the keys are always there.
@@ -263,6 +277,26 @@ Prints a completion script for that shell to stdout. It writes no file; see [She
 | `games_folder` | as the `games folder:` line (with how it was chosen, its file system and free space) |
 | `prefixes` | the prefix names, sorted |
 | `notes` | the note about prefixes left in the old folder, if any |
+
+**`gitfurl.check/1`** (`check PREFIX --json`)
+
+| Key | Meaning |
+|---|---|
+| `schema` | `"gitfurl.check/1"` |
+| `prefix`, `prefix_path` | the prefix name and folder |
+| `has_record` | `false` when gitfurl has no record of the prefix's files (then the exit status is 2) |
+| `records` | the records used: `file` (the record), `destination` (the folder on disk), `target` (as Windows sees it), `stamp` (the unpack's `YYYYMMDD-HHMMSS`) and `complete` (`false` when that unpack was stopped or failed; the record then lists only the files written before) |
+| `files`, `checked`, `matched` | files in the records, files checked (fewer when stopped) and files that match |
+| `changed_count`, `missing_count` | how many changed and how many are missing |
+| `unreadable` | lines of the record that could not be used (their files were not checked) |
+| `duplicates` | file lines that repeat a path (each path is counted once) |
+| `changed` | the changed files: `path` (relative to the destination) and `why` (`content differs`, `size N, was M`, `not a file`, `now a link`, `could not be read: ...`); at most 10,000 listed, the counts are exact |
+| `missing` | the missing paths; at most 10,000 listed |
+| `stopped` | `true` when Ctrl-C stopped the check |
+| `summary` | the text's first line |
+| `notes` | a record whose end line does not agree with its lines, records that were left aside (of an earlier prefix of the same name, unreadable, or of a folder that is gone), and that only gitfurl's own files are checked |
+
+With no such prefix, or an invalid name, the error goes to stderr and no JSON is printed (status 2).
 
 For example, `gitfurl cli install setup.exe --dry-run --json | jq -r .route` prints the route.
 

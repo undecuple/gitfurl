@@ -275,6 +275,13 @@ def build_parser() -> argparse.ArgumentParser:
     _complete_as("prefix", tlog.add_argument("prefix", nargs="?", help="the prefix name"))
     tlog.add_argument("--all", action="store_true",
                       help="list the timelines kept (for this prefix, or for every prefix)")
+    chk = sub.add_parser(
+        "check", help="check the files the native route wrote into a prefix against "
+                      "gitfurl's record of them (read-only): exit 0 all match, 1 changed or "
+                      "missing, 2 no record")
+    _complete_as("prefix", chk.add_argument("prefix", help="the prefix name"))
+    chk.add_argument("--json", action="store_true",
+                     help="write the result as one JSON object (schema gitfurl.check/1)")
     rep = sub.add_parser(
         "report", help="a support report of a run, scrubbed of the software's names, file "
                        "names, checksums, your user, host and paths; printed (or written with "
@@ -453,6 +460,8 @@ def _complete(what: list[str]) -> int:
 
 
 def _main(args) -> int:
+    if args.command == "check":
+        return _check_command(args)
     if getattr(args, "json", False):
         return _json_main(args)
     return _main_text(args)
@@ -1110,7 +1119,22 @@ def _extract_command(args) -> int:
                 print(line)
             return run.status
         else:
-            result = extract(plan)
+            from datetime import datetime
+
+            from gitfurl.checkfiles import Recorder
+
+            stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+            record = None
+            try:
+                log_dir = logs_root()
+                log_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+                record = Recorder(log_dir / f"{args.prefix}-{stamp}", args.prefix, plan.prefix)
+            except OSError as exc:
+                print(f"note: the file record could not be written ({exc.strerror or exc}); "
+                      "Check files will have no record of this unpack")
+            result = extract(plan, record=record)
+            if record is not None:
+                print(record.log_line())
     except ExtractRefused as exc:
         print(f"error: {exc}. {exc.outcome()}", file=sys.stderr)
         return 1
@@ -1709,6 +1733,31 @@ def _cleanup_entry(tl, deleted: int, problems) -> None:
     tl.add("cleanup", f"Cleanup: deleted {deleted} file(s)"
            + (f", {len(problems)} problem(s)" if problems else ""),
            "the run completed and you chose to delete the installer afterwards")
+
+
+def _check_command(args) -> int:
+    """Check files: re-read the files the native route wrote and compare them with gitfurl's
+    record (gitfurl.checkfiles). Reads files only; Ctrl-C stops it (status 130)."""
+    from gitfurl import checkfiles, jsonout
+
+    try:
+        validate_prefix_name(args.prefix)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if not args.json:
+        print(f"Checking the files gitfurl wrote into {args.prefix} (read-only; Ctrl-C stops)")
+    res = checkfiles.check(args.prefix)
+    if res.error:
+        print(f"error: {res.error}", file=sys.stderr)
+        return res.status
+    if args.json:
+        jsonout.write(checkfiles.data(res))
+        return res.status
+    print(res.summary())
+    for line in res.lines():
+        print(line)
+    return res.status
 
 
 def _log_command(args) -> int:

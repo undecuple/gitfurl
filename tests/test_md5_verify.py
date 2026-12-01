@@ -271,6 +271,32 @@ class Extraction(unittest.TestCase):
         self.assertTrue(any(ln.startswith("WARNING: 1 file kept although the MD5 does not "
                                           "match") for ln in res.lines()))
 
+    def test_files_checked_by_the_list_go_into_the_file_record(self):
+        # Check files records what was written and kept, with the CRC-32 as written (the
+        # archive's own CRC-32s are wrong here), also for files the MD5 list decided.
+        listed = dict(FILES)
+        listed["readme.txt"] = b"something else"
+        archived = dict(FILES)
+        archived["extra/notlisted.bin"] = b"not in the list"
+        setup = self.write(listed, archived, crc=zlib.crc32)
+        rec = mock.Mock()
+        res = extract.extract(self.plan(setup, verify_md5_list=True), record=rec)
+        added = {"/".join([*c.args[0], c.args[1]]): c.args[2:] for c in rec.add.call_args_list}
+        self.assertNotIn("readme.txt", added)  # removed again: not in the record
+        want = {n: (len(d), zlib.crc32(d)) for n, d in archived.items() if n != "readme.txt"}
+        self.assertEqual(added, want)
+        self.assertEqual(res.md5_errors, ["readme.txt"])
+
+    def test_a_kept_mismatch_goes_into_the_file_record(self):
+        listed = dict(FILES)
+        listed["readme.txt"] = b"something else"
+        setup = self.write(listed, FILES)
+        rec = mock.Mock()
+        extract.extract(self.plan(setup, verify_md5_list=True, keep_bad_file_crc=True),
+                        record=rec)
+        added = {"/".join([*c.args[0], c.args[1]]) for c in rec.add.call_args_list}
+        self.assertEqual(added, set(FILES))
+
     def test_the_timeline_rows(self):
         setup = self.write(FILES, FILES)
         plan = self.plan(setup, verify_md5_list=True)
