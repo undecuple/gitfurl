@@ -75,7 +75,9 @@ def build_parser() -> argparse.ArgumentParser:
                     help="go back to the default folder ($XDG_DATA_HOME/gitfurl/prefixes)")
     gf.add_argument("--dry-run", action="store_true", help="check only; save nothing")
     gf.add_argument("--yes", action="store_true", help="approve without prompting")
-    sub.add_parser("doctor", help="report the local environment (read-only)")
+    doc = sub.add_parser("doctor", help="report the local environment (read-only)")
+    doc.add_argument("--json", action="store_true",
+                     help="print the report as one JSON object (schema gitfurl.doctor/1)")
     inst = sub.add_parser("install", help="preview or run an installer")
     inst.add_argument("installer", help="path to a local installer file, or a disc image (.iso) holding one")
     inst.add_argument("--prefix", help="name of a dedicated prefix")
@@ -183,6 +185,13 @@ def build_parser() -> argparse.ArgumentParser:
                      "files go to C:\\Games\\PREFIX in it (or the folder --dest names)")
     ext.add_argument("--dry-run", action="store_true", help="show the plan and change nothing")
     ext.add_argument("--yes", action="store_true", help="approve without prompting")
+    ixt = sub.add_parser(
+        "extract-inno", help="extract the files an Inno Setup installer holds for its program "
+                             "folder into a prefix, without running the installer")
+    for command in (inst, ext, ixt):
+        command.add_argument("--json", action="store_true",
+                             help="with --dry-run: print the plan as one JSON object (schema "
+                                  "gitfurl.plan/1); refused without --dry-run")
     for command in (inst, ext):
         command.add_argument("--accept-bad-index-crc", action="store_true",
                              help="read FreeArc indexes with a bad index or footer CRC, with "
@@ -205,9 +214,6 @@ def build_parser() -> argparse.ArgumentParser:
                                   "Setup's wizard it is the folder the wizard suggests. "
                                   "Default: C:\\Games\\PREFIX (native and --unattended); "
                                   "Setup's own default in its wizard")
-    ixt = sub.add_parser(
-        "extract-inno", help="extract the files an Inno Setup installer holds for its program "
-                             "folder into a prefix, without running the installer")
     ixt.add_argument("installer", help="the Inno Setup installer (setup.exe), or a disc image (.iso) holding one")
     ixt.add_argument("--prefix", required=True, help="name of an existing dedicated prefix; "
                      "files go to C:\\Games\\PREFIX in it")
@@ -231,7 +237,9 @@ def build_parser() -> argparse.ArgumentParser:
                         default=os.environ.get("PROTONPATH"),
                         help="a Proton folder you already have (or set PROTONPATH); never "
                              "downloaded")
-    pre_sub.add_parser("list", help="list dedicated prefixes")
+    plist = pre_sub.add_parser("list", help="list dedicated prefixes")
+    plist.add_argument("--json", action="store_true",
+                       help="print the list as one JSON object (schema gitfurl.prefixes/1)")
     delete = pre_sub.add_parser(
         "delete", help="delete a prefix gitfurl made, with the menu entries gitfurl wrote "
                        "for it; shows the plan first")
@@ -353,7 +361,60 @@ def _changes_something(args) -> bool:
     return args.command == "prefix" and args.prefix_command in ("create", "delete")
 
 
+def _new_out(args, json_mode: bool):
+    from gitfurl import jsonout
+
+    if args.command == "prefix":
+        return jsonout.Out(json_mode, jsonout.PREFIXES, jsonout.PREFIXES_KEYS)
+    out = jsonout.Out(json_mode, jsonout.PLAN, jsonout.PLAN_KEYS)
+    out.field("command", args.command)
+    out.field("dry_run", bool(getattr(args, "dry_run", False)))
+    return out
+
+
+def _out(args):
+    """The Out the command writes its plan or list through: the --json one, else a text one
+    that prints each line at once (gitfurl.jsonout)."""
+    if getattr(args, "out", None) is None:
+        args.out = _new_out(args, False)
+    return args.out
+
+
+JSON_REAL_RUN = ("error: --json works only with --dry-run: a real run asks for your approval "
+                 "on the terminal and prints its progress as text. Nothing was run.")
+JSON_DISC = ("error: --json does not take a disc image: attaching it needs your approval on "
+             "the terminal. Nothing was attached or run.")
+
+
+def _json_main(args) -> int:
+    """--json: one JSON object on stdout, built from the same structure as the text. Never a
+    real run; errors go to stderr, and then no JSON is written."""
+    from gitfurl import jsonout
+
+    if args.command in DISC_COMMANDS and not args.dry_run:
+        print(JSON_REAL_RUN, file=sys.stderr)
+        return 1
+    if args.command == "doctor":
+        jsonout.write(jsonout.doctor_data(run_doctor()))
+        return 0
+    out = args.out = _new_out(args, True)
+    with jsonout.held(out) as buf:
+        status = _main_text(args)
+    stray = buf.getvalue()
+    if status == 0:
+        out.finish(stray)
+    elif stray:
+        sys.stderr.write(stray)
+    return status
+
+
 def _main(args) -> int:
+    if getattr(args, "json", False):
+        return _json_main(args)
+    return _main_text(args)
+
+
+def _main_text(args) -> int:
     if args.command == "settings":
         return _games_folder_command(args)
     if _changes_something(args):
@@ -374,6 +435,9 @@ def _main(args) -> int:
                   file=sys.stderr)
             return 1
         if image is not None:
+            if getattr(args, "json", False):
+                print(JSON_DISC, file=sys.stderr)
+                return 1
             return _on_disc(args, image)
     return _command(args)
 
@@ -505,7 +569,7 @@ def _command(args) -> int:
         # A Setup on a disc (attached here or mounted some other way): also in a dry run.
         print(f"error: {DISC_REFUSAL}. Nothing was run.", file=sys.stderr)
         return 1
-    if args.command == "doctor":
+    if args.command == "doctor":  # --json: _json_main, from the same report
         print(format_report(run_doctor()))
         return 0
     if args.command == "prefix":
@@ -535,6 +599,10 @@ def _command(args) -> int:
     except ValueError as exc:
         print(f"error: {exc}. Nothing was run.", file=sys.stderr)
         return 1
+    out = _out(args)
+    out.field("installer", installer)
+    out.field("route", choice.route)
+    out.field("prefix", args.prefix or DEFAULT_PREFIX)
     if choice.route != ROUTE_NATIVE and args.dest is not None:
         from gitfurl.unattended import DEST_NOT_INNO, is_inno
 
@@ -553,11 +621,11 @@ def _command(args) -> int:
         return 1
     picked = _with_folder(picked, *folders)
     if args.keep_bad_file_crc:
-        print("--keep-bad-file-crc does not apply to the Wine/Proton route: Setup runs and "
-              "checks its own files")
+        out.note("--keep-bad-file-crc does not apply to the Wine/Proton route: Setup runs and "
+                 "checks its own files")
     if args.apply_setup_entries:
-        print("--apply-setup-entries does not apply to the Wine/Proton route: Setup runs and "
-              "writes its own registry entries and shortcuts")
+        out.note("--apply-setup-entries does not apply to the Wine/Proton route: Setup runs and "
+                 "writes its own registry entries and shortcuts")
     if not args.dry_run:
         return _real_install(args, det, choice, links, picked, folders)
     try:
@@ -574,49 +642,42 @@ def _command(args) -> int:
         return 1
     if staging is not None:
         plan = staged_plan(plan, staging)
-    print("DRY RUN: nothing was executed, created or changed.")
-    print(f"command:     {plan.preview()}")
-    print(f"prefix:      {plan.prefix}")
-    for line in plan_lines(plan.prefix):
-        print(f"             {line}")
+    out.note("DRY RUN: nothing was executed, created or changed.")
+    out.field("preview", plan.preview(), f"command:     {plan.preview()}")
+    out.field("argv", plan.argv)
+    out.field("prefix_path", plan.prefix, f"prefix:      {plan.prefix}")
+    out.section("games_folder", plan_lines(plan.prefix), indent=" " * 13)
     boot = wineboot_line(plan.runtime, plan.wine_addons)
     if boot and not plan.prefix.is_dir():
-        print(f"if created:  {boot}")
-    print(f"working dir: {plan.cwd}")
+        out.section("if_created", [boot], indent="if created:  ")
+    out.field("working_dir", plan.cwd, f"working dir: {plan.cwd}")
+    out.field("env", dict(plan.env_overrides))
     for k, v in plan.env_overrides.items():
-        print(f"env:         {k}={v}")
-    print(f"desktop:     {MENU_LINE} (wineboot and Setup)")
-    print("needed for a real run:")
-    for item in plan.prerequisites:
-        print(f"  - {item}")
-    for line in portable_lines:
-        print(line)
-    for line in _link_lines(links, staging):
-        print(line)
-    for line in _unattended_lines(plan) + (picked.lines() if picked else []):
-        print(line)
+        out.text(f"env:         {k}={v}")
+    out.section("desktop", [f"{MENU_LINE} (wineboot and Setup)"], indent="desktop:     ")
+    out.section("prerequisites", plan.prerequisites, indent="  - ",
+                heading="needed for a real run:")
+    out.section("portable", portable_lines)
+    out.section("link_names", _link_lines(links, staging))
+    out.section("setup_folder", _unattended_lines(plan))
+    out.section("setup_choices", picked.lines() if picked else [])
     if plan.unattended is not None:
-        print(_prompt_line(args))
+        out.section("setup_prompts", [_prompt_line(args)])
     folder_stop = _folder_problem(plan)
     if scan_plan is not None:
         from gitfurl.scan import describe_scan_plan
 
-        for line in describe_scan_plan(scan_plan):
-            print(line)
-        print("  database date: not checked in a dry run (see 'gitfurl cli doctor')")
-    for line in _memory_lines(plan)[0]:
-        print(line)
-    for line in describe_detection(det, choice).splitlines():
-        print(line)
-    print("preflight (read-only, advisory):")
-    for line in measure(installer, plan.prefix,
-                        unpacked=setup_unpacked(installer, det, links)).describe().splitlines():
-        print(f"  {line}")
-    print("Running an installer can expose files the current user can access.")
-    for line in _disc_lines(args):
-        print(line)
+        out.section("scan", [*describe_scan_plan(scan_plan), "  database date: not checked in "
+                             "a dry run (see 'gitfurl cli doctor')"])
+    out.section("memory_limit", _memory_lines(plan)[0])
+    out.section("detection", describe_detection(det, choice).splitlines())
+    out.section("preflight", measure(installer, plan.prefix, unpacked=setup_unpacked(
+        installer, det, links)).describe().splitlines(), indent="  ",
+        heading="preflight (read-only, advisory):")
+    out.note("Running an installer can expose files the current user can access.")
+    out.section("disc", _disc_lines(args))
     if folder_stop:
-        print(f"a real run would stop now: {folder_stop}")
+        out.stop(folder_stop, f"a real run would stop now: {folder_stop}")
     return 0
 
 
@@ -710,10 +771,10 @@ def _setup_choices(args, installer, mode):
         return 2
     if picked is not None and (args.dry_run or picked.how != "asked"):
         mine = picked.how.startswith("given")
-        print(f"{sc.HEADING}: the questions, with "
-              + ("your answers:" if mine else "the script's defaults:"))
-        for line in picked.choices.lines(picked.choice, "answer" if mine else "default"):
-            print(line)
+        _out(args).section("setup_choices", [
+            f"{sc.HEADING}: the questions, with "
+            + ("your answers:" if mine else "the script's defaults:"),
+            *picked.choices.lines(picked.choice, "answer" if mine else "default")])
     return picked
 
 
@@ -865,12 +926,14 @@ def _prefix_command(args) -> int:
         from gitfurl.gamesfolder import describe, old_note
 
         names = list_prefixes()
-        print(f"prefix root: {prefixes_root()}")
-        print(f"games folder: {describe()}")
-        print("\n".join(names) if names else "(no prefixes)")
+        out = _out(args)
+        root, where = prefixes_root(), describe()
+        out.field("prefix_root", root, f"prefix root: {root}")
+        out.field("games_folder", where, f"games folder: {where}")
+        out.field("prefixes", names, "\n".join(names) if names else "(no prefixes)")
         note = old_note()
         if note:
-            print(note)
+            out.note(note)
         return 0
     try:
         validate_prefix_name(args.name)
@@ -950,14 +1013,17 @@ def _extract_command(args) -> int:
         print(f"error: {exc}. Nothing was written.", file=sys.stderr)
         return 1
     problem = plan.problem()
+    out = _out(args)
+    for key, value in (("installer", installer), ("route", "native"), ("prefix", args.prefix),
+                       ("prefix_path", plan.prefix)):
+        out.field(key, value)
     if args.dry_run:
-        print("DRY RUN: nothing was extracted, created or changed.")
-    for line in plan.describe():
-        print(line)
-    print("Only extract installers you are authorised to use.")
+        out.note("DRY RUN: nothing was extracted, created or changed.")
+    out.section("plan", plan.describe())
+    out.note("Only extract installers you are authorised to use.")
     if args.dry_run:
         if problem:
-            print(f"a real extraction would stop now: {problem}")
+            out.stop(problem, f"a real extraction would stop now: {problem}")
         return 0
     if problem:
         print(f"error: {problem}. Nothing was written.", file=sys.stderr)
@@ -1023,14 +1089,18 @@ def _extract_inno_command(args) -> int:
         print(f"error: {exc}. Nothing was written.", file=sys.stderr)
         return 1
     problem = plan.problem()
+    out = _out(args)
+    for key, value in (("installer", installer), ("route", "inno-files"),
+                       ("prefix", args.prefix), ("prefix_path", plan.prefix)):
+        out.field(key, value)
     if args.dry_run:
-        print("DRY RUN: nothing was extracted, created or changed.")
-    for line in plan.describe() + (picked.lines() if picked else []):
-        print(line)
-    print("Only extract installers you are authorised to use.")
+        out.note("DRY RUN: nothing was extracted, created or changed.")
+    out.section("plan", plan.describe())
+    out.section("setup_choices", picked.lines() if picked else [])
+    out.note("Only extract installers you are authorised to use.")
     if args.dry_run:
         if problem:
-            print(f"a real extraction would stop now: {problem}")
+            out.stop(problem, f"a real extraction would stop now: {problem}")
         return 0
     if problem:
         print(f"error: {problem}. Nothing was written.", file=sys.stderr)
@@ -1375,32 +1445,28 @@ def _native_install(args, installer, det, choice, links=None, picked=None) -> in
                              clean.describe() if args.cleanup != "none" else None,
                              _native_unused(args), memory_check=not args.no_memory_limit,
                              setup_entries=entries, choices=picked)
+    out = _out(args)
+    out.field("prefix_path", xplan.prefix)
     if dry:
-        print("DRY RUN: nothing was executed, created or changed.")
-    for line in plan.describe():
-        print(line)
-    for line in _disc_lines(args):
-        print(line)
+        out.note("DRY RUN: nothing was executed, created or changed.")
+    out.section("plan", plan.describe())
+    out.section("disc", _disc_lines(args))
     if args.wine_addons:
-        print("--wine-addons does not apply to the native route: its wineboot always runs "
-              "without Wine's Mono and Gecko dialogs (the unpack needs neither)")
+        out.note("--wine-addons does not apply to the native route: its wineboot always runs "
+                 "without Wine's Mono and Gecko dialogs (the unpack needs neither)")
     if args.stall_after is not None:
-        print("--stall-after does not apply to the native route: Setup is not run, and the "
-              "unpack prints its own progress (Ctrl-C stops it)")
+        out.note("--stall-after does not apply to the native route: Setup is not run, and the "
+                 "unpack prints its own progress (Ctrl-C stops it)")
     if links is not None and not links.ok:
-        for line in links.lines():
-            print(line)
+        out.section("link_names", links.lines())
     elif links is not None:
-        print("--link-names: no staging folder is needed on the native route; gitfurl reads "
-              "the archives under their own names")
-    for line in memory_lines:
-        print(line)
-    for line in describe_detection(det, choice).splitlines():
-        print(line)
-    print("preflight (read-only, advisory):")
-    for line in measure(installer, xplan.prefix).describe().splitlines():
-        print(f"  {line}")
-    print("Only unpack installers you are authorised to use.")
+        out.note("--link-names: no staging folder is needed on the native route; gitfurl "
+                 "reads the archives under their own names")
+    out.section("memory_limit", memory_lines)
+    out.section("detection", describe_detection(det, choice).splitlines())
+    out.section("preflight", measure(installer, xplan.prefix).describe().splitlines(),
+                indent="  ", heading="preflight (read-only, advisory):")
+    out.note("Only unpack installers you are authorised to use.")
     problem, mem_problem = stop.get("space"), stop.get("memory")
     if dry:
         dry_text = {
@@ -1413,7 +1479,8 @@ def _native_install(args, installer, det, choice, links=None, picked=None) -> in
             "memory": lambda d: f"{d} (add --no-memory-limit to unpack anyway)",
         }
         for s in stops:
-            print(f"a real run would stop now: {dry_text[s.kind](s.detail)}")
+            out.stop(dry_text[s.kind](s.detail),
+                     f"a real run would stop now: {dry_text[s.kind](s.detail)}")
         return 0
     if problem:
         print(f"error: {problem}. " + ("Nothing was run or created." if create else

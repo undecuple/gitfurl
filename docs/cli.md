@@ -47,6 +47,7 @@ The **Route** column says where an option has an effect: **both**, **native** (g
 | `INSTALLER` | The installer file you have. | required | both |
 | `--prefix NAME` | The dedicated prefix to use: 1 to 64 letters, digits, `-` or `_`. | `default` for a dry run; a real run needs it | both |
 | `--dry-run` | Show the plan and change nothing. | off | both |
+| `--json` | With `--dry-run`: print the plan as one JSON object instead of text (see [JSON output](#json-output)). Refused without `--dry-run`. | off | both |
 | `--create-prefix` | Create the prefix first if it does not exist. | off | both |
 | `--route auto\|native\|wine` | Who picks the route. `auto`: gitfurl, and it says why. `native`: unpack the archives, or refuse with the reason. `wine`: always run Setup. | `auto` | both |
 | `--link-names` | When the setup expects archives under other names, use one clear mapping (`other-01.bin` for `fg-01.bin`). Setup route: Setup runs from a folder of links that gitfurl removes afterwards. Native route: the archives are read under their own names. The route check counts them as named either way. | off | both |
@@ -91,6 +92,7 @@ Files only: the FreeArc archives beside the installer go into `C:\Games\PREFIX` 
 | `INSTALLER` | The installer; the FreeArc archives beside it are read. | required | native |
 | `--prefix NAME` | An existing dedicated prefix. | required | native |
 | `--dry-run` | Show the plan and change nothing. | off | native |
+| `--json` | With `--dry-run`: print the plan as one JSON object instead of text (see [JSON output](#json-output)). Refused without `--dry-run`. | off | native |
 | `--yes` | Approve without typing `yes`. | off | native |
 | `--accept-bad-index-crc` | As for `install`. | off | native |
 | `--keep-bad-file-crc` | As for `install`. | off | native |
@@ -107,6 +109,7 @@ The files Inno Setup itself holds for the program folder (`{app}`) go into `C:\G
 | `INSTALLER` | The Inno Setup installer (setup.exe). | required | native |
 | `--prefix NAME` | An existing dedicated prefix. | required | native |
 | `--dry-run` | Show the plan and change nothing. | off | native |
+| `--json` | With `--dry-run`: print the plan as one JSON object instead of text (see [JSON output](#json-output)). Refused without `--dry-run`. | off | native |
 | `--yes` | Approve without typing `yes`, and take the script's defaults for Setup's choices. | off | native |
 | `--language NAME`, `--type NAME`, `--components A,!B`, `--tasks X,!Y` | As for `install`: they decide which of Inno Setup's own files that name components, tasks or languages are extracted. | asked | native |
 
@@ -122,7 +125,7 @@ The files Inno Setup itself holds for the program folder (`{app}`) go into `C:\G
 
 ### `gitfurl cli prefix list`
 
-No options. Prints the games folder in use, its file system and free space, and the prefixes in it. When another games folder is in use and the default folder still holds prefixes, it says how many (they are not moved).
+`--json` prints the same as one JSON object (see [JSON output](#json-output)). Prints the games folder in use, its file system and free space, and the prefixes in it. When another games folder is in use and the default folder still holds prefixes, it says how many (they are not moved).
 
 ### `gitfurl cli prefix delete NAME`
 
@@ -136,7 +139,7 @@ Deletes a prefix in gitfurl's prefixes folder and the menu entries gitfurl wrote
 
 ### `gitfurl cli doctor`
 
-No options. Read-only. It reports:
+Read-only. `--json` prints the report as one JSON object (see [JSON output](#json-output)). It reports:
 - the platform, memory and CPU threads;
 - the versions of `wine`, `bwrap`, `umu-run`, `innoextract` and `clamscan` (with the ClamAV database date), and whether tkinter works;
 - which stages the native module decodes (`native decoders: cm, rolz, tor, grzip`, or "not installed");
@@ -197,6 +200,62 @@ Shows the games folder (where new prefixes are made). With `DIR` it checks that 
 | `-h`, `--help` | Help; also after any command, for example `gitfurl cli install --help`. |
 
 **Environment variable `GITFURL_PORTABLE`.** `GITFURL_PORTABLE=/full/path/to/gitfurl-data` turns on portable mode: settings (`config/`), logs (`logs/`), the staging folder (`staging/`) and the default games folder (`prefixes/`) live in that folder instead of your home folder. The folder must exist (gitfurl never makes it), be yours, not be a link and not be writable by other users (its subfolders too); otherwise gitfurl stops with the reason. A folder named `gitfurl-data` beside the program does the same without the variable. In portable mode `desktop-entry` is refused (`--remove` still works). See [Portable mode](user-guide.md#portable-mode).
+
+## JSON output
+
+`--json` prints one JSON object on stdout instead of the text, for scripts: on `doctor`, `prefix list`, and the dry runs of `install`, `extract` and `extract-inno`. The object is built from the same data as the text, so both say the same things.
+
+- Every object has a `"schema"` field, `gitfurl.<thing>/1`. A later change that removes or renames a key gets a new number; new keys may be added within the same number.
+- Paths are strings. A key that does not apply is `null` (or an empty list or object); the keys are always there.
+- What the text shows as a warning or a note is in `notes` (or `stops`), never printed beside the JSON. Errors go to stderr, and then no JSON is printed. The exit status is the same as without `--json`.
+- `--json` changes nothing about what runs: a dry run stays a dry run and starts no program. On `install`, `extract` and `extract-inno` it is refused without `--dry-run` (status 1, nothing read or run), because a real run asks for your approval on the terminal and prints its progress as text. It is also refused for a disc image (`.iso`), since attaching one needs your approval.
+- It shows nothing the text does not show; it is not scrubbed like the support report (`report`), so check it before you share it.
+
+**`gitfurl.plan/1`** (`install --dry-run --json`, `extract --dry-run --json`, `extract-inno --dry-run --json`)
+
+| Key | Meaning |
+|---|---|
+| `schema` | `"gitfurl.plan/1"` |
+| `command` | `install`, `extract` or `extract-inno` |
+| `dry_run` | always `true` |
+| `route` | `install`: `wine` or `native` (the route gitfurl picked or you asked for). `extract`: `native`. `extract-inno`: `inno-files` |
+| `installer` | the installer's path |
+| `prefix` | the prefix name (`default` when a dry run names none) |
+| `prefix_path` | the prefix folder |
+| `preview` | Wine/Proton route: the command as the text's `command:` line shows it; else `null` |
+| `argv` | Wine/Proton route: that command as a list of arguments; else `null` |
+| `working_dir` | Wine/Proton route: Setup's working folder; else `null` |
+| `env` | Wine/Proton route: the environment variables set for Setup (`WINEPREFIX`, ...), as an object; else `null` |
+| `sections` | the plan's text, by part: an object of lists of lines, as the text prints them without their indent and in the same order. The parts that can appear: `setup_choices`, `games_folder`, `if_created`, `desktop`, `prerequisites`, `portable`, `link_names`, `setup_folder`, `setup_prompts`, `scan`, `memory_limit`, `plan` (the native and extract plans), `detection` (it holds the `route:` line with the reasons), `preflight`. A part with nothing to say is left out |
+| `stops` | why a real run would stop now (the text's "a real run would stop now: ..." lines, without that start); empty when nothing stops it |
+| `notes` | the other lines: "DRY RUN: ...", options that do not apply to the route, the reminders at the end |
+
+**`gitfurl.doctor/1`** (`doctor --json`)
+
+| Key | Meaning |
+|---|---|
+| `schema` | `"gitfurl.doctor/1"` |
+| `platform`, `machine` | as the text's `platform:` and `machine:` lines |
+| `tools` | each probed program (`wine`, `bwrap`, `umu-run`, `innoextract`, `clamscan`, `xdotool`, `tkinter`): an object with `path`, `version` and `problem` (`null` when it worked) |
+| `clamscan` | when clamscan was found: `engine` and `database` (the database lines); else `null` |
+| `native_decoders` | as the `native decoders:` line |
+| `memory_limit` | as the `memory limit:` line |
+| `games_folder` | as the `games folder:` line |
+| `portable` | the portable mode lines (empty when it is off) |
+| `package_previews` | on Debian and Ubuntu, the preview commands: a list of `purpose` and `command` |
+| `notes` | `"Nothing was installed or changed."` |
+
+**`gitfurl.prefixes/1`** (`prefix list --json`)
+
+| Key | Meaning |
+|---|---|
+| `schema` | `"gitfurl.prefixes/1"` |
+| `prefix_root` | the games folder in use |
+| `games_folder` | as the `games folder:` line (with how it was chosen, its file system and free space) |
+| `prefixes` | the prefix names, sorted |
+| `notes` | the note about prefixes left in the old folder, if any |
+
+For example, `gitfurl cli install setup.exe --dry-run --json | jq -r .route` prints the route.
 
 ## Recipes
 
