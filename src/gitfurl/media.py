@@ -61,6 +61,7 @@ class DiscImage:
     path: Path
     filesystem: str  # "udf" or "iso9660"
     identity: tuple[int, int, int, int]  # device, inode, size, mtime: the file that was read
+    given: Path | None = None  # the path as the user gave it (absolute; links not resolved)
 
     def describe(self) -> list[str]:
         return [
@@ -107,7 +108,7 @@ def probe(path_str: str | Path) -> DiscImage | None:
         filesystem = "iso9660"
     else:
         return None
-    return DiscImage(path.resolve(), filesystem, _identity(st))
+    return DiscImage(path.resolve(), filesystem, _identity(st), Path(os.path.abspath(path)))
 
 
 def _udisks(args: list[str], pass_fds: tuple[int, ...] = ()) -> str:

@@ -255,6 +255,61 @@ class Refusals(Base):
         unlink.assert_not_called()
         self.assertTrue(self.iso.exists())
 
+    def test_a_group_or_world_writable_folder(self):
+        for mode in (0o775, 0o757, 0o1777):  # the sticky bit does not help
+            self.folder.chmod(mode)
+            self.assertKept(self.finish(), "its folder can be changed by other users")
+            self.assertTrue(self.iso.exists())
+        self.folder.chmod(0o755)
+        self.assertTrue(self.finish().deleted)
+
+    def test_an_error_from_place_problem_keeps_it(self):
+        with mock.patch.object(discdelete, "place_problem",
+                               side_effect=OSError(13, "Permission denied")):
+            self.assertKept(self.finish(), "its place could not be checked")
+        self.assertTrue(self.iso.exists())
+
+    def test_an_error_from_protected_roots_keeps_it(self):
+        with mock.patch("gitfurl.gamesfolder.protected_roots", side_effect=ValueError("bad")):
+            self.assertKept(self.finish(), "its place could not be checked (bad)")
+        self.assertTrue(self.iso.exists())
+
+    def test_an_error_from_open_folder_keeps_it(self):
+        with mock.patch.object(discdelete, "open_folder", side_effect=OSError(5, "I/O error")):
+            self.assertKept(self.finish(), "its folder could not be opened")
+        self.assertTrue(self.iso.exists())
+
+    def test_ctrl_c_at_the_question_keeps_it(self):
+        def interrupt():
+            raise KeyboardInterrupt
+
+        self.assertKept(self.finish(answer=interrupt), "you chose to keep it")
+        self.assertTrue(self.iso.exists())
+
+    def test_an_error_at_the_question_keeps_it(self):
+        def boom():
+            raise RuntimeError("no display")
+
+        self.assertKept(self.finish(answer=boom), "the question could not be asked")
+        self.assertTrue(self.iso.exists())
+
+    def test_a_linked_folder_in_the_given_path(self):
+        (self.base / "via").symlink_to(self.folder)
+        img = media.probe(self.base / "via" / "disc.iso")
+        self.assertEqual(img.path, self.iso)  # the probe resolves it
+        self.assertTrue(discdelete.through_link(img))
+        self.assertEqual(discdelete.plan_line(img), discdelete.LINK_LINE)
+        self.assertEqual(discdelete.plan_line(img, dry_run=True), discdelete.LINK_LINE)
+        out = self.finish(img=img)
+        self.assertKept(out, discdelete.LINK_REASON)
+        self.assertEqual(self.order, [])  # not detached here, not asked
+        self.assertTrue(self.iso.exists() and (self.base / "via").is_symlink())
+
+    def test_a_path_given_directly_is_not_a_link(self):
+        self.assertFalse(discdelete.through_link(self.img))
+        self.assertFalse(discdelete.through_link(
+            media.DiscImage(self.iso, "udf", self.img.identity)))  # nothing recorded
+
     def test_keep_is_the_answer_unless_yes(self):
         self.assertKept(self.finish(answer=False), "you chose to keep it")
         self.assertTrue(self.iso.exists())
@@ -313,6 +368,8 @@ def terminal(answers):
             got = next(it)
         except StopIteration:
             raise EOFError from None
+        if isinstance(got, type) and issubclass(got, BaseException):
+            raise got
         print(got)
         return got
 
@@ -391,6 +448,61 @@ class Cli(Base):
         self.assertEqual(code, 0)
         self.assertFalse(self.iso.exists())
         self.assertIn("Deleted disc.iso", out)
+
+    def test_ctrl_c_at_the_question_keeps_it_and_the_status(self):
+        code, out, err = self.install("--delete-image",
+                                      answers=["yes", "yes", KeyboardInterrupt])
+        self.assertEqual(code, 0, out + err)
+        self.assertTrue(self.iso.exists())
+        self.assertIn(f"disc image: {self.iso}\n", out)  # the full path before the question
+        self.assertIn("Kept disc.iso: you chose to keep it", out)
+        log, timeline = self.logs()
+        self.assertIn("Kept disc.iso: you chose to keep it", timeline)
+        self.assertIn("Installer exited with status 0", timeline)  # the end row
+        self.assertIn("Kept disc.iso", log)
+
+    def test_an_error_in_the_step_still_ends_the_timeline(self):
+        with mock.patch.object(discdelete, "finish", side_effect=RuntimeError("boom")):
+            code, out, _ = self.install("--yes", "--delete-image")
+        self.assertEqual(code, 0)
+        self.assertTrue(self.iso.exists())
+        self.assertIn("Kept disc.iso: an error (boom)", out)
+        _log, timeline = self.logs()
+        self.assertIn("Installer exited with status 0", timeline)
+
+    def test_a_link_to_the_image_is_not_deleted(self):
+        link = self.base / "link.iso"
+        link.symlink_to(self.iso)
+        with FakeUdisks(self.iso, self.mnt) as fake:
+            code, _, err = run_cli("install", str(link), "--prefix", "p1", "--yes",
+                                   "--delete-image")
+        self.assertEqual(code, 1)
+        self.assertIn(discdelete.LINK_REASON, err)
+        self.assertEqual(fake.calls, [])
+        self.assertTrue(self.iso.exists() and link.is_symlink())
+
+    def test_a_linked_folder_in_the_given_path_keeps_it(self):
+        via = self.base / "via"
+        via.symlink_to(self.folder)
+        def fake_run(argv, **kw):
+            return subprocess.CompletedProcess(argv, 0)
+
+        run = mock.Mock(side_effect=fake_run)
+        with FakeUdisks(self.iso, self.mnt), \
+                mock.patch("shutil.which", return_value="/x/wine"), \
+                mock.patch("subprocess.run", run), \
+                mock.patch("gitfurl.prefixes.run_in_group", run), \
+                mock.patch("gitfurl.runner._run_in_group", run), \
+                mock.patch("gitfurl.runner.RunControl.started", new_callable=mock.PropertyMock,
+                           return_value=True):
+            code, out, err = run_cli("install", str(via / "disc.iso"), "--prefix", "p1",
+                                     "--no-memory-limit", "--yes", "--delete-image")
+        self.assertEqual(code, 0, out + err)
+        self.assertIn(discdelete.LINK_LINE, out)
+        self.assertNotIn("delete disc.iso (", out)
+        self.assertNotIn("It cannot be undone", out)  # not asked
+        self.assertIn(f"Kept disc.iso: {discdelete.LINK_REASON}", out)
+        self.assertTrue(self.iso.exists() and via.is_symlink())
 
     def test_a_failed_install_keeps_it_and_its_status(self):
         code, out, _ = self.install("--yes", "--delete-image", status=1)

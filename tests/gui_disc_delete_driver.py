@@ -9,7 +9,7 @@ udisksctl/findmnt (tests/test_media.FakeUdisks) and run_tracked (a fake run that
 status the scenario sets; no process is started, no Wine is used).
 
 The checkbox is hidden without a disc, shown (off) once a disc is attached, and back to off
-and hidden for another installer. A failed run asks nothing and keeps the image (the disc
+and hidden for another installer; it is not shown for an image chosen through a linked folder. A failed run asks nothing and keeps the image (the disc
 stays attached). A successful run detaches the disc, then asks; Keep (the default answer)
 keeps the image, Delete deletes it. The plan's approval names the image; the result line,
 the timeline and the log say what happened.
@@ -81,6 +81,19 @@ def main() -> int:
             button(root, "Browse...")._click(None)
             root.update()
             assert not var.get() and not box.winfo_manager()
+            assert not fake.mounted
+
+            # Chosen through a linked folder: attached, but deleting it is not offered.
+            via = image.parent.parent / "via"
+            via.symlink_to(image.parent)
+            chosen["path"] = str(via / image.name)
+            answers["Attach the disc image?"] = [True]
+            button(root, "Browse...")._click(None)
+            root.update()
+            assert fake.mounted and not box.winfo_manager(), "offered for a link"
+            chosen["path"] = other
+            button(root, "Browse...")._click(None)
+            root.update()
             assert not fake.mounted
 
             # A failed run: nothing is asked, the image is kept and the disc stays attached.

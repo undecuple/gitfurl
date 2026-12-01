@@ -9,7 +9,9 @@ The order of operations (finish() follows it; tests/test_discdelete.py pins it):
 
 1. Success. The Wine route exited with status 0 and nobody stopped it, or the native route
    finished with every file's CRC-32 matching (none kept against a mismatch) and nothing
-   stopped. Anything else keeps the image and says why.
+   stopped. Anything else keeps the image and says why. An image the user chose through a
+   link (a linked file or folder in the path as given, DiscImage.given) is kept here too:
+   deleting it is never offered or asked.
 2. Clean detach. AttachedDisc.detach() returned without an error and the disc is no longer
    recorded as attached (unmounted, and the loop device removed or freed). A failed or partial
    detach keeps the image.
@@ -21,17 +23,19 @@ The order of operations (finish() follows it; tests/test_discdelete.py pins it):
    dir_fd (O_RDONLY|O_NOFOLLOW|O_NONBLOCK) and fstat'ed: that identity must match too. The
    folder and the file must be the user's. The image may not be, or be inside, a protected
    root (the games folder in use, the default and the saved one, the logs folder) or a Wine
-   prefix. A system without dir_fd or follow_symlinks=False support is refused; there is no
-   fallback to a path call.
+   prefix, and its folder may not be group- or world-writable (the sticky bit does not
+   help: others could still add names). A system without dir_fd or follow_symlinks=False
+   support is refused; there is no fallback to a path call.
 4. Confirmation. A last question, "Delete <name> (N GB)? It cannot be undone.", with Keep as
    the default. The caller decides how it is asked (a typed "yes", or a dialog whose default
-   button is Cancel); the switch alone is never enough.
+   button is Cancel); the switch alone is never enough. Ctrl-C at the question keeps it.
 5. Unlink. The identity check of step 3 is made again on the same folder fd and name, and
    os.unlink(name, dir_fd=fd) follows it at once. The fd is closed afterwards.
 
 The outcome, "Deleted <name>" or "Kept <name>: <reason>", goes to the timeline, the log and the
 result. A refused or failed delete is only a message: it never changes the install's result
-or exit status.
+or exit status. An unexpected error while checking the place, opening the folder or asking
+keeps the image with the reason.
 """
 from __future__ import annotations
 
@@ -76,8 +80,24 @@ def _size(image) -> str:
     return size_text(image.identity[2])
 
 
+LINK_REASON = "you chose a link to it; gitfurl deletes only a file chosen directly"
+LINK_LINE = "after a successful install: the image will be kept (it was chosen through a link)"
+
+
+def through_link(image) -> bool:
+    """Whether the path the user gave reached the image through a link (the file itself or a
+    folder on the way): the probe's resolved path differs from the path as given. Such an
+    image is never deleted, nor is deleting it offered."""
+    given = getattr(image, "given", None)
+    if given is None:
+        return False
+    return os.path.normpath(os.path.abspath(given)) != os.path.normpath(str(image.path))
+
+
 def plan_line(image, dry_run: bool = False) -> str:
     """The plan's and the approval's line."""
+    if through_link(image):
+        return LINK_LINE
     if dry_run:
         return (f"would delete {shown_name(image)} ({_size(image)}) after a successful install "
                 "(dry run: nothing is deleted)")
@@ -176,8 +196,11 @@ def check_identity(dir_fd: int, name: str, image, uid: int) -> None:
         raise Refused("the image has other names (hard links); gitfurl does not delete it")
     if st.st_uid != uid:
         raise Refused("the file is not yours")
-    if os.fstat(dir_fd).st_uid != uid:
+    folder = os.fstat(dir_fd)
+    if folder.st_uid != uid:
         raise Refused("its folder is not yours")
+    if folder.st_mode & 0o022:  # group- or world-writable: others could add or swap names
+        raise Refused("its folder can be changed by other users")
     try:
         fd = os.open(name, FILE_FLAGS, dir_fd=dir_fd)
     except OSError as exc:
@@ -202,6 +225,8 @@ def finish(image, disc, *, success: bool, why_not: str = "", confirm, prefixes=(
     # 1. success
     if not success:
         return kept(why_not or "the install did not succeed")
+    if through_link(image):  # never offered: nothing is detached or asked for it here
+        return kept(LINK_REASON)
     # 2. clean detach
     try:
         disc.detach()
@@ -212,7 +237,10 @@ def finish(image, disc, *, success: bool, why_not: str = "", confirm, prefixes=(
     # 3. identity
     if not supported():
         return kept("this system cannot check the file safely before deleting it")
-    problem = place_problem(image, prefixes, env)
+    try:
+        problem = place_problem(image, prefixes, env)
+    except Exception as exc:  # noqa: BLE001 - an unknown place is never deleted
+        return kept(f"its place could not be checked ({exc})")
     if problem:
         return kept(problem)
     uid = os.getuid() if uid is None else uid
@@ -221,13 +249,21 @@ def finish(image, disc, *, success: bool, why_not: str = "", confirm, prefixes=(
         dir_fd = open_folder(path.parent)
     except Refused as exc:
         return kept(str(exc))
+    except Exception as exc:  # noqa: BLE001
+        return kept(f"its folder could not be opened ({exc})")
     try:
         try:
             check_identity(dir_fd, path.name, image, uid)
         except Refused as exc:
             return kept(str(exc))
-        # 4. confirmation (Keep is the default)
-        if not confirm(question(image)):
+        # 4. confirmation (Keep is the default; Ctrl-C at the question keeps it too)
+        try:
+            yes = confirm(question(image))
+        except KeyboardInterrupt:
+            yes = False
+        except Exception as exc:  # noqa: BLE001
+            return kept(f"the question could not be asked ({exc})")
+        if not yes:
             return kept("you chose to keep it")
         # 5. unlink, right after the same check on the same fd and name
         try:

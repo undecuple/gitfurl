@@ -1206,7 +1206,8 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         if now != delete_for["installer"]:
             delete_for["installer"] = now
             delete_image_var.set(False)  # another installer: back to off
-        if on_selected_disc():
+        if on_selected_disc() and not discdelete.through_link(disc["attached"].image):
+            # Not offered for an image chosen through a link: it is never deleted.
             if not delete_image_box.winfo_manager():
                 delete_image_box.pack(fill="x", pady=(6, 0))
         elif delete_image_box.winfo_manager():
@@ -1216,7 +1217,10 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
 
     def delete_image_wanted():
         """The attached disc whose image the user asked to delete after this run, or None."""
-        return disc["attached"] if delete_image_var.get() and on_selected_disc() else None
+        if not (delete_image_var.get() and on_selected_disc()):
+            return None
+        attached = disc["attached"]
+        return None if discdelete.through_link(attached.image) else attached
 
     def delete_image_refused(attached, prefix) -> bool:
         """Before the approval: an image in a place gitfurl protects is refused (a message)."""
@@ -1249,6 +1253,9 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             outcome = discdelete.finish(attached.image, attached, success=success, why_not=why,
                                         confirm=delete_image_confirm(attached),
                                         prefixes=[prefix] if prefix is not None else ())
+        except Exception as exc:  # noqa: BLE001 - a message, never a failed run
+            outcome = discdelete.Outcome(False, discdelete.shown_name(attached.image),
+                                         f"an error ({exc})")
         finally:
             pending["disc_hold"] = False
         if attached.device is None and disc["attached"] is attached:  # detached: not in use
