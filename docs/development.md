@@ -60,7 +60,7 @@ When an archive you own is not recognised, this prints a short report about its 
 - A matching descriptor CRC says nothing about the blocks, the directory or the files. The normal reader still looks only in the last 4096 bytes and does not accept earlier descriptors.
 
 ## CI
-`.github/workflows/ci.yml` runs on pushes to `main` and on pull requests. Actions are pinned by full commit SHA, Python tools by exact version (`pytest==8.3.5`, `ruff==0.11.13`, `PySide6_Essentials==6.12.0`), Rust by toolchain version, and downloaded binaries by SHA-256.
+`.github/workflows/ci.yml` runs on pushes to `main` and on pull requests. Actions are pinned by full commit SHA, Python tools by exact version (`pytest==9.0.3`, `ruff==0.11.13`, `PySide6_Essentials==6.12.0`), Rust by toolchain version, and downloaded binaries by SHA-256.
 
 The `qt` job runs every `tests/test_qt_*.py` with PySide6 installed (only the `PySide6_Essentials` wheel, which has every module the window uses), on Python 3.11 and 3.12, with `QT_QPA_PLATFORM=offscreen`; no Qt test needs an X server. Those tests skip without PySide6, so the job imports PySide6 first and fails if pytest reports any skipped test. Locally: `nix develop .#qt -c env PYTHONPATH=src python -m pytest -q tests/test_qt_*.py`.
 

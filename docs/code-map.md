@@ -267,7 +267,7 @@ flowchart LR
       c1["tracked-file check: no installers, archives, keys, files over 1 MiB"]
       c2["shellcheck: tools/sandbox.sh, tools/build_codecs.sh, docker/entrypoint.sh, .githooks/pre-commit"]
       c3["ruff==0.11.13 check ."]
-      c4["PYTHONPATH=src pytest==8.3.5 -q (xvfb for the window tests)"]
+      c4["PYTHONPATH=src pytest==9.0.3 -q (xvfb for the window tests)"]
     end
     subgraph nat["native job (Python 3.11, Rust 1.99.1)"]
       n1["cargo fmt --check, clippy (with and without the python feature), cargo test"]
@@ -362,7 +362,7 @@ Test-only helpers (not tests themselves):
 | `tests/gui_native_driver.py` | the window's native route inside `gui.main()` |
 | `tests/gui_delete_driver.py` | the library's "Delete..." inside `gui.main()` |
 
-Local check with the pinned versions: `ruff==0.11.13 check src tests` and `PYTHONPATH=src pytest==8.3.5 -q tests` on Python 3.11 (see [development.md](development.md)). Manual runs with real or synthetic installers go through `tools/sandbox.sh` only; they are recorded in [testing.md](testing.md).
+Local check with the pinned versions: `ruff==0.11.13 check src tests` and `PYTHONPATH=src pytest==9.0.3 -q tests` on Python 3.11 (see [development.md](development.md)). Manual runs with real or synthetic installers go through `tools/sandbox.sh` only; they are recorded in [testing.md](testing.md).
 
 ## What this map does not show
 
