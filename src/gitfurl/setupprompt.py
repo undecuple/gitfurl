@@ -38,7 +38,7 @@ leave the box alone. `prompt.gone` (a threading.Event) is set when the box is an
 other way (in Setup's own window) or the run ends; a hook that waits should then stop
 waiting (and close its dialog) and return None. The hook must not touch toolkit objects
 from its own thread: it hands the question to its toolkit's thread and waits for the reply
-(TkPromptBridge in gui.py does that with a queue).
+(planview.PromptBridge does that with a queue, for both windows).
 """
 
 from __future__ import annotations

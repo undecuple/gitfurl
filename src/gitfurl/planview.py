@@ -1,0 +1,737 @@
+"""The plan helpers both windows use: the route, the plan and approval texts, the end text,
+the option titles and Open folder. No toolkit here; nothing is started except Open folder's
+xdg-open, and only when it is called."""
+
+from __future__ import annotations
+
+import os
+import queue
+import re
+import shutil
+import stat
+from dataclasses import dataclass, replace
+from pathlib import Path
+
+from gitfurl import gamesfolder
+from gitfurl import scan as scanmod
+from gitfurl.detect import clean as describe_clean
+from gitfurl.detect import describe as describe_detection
+from gitfurl.detect import detect
+from gitfurl.gamesfolder import plan_lines
+from gitfurl.memlimit import availability as memory_availability
+from gitfurl.memlimit import describe as describe_memory
+from gitfurl.namelinks import plan_staging, propose_for, staged_plan
+from gitfurl.prefixes import MENU_LINE, wineboot_line
+from gitfurl.runner import build_plan, validate_installer
+
+
+LOG_VIEW_BYTES = 512 << 10
+
+WARNING = (
+    "A Wine prefix is not a sandbox: the installer can reach files your user can reach.\n"
+    "Only run installers you are authorised to use and have chosen to trust."
+)
+
+
+def read_log_tail(path: Path) -> str:
+    """Read a bounded window of a private run log and clean it for display."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    try:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                or info.st_mode & 0o077 or info.st_nlink != 1):
+            raise OSError("expected a private regular file")
+        start = max(0, info.st_size - LOG_VIEW_BYTES)
+        data = os.pread(fd, LOG_VIEW_BYTES, start)
+    finally:
+        os.close(fd)
+    text = data.decode("utf-8", errors="replace").rstrip("\n")
+    body = "\n".join(describe_clean(line.removesuffix("\r"), 2000) for line in text.split("\n"))
+    return f"(the first {start} bytes are not shown)\n{body}" if start else body
+
+
+MEMORY_TITLE = "Limit memory (reduces the chance of running out)"
+MEMORY_NOTE = ("On by default. Slows, then stops, a run that uses too much memory; the plan "
+               "shows the limits.")
+
+
+UNATTENDED_TITLE = "Install without the installer's windows (Inno Setup only)"
+UNATTENDED_NOTE = "Inno Setup only: Setup runs without its windows and takes the answers chosen here."
+
+
+def unattended_for(installer, prefix: str, enabled: bool, now=None, choices=None):
+    """The UnattendedPlan for the window, or None when off. Reads the installer's headers
+    only. Raises ValueError when the installer is not Inno Setup. `choices` (a
+    setup_choices.Picked) adds Inno's switches for the answers in the Setup's choices card."""
+    return setup_plans_for(installer, prefix, enabled, now, choices)[0]
+
+
+def setup_plans_for(installer, prefix: str, unattended: bool, now=None, choices=None,
+                    dest: str = ""):
+    """(UnattendedPlan or None, WizardFolder or None, `choices` with the chosen folder) for a
+    Setup run from the window: the unattended switch, the Install folder row's text `dest`
+    (empty or C:\\Games\\<prefix>: the route's default) and the Setup's choices card, as
+    unattended.setup_folder_plans builds them for the command line. Reads the installer's
+    headers only. Raises ValueError."""
+    from gitfurl.unattended import dest_from_window, folder_of, setup_folder_plans
+
+    plans = setup_folder_plans(prefix, detect(installer), unattended=unattended,
+                               dest=dest_from_window(dest, prefix), now=now, choices=choices)
+    target, chosen = folder_of(*plans)
+    if choices is not None and chosen:
+        choices = replace(choices, folder=target)
+    return (*plans, choices)
+
+
+def memory_limit_problem(enabled: bool, avail=None, meminfo: str = "/proc/meminfo") -> str | None:
+    """Why Run must stay off for the memory limit, or None. Reads files only."""
+    if not enabled:
+        return None
+    _lines, problem = describe_memory(True, avail if avail is not None else memory_availability(),
+                                      meminfo)
+    if problem is None:
+        return None
+    return f"{problem}. Turn off '{MEMORY_TITLE}' to run without it."
+
+
+LINK_NAMES_TITLE = "Link the archives under the names the setup expects"
+LINK_NAMES_NOTE = ("Off by default. When the setup expects archives that are missing and the "
+                   "folder holds one matching numbered series under another name, Setup runs "
+                   "from a folder of links that gitfurl makes and deletes; your files are not "
+                   "renamed.")
+
+
+def window_links(installer, prefix: str, enabled: bool, portable: bool = False, now=None):
+    """(namelinks.Staging or None, plan lines, LinkProposal or None) for the window's link
+    switch. Reads the setup data and the folder's names only. Raises ValueError when the
+    links cannot be used."""
+    if not enabled:
+        return None, [], None
+    links = propose_for(Path(installer))
+    if not links.ok:
+        return None, [*links.lines(), "  Setup runs from the installer's own folder"], links
+    if portable:
+        raise ValueError(f"'{LINK_NAMES_TITLE}' cannot be combined with the portable install: "
+                         "the sandbox does not see the staging folder. Turn one of them off")
+    staging = plan_staging(Path(installer), links, prefix, now=now)
+    return staging, staging.describe(), links
+
+
+def describe_plan(installer: str, prefix: str, runtime: str = "wine",
+                  proton_path: str | None = None, portable: bool = False,
+                  scan: bool = False, memory_limit: bool = False, unattended: bool = False,
+                  now=None, wine_addons: bool = False,
+                  link_names: bool = False, choices=None,
+                  dest: str = "") -> tuple[str, str | None]:
+    """Return (preview text, error). No side effects: the scan is described, never run; the
+    memory limit lines read files only; with link_names the staging folder and its links are
+    described, never made. `choices`: the Setup's choices card (a setup_choices.Picked).
+    `dest`: the Install folder row (passed to Setup with /DIR=; see setup_plans_for); a
+    chosen folder that exists already is the error."""
+    if not installer.strip():
+        return "", "Choose an installer file."
+    if not prefix.strip():
+        return "", "Choose or create a prefix."
+    try:
+        scan_plan = scanmod.build_scan_plan(validate_installer(installer.strip()),
+                                            scanmod.find_clamscan()) if scan else None
+        unattended_plan, wizard, choices = setup_plans_for(
+            validate_installer(installer.strip()), prefix.strip(), unattended, now, choices,
+            dest)
+        plan = build_plan(validate_installer(installer.strip()), prefix.strip(),
+                          runtime=runtime, proton_path=proton_path, portable=portable,
+                          scan=scan_plan, memory_limit=memory_limit,
+                          unattended=unattended_plan, wizard_folder=wizard,
+                          wine_addons=wine_addons)
+        portable_lines = []
+        if portable:
+            from gitfurl.portable import check_portable_supported, describe_portable, find_bwrap
+
+            bwrap, penv = find_bwrap(), dict(os.environ)
+            installer_path = validate_installer(installer.strip())
+            wine = shutil.which("wine") or "wine"
+            wrapped = replace(plan, argv=[wine, *plan.argv[1:]])
+            check_portable_supported(wrapped, bwrap, penv, installer_path)
+            portable_lines = describe_portable(wrapped, bwrap, installer_path, penv,
+                                               full_argv=True)
+        staging, link_lines, _links = window_links(validate_installer(installer.strip()),
+                                                   prefix.strip(), link_names, portable, now)
+        if staging is not None:
+            plan = staged_plan(plan, staging)
+    except ValueError as exc:
+        return "", str(exc)
+    folder_stop = setup_folder_stop(plan)
+    if folder_stop:
+        return "", folder_stop
+    text = (
+        f"command:     {plan.preview()}\n"
+        f"prefix:      {plan.prefix}\n"
+        + "".join(f"             {ln}\n" for ln in plan_lines(plan.prefix))
+        + f"working dir: {plan.cwd}\n"
+        + "".join(f"env:         {k}={v}\n" for k, v in plan.env_overrides.items())
+        + f"desktop:     {MENU_LINE} (wineboot and Setup)\n"
+    )
+    boot = boot_line(plan.runtime, wine_addons) if not plan.prefix.is_dir() else None
+    if boot:
+        text += f"if created:  {boot}\n"
+    if portable_lines:
+        text += "\n".join(portable_lines) + "\n"
+    if link_lines:
+        text += "\n".join(link_lines) + "\n"
+    if plan.unattended is not None:
+        text += "\n".join(plan.unattended.describe(plan.prefix)) + "\n"
+    if plan.wizard_folder is not None:
+        text += "\n".join(plan.wizard_folder.describe(plan.prefix)) + "\n"
+    if choices is not None:
+        text += "\n".join(choices.lines()) + "\n"
+    if scan_plan is not None:
+        text += "\n".join(scanmod.describe_scan_plan(scan_plan)) + "\n"
+    text += "\n".join(describe_memory(memory_limit, memory_availability() if memory_limit
+                                      else None)[0])
+    return text.rstrip(), None
+
+
+def setup_folder_stop(plan) -> str | None:
+    """Why the chosen install folder cannot be passed to Setup now (it exists already), in the
+    window's words, or None. Reads lstat and folder listings only."""
+    from gitfurl.unattended import folder_of, setup_folder_problem
+
+    target, chosen = folder_of(plan.unattended, plan.wizard_folder)
+    problem = setup_folder_problem(plan.prefix, target, chosen) if target else None
+    return f"{problem[0].upper()}{problem[1:]}." if problem else None
+
+
+WINE_ADDONS_TITLE = "Let Wine offer Mono and Gecko when it creates a prefix"
+WINE_ADDONS_NOTE = ("Off by default: a prefix gitfurl creates with Wine gets no Mono (.NET) or "
+                    "Gecko (Internet Explorer parts), so creating it needs no answer and Wine "
+                    "downloads nothing. Most installers need neither. Turn this on to have Wine "
+                    "show its install dialogs (answering Install downloads them). Not used for "
+                    "Proton or the native route.")
+
+
+def boot_line(runtime: str, addons: bool) -> str | None:
+    """The window's line on how a new prefix is booted (wineboot_line in its words)."""
+    return wineboot_line(runtime, addons, option=f"'{WINE_ADDONS_TITLE}'")
+
+
+BAD_INDEX_CRC_TITLE = "Read archives with a bad index or footer CRC (native route)"
+BAD_INDEX_CRC_NOTE = ("Off by default, for this installer only. Warns before reading; each file's "
+                      "own CRC is still checked, and a file that fails is not kept unless the "
+                      "next switch is on.")
+KEEP_BAD_CRC_TITLE = "Keep files whose CRC-32 does not match (native route)"
+KEEP_BAD_CRC_NOTE = ("Off by default, for this installer only. A file whose CRC-32 does not match "
+                     "the archive is kept and listed instead of removed. gitfurl cannot tell a "
+                     "damaged file from an archive with wrong checksums: only for an installer "
+                     "you trust. Sizes must still match; nothing is overwritten.")
+
+
+SETUP_INSTEAD_TITLE = "Run Setup instead (Wine/Proton route)"
+SETUP_INSTEAD_NOTE = ("Off by default: when the installer's payload is FreeArc archives gitfurl "
+                      "can read, gitfurl unpacks them itself and Setup is not run (the plan says "
+                      "what is skipped). Turn this on to have Setup run and do all of its own "
+                      "steps.")
+
+
+# The native plan's text names command-line options; the window names its own switches.
+WINDOW_WORDS = (
+    ("run it with: gitfurl cli install <file> --prefix ",
+     "choose that file as the installer here, with the prefix "),
+    ("to unpack them anyway, use --route native",
+     "to unpack them anyway, run 'gitfurl cli install --route native' (the window does not "
+     "offer this)"),
+    ("--route wine", f"the '{SETUP_INSTEAD_TITLE}' switch"),
+    ("--no-memory-limit", f"turning off '{MEMORY_TITLE}'"),
+    ("use --accept-bad-index-crc to read it anyway",
+     f"turn on '{BAD_INDEX_CRC_TITLE}' in Options to read it anyway"),
+    ("run it again with --keep-bad-file-crc",
+     f"run it again with '{KEEP_BAD_CRC_TITLE}' turned on in Options"),
+    ("--keep-bad-file-crc", f"the '{KEEP_BAD_CRC_TITLE}' switch"),
+    ("Create it first with 'gitfurl cli prefix create ", "Create it first (Create now) for '"),
+    ("to have gitfurl unpack the archives itself instead, use --route native (these options "
+     "then do not apply)", "to have gitfurl unpack the archives itself instead, turn those "
+     "options off"),
+)
+
+
+def window_words(text: str) -> str:
+    for cli_text, window_text in WINDOW_WORDS:
+        text = text.replace(cli_text, window_text)
+    return text
+
+
+def window_setup_options(portable: bool, unattended: bool, runtime: str,
+                         show_changes: bool) -> list[str]:
+    """The window's options that only a Setup run uses (as the command line's --portable,
+    --unattended, --runtime proton and --show-changes): any of them makes the route Wine."""
+    return [label for on, label in (
+        (portable, "portable install"), (unattended, UNATTENDED_TITLE.lower()),
+        (runtime == "proton", "the Proton runtime"),
+        (show_changes, "showing what the installer changed")) if on]
+
+
+def window_route(installer, prefix: str, *, setup_instead: bool = False,
+                 setup_options=(), env=None, link_names: bool = False,
+                 accept_bad_index_crc: bool = False, keep_bad_file_crc: bool = False):
+    """(detection, RouteChoice or None, error text or None). Reads headers and archive
+    indexes only. The route is chosen as the command line's automatic choice; the 'Run Setup
+    instead' switch asks for the Wine/Proton route; link_names is the link switch (as
+    --link-names)."""
+    from gitfurl.route import choose_route
+
+    det = detect(installer)
+    links = propose_for(Path(installer)) if link_names else None
+    try:
+        choice = choose_route(installer, prefix, det, "wine" if setup_instead else "auto", env,
+                              setup_options=list(setup_options), links=links,
+                              accept_bad_index_crc=accept_bad_index_crc,
+                              keep_bad_file_crc=keep_bad_file_crc)
+    except ValueError as exc:
+        return det, None, str(exc)
+    return det, choice, None
+
+
+def window_route_text(installer, prefix: str, env=None, *, setup_instead: bool = False,
+                      setup_options=(), link_names: bool = False,
+                      accept_bad_index_crc: bool = False,
+                      keep_bad_file_crc: bool = False) -> str:
+    """The detection text with the route line the window will take."""
+    det, choice, error = window_route(installer, prefix, setup_instead=setup_instead,
+                                      setup_options=setup_options, env=env,
+                                      link_names=link_names,
+                                      accept_bad_index_crc=accept_bad_index_crc,
+                                      keep_bad_file_crc=keep_bad_file_crc)
+    if choice is None:
+        return describe_detection(det) + f"\nroute: not chosen ({error})."
+    return window_words(describe_detection(det, choice))
+
+
+PREFIX_STOP_TEXT = ("Stop ends the prefix creation: its own process group (a polite stop, then a "
+                    "forced one after 5 seconds), then gitfurl asks this prefix's own Wine "
+                    "server to exit. The new "
+                    "folder is kept and marked incomplete, so gitfurl will not use it; delete "
+                    "it yourself before using that name again. Nothing else is deleted.")
+
+PREFIX_STOP_TEXT_PROTON = ("Stop ends the prefix creation: its own process group (a polite stop, "
+                           "then a forced one after 5 seconds). With Proton, Proton's own Wine "
+                           "server and the runtime's container may keep running; this is not "
+                           "guaranteed to end everything. The new folder is kept and marked "
+                           "incomplete, so gitfurl will not use it; delete it yourself before "
+                           "using that name again. Nothing else is deleted.")
+
+NATIVE_STOP_LINE = ("Stop ends the ClamAV scan, the prefix creation (its own process group, then "
+                    "this prefix's wineserver -k) or the unpack between files or 1 MiB chunks. "
+                    "Files already written are kept and nothing is deleted.")
+
+
+def native_stop_text(stop) -> str:
+    """One route.NativeStop in the window's words."""
+    return {
+        "no_prefix": lambda d: (f"The prefix does not exist: {d}. Create it first, or turn on "
+                                "'Create the prefix if it does not exist'."),
+        "no_wine": lambda d: "Wine is not on PATH; it is needed to create the prefix.",
+        "scope": lambda d: (f"The memory limit cannot be used to create the prefix: {d}. Turn "
+                            f"off '{MEMORY_TITLE}' to create it without the limit."),
+        "space": lambda d: window_words(d) + ".",
+        "memory": lambda d: (f"{d}. Turn off '{MEMORY_TITLE}' to unpack without this check "
+                             "(the unpack can then use all free memory)."),
+    }[stop.kind](stop.detail)
+
+
+NATIVE_ADDONS_LINE = ("The Mono and Gecko dialogs switch is not used here: the native route's "
+                      "wineboot always runs without those dialogs (the unpack needs neither).")
+
+
+def native_plan_text(plan, det, *, memory_lines=(), preflight: str = "",
+                     scan_db_lines=(), wine_addons: bool = False) -> str:
+    """The approval text for a native run: every step, what is skipped, then the checks.
+    wine_addons: the window's Mono and Gecko switch is on; the plan says it is not used."""
+    lines = [window_words(ln) for ln in plan.describe()]
+    if wine_addons:
+        lines.append(NATIVE_ADDONS_LINE)
+    lines += list(memory_lines)
+    lines += ["", window_words(describe_detection(det, plan.choice))]
+    if preflight:
+        lines += ["", "Checks before the run (read-only, advisory):", preflight]
+    if scan_db_lines:
+        lines += ["", *scan_db_lines]
+    lines += ["", NATIVE_STOP_LINE, "", "Only unpack installers you are authorised to use."]
+    return "\n".join(lines)
+
+
+def native_plan_for(installer, choice, *, create_ok: bool, memory_on: bool, wine=None,
+                    scan_plan=None, db_info=None, cleanup_text=None, avail=None,
+                    meminfo: str = "/proc/meminfo", setup_entries: bool = False, env=None,
+                    choices=None):
+    """(route.NativeInstallPlan, its stops, memory lines) for the window, built the way the
+    command line builds them. Reads files and free space only; starts nothing.
+    setup_entries: the setup's registry entries and shortcuts switch is on. choices: the
+    Setup's choices card (a setup_choices.Picked)."""
+    from gitfurl.route import NativeInstallPlan, native_stops
+
+    xplan = choice.extract
+    missing = not xplan.prefix.is_dir()
+    create = missing and create_ok
+    memory_lines, scope_problem = [], None
+    if create:
+        memory_lines, scope_problem = describe_memory(
+            memory_on, (avail if avail is not None else memory_availability()) if memory_on
+            else None, meminfo)
+        memory_lines = [f"for the prefix creation: {ln}" if i == 0 else ln
+                        for i, ln in enumerate(memory_lines)]
+    stops = native_stops(xplan, missing=missing, create_ok=create_ok,
+                         wine=wine if create else None, scope_problem=scope_problem,
+                         memory_check=memory_on, meminfo=meminfo)
+    scan_lines = scanmod.describe_scan_plan(scan_plan, db_info) if scan_plan is not None else []
+    if choices is not None and xplan.dest_chosen:
+        choices = replace(choices, folder=xplan.target)
+    entries = None
+    if setup_entries:
+        from gitfurl.setup_entries import plan_setup_entries
+
+        entries = plan_setup_entries(installer, xplan, env,
+                                     choice=choices.entry_choice() if choices else None)
+    plan = NativeInstallPlan(installer, xplan.prefix_name, xplan.prefix, choice, create,
+                             wine if create else None, scan_lines, cleanup_text, [],
+                             memory_check=memory_on, setup_entries=entries, choices=choices)
+    return plan, stops, memory_lines
+
+
+class NativeSample:
+    """A native unpack's progress for the window's bar and line (route.run_native numbers)."""
+
+    def __init__(self, done: int, total: int, elapsed: float):
+        self.done, self.total, self.elapsed = done, total, elapsed
+
+    @property
+    def percent(self) -> float:
+        return 100.0 * self.done / self.total if self.total else 100.0
+
+    def line(self) -> str:
+        from gitfurl.route import _rate_text
+
+        return _rate_text(self.done, self.total, self.elapsed)
+
+
+def native_cleanup_allowed(outcome, stopped: bool) -> bool:
+    """Cleanup only after a complete unpack (status 0) that nobody asked to stop. A Stop that
+    lands after the unpack has returned (during the listings) still skips the cleanup, since
+    the Stop dialog says nothing is deleted."""
+    return not stopped and outcome.result is not None and outcome.result.status == 0 \
+        and not kept_bad_crc(outcome)
+
+
+def kept_bad_crc(outcome) -> int:
+    """Files a native run kept although their CRC-32 does not match (the opt-in)."""
+    kept = getattr(getattr(outcome.result, "result", None), "crc_kept", None)
+    return len(kept) if isinstance(kept, list) else 0
+
+
+def native_end_text(outcome, cleanup_line: str | None, notes) -> tuple[str, str]:
+    """(end text, colour: "ok", "warn" or "error") for a route.NativeOutcome."""
+    notes = list(notes)
+    if len(notes) > 5:  # the first (the scan result, if any) and the latest four
+        notes = [notes[0], "...", *notes[-4:]]
+    tail = "".join(f"\n{n}" for n in notes)
+    res = outcome.result
+    if res is None:
+        head = "Stopped. " if outcome.status == 130 else "Not unpacked. "
+        return (head + window_words(outcome.message or "") + tail,
+                "warn" if outcome.status == 130 else "error")
+    if res.status == 0 and kept_bad_crc(outcome):
+        head, colour = ("Unpacked (Setup was not run), with files kept whose CRC-32 does not "
+                        "match."), "warn"
+        clean = ("\nCleanup skipped: files whose CRC-32 does not match were kept."
+                 if cleanup_line else "")
+    elif res.status == 0:
+        head, colour = "Unpacked (Setup was not run).", "ok"
+        clean = f"\n{cleanup_line}" if cleanup_line and cleanup_line != "skipped" else ""
+    elif res.status == 130:
+        head, colour = "Stopped. Files already written are kept; nothing was deleted.", "warn"
+        clean = "\nCleanup skipped." if cleanup_line else ""
+    else:
+        head, colour = "The unpack ended with an error.", "warn"
+        clean = "\nCleanup skipped: the unpack did not complete." if cleanup_line else ""
+    body = "\n".join(window_words(ln) for ln in res.lines)
+    logs = (f"\nEvent log: {res.events_path}" if res.events_path else "") + \
+        f"\nLocal log: {res.log_path} (may contain your user name and paths)"
+    return f"{head}\n{body}{clean}{tail}{logs}", colour
+
+
+def open_folder(path) -> str | None:
+    """Show a folder in the desktop's file manager: xdg-open with an argument list (no shell),
+    in its own session, never waited for or stopped. Returns why it was not opened, or None."""
+    import subprocess
+
+    folder = Path(path)
+    if folder.is_symlink() or not folder.is_dir():
+        return f"The folder is not there (any more): {folder}"
+    # Always absolute, so a folder name starting with '-' is never read as an option.
+    folder = Path(os.path.abspath(folder))
+    tool = shutil.which("xdg-open")
+    if tool is None:
+        return f"xdg-open was not found. The folder is: {folder}"
+    try:
+        subprocess.Popen([tool, str(folder)], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+    except OSError as exc:
+        return f"The folder could not be opened ({exc.strerror or exc}): {folder}"
+    return None
+
+
+RUNTIME_DOWNLOAD_NOTE = ("\n\nProton runs through umu-run. If its runtime is not already on this "
+                         "machine, umu-run downloads it on first use (a network download).")
+
+
+# Setup runs in the window get stall advice: a note when nothing has moved for this long.
+WINDOW_STALL_S = 120.0
+STALL_PLAN_LINE = ("If nothing moves for 2 minutes (no installer data read, almost no CPU use, "
+                   "no log growth), a note says so and, when the run's windows can be read "
+                   "(not in a portable run), lists them and names the one that opened most "
+                   "recently; it is advice only, nothing is stopped or answered on its own.")
+PROMPT_PLAN_LINE = ("If Setup shows one of its own message boxes (read from its log), gitfurl "
+                    "asks you in a small dialog and sends your answer to Setup's window "
+                    "(needs xdotool); nothing is answered without you.")
+
+
+DEST_TITLE = "Install folder"
+DEST_NOTE = "A new folder on drive C: for either route; default C:\\Games\\<prefix>, must not exist yet."
+DEST_NO_BROWSE = ("Browse is off: the prefix does not exist yet (it is created first). Type "
+                  "the Windows path instead (default C:\\Games\\<prefix>); it is checked again "
+                  "once the prefix exists.")
+DEST_WINE = ("Setup route, Inno Setup only: passed to Setup (its wizard shows it as the "
+             "default); left at C:\\Games\\<prefix>, the wizard keeps its own.")
+
+# ---- the games folder, in the windows' words (both windows) ----------------------------------
+
+GAMES_TITLE = "Games folder"
+GAMES_NOTE = ("Where gitfurl makes new prefixes. Choose a folder on another drive if you like; it "
+              "must use a Linux file system (not NTFS, FAT or exFAT). Nothing changes until you "
+              "press Save, and prefixes already made are not moved.")
+
+
+def games_folder_note(short=str) -> str:
+    """The note above the Library (and the Qt window's Build and History pages): a saved
+    games folder that cannot be used now, the folder chosen, and games left in the old folder.
+    Empty for the default folder. `short` shortens a path for display. Reads only."""
+    where = gamesfolder.current()
+    parts = []
+    if where.problem:
+        parts.append(f"The games folder saved in Settings ({short(where.saved)}) cannot "
+                     f"be used now: {where.problem}. New prefixes go to the default folder "
+                     f"{short(where.root)}.")
+    elif where.chosen:
+        parts.append(f"Games folder: {short(where.root)}.")
+    old = gamesfolder.old_note()
+    if old:
+        parts.append(old)
+    return " ".join(parts)
+
+
+def games_now_text(short=str) -> str:
+    """Settings' "Now: ..." line under the games folder row. Reads only."""
+    where = gamesfolder.current()
+    if where.problem:
+        return (f"Now: {short(where.root)} (the default; the saved folder "
+                f"{short(where.saved)} cannot be used now: {where.problem})")
+    how = {"default": "the default", "saved": "chosen here",
+           "run": "chosen for this run"}[where.source]
+    return f"Now: {short(where.root)} ({how})"
+
+
+def games_pending_text(pending, short=str) -> tuple[str, bool, bool]:
+    """(text, Save allowed, shown as a problem) for the games folder picked in Settings and not
+    saved yet: None (nothing picked), "default" or a gamesfolder.Check."""
+    if pending is None:
+        return "", False, False
+    if pending == "default":
+        return ("New prefixes will go to the default folder "
+                f"{short(gamesfolder.default_root())}. Nothing is moved. Press Save to use it.",
+                True, False)
+    lines = pending.lines()
+    if pending.ok:
+        lines.append("Nothing is moved: prefixes already made stay where they are. "
+                     "Press Save to use this folder.")
+    return "\n".join(lines), pending.ok, not pending.ok
+
+
+def games_saved_text(short=str) -> str:
+    """The message after the games folder was saved."""
+    return (f"Saved. New prefixes go to {short(gamesfolder.current().root)}. Prefixes already "
+            "made were not moved.")
+
+
+def games_blocked_text(nothing: str) -> str | None:
+    """Why the games folder stops an action that creates or changes something, ending with
+    `nothing` ("Nothing was run."), or None (gamesfolder.blocked)."""
+    stop = gamesfolder.blocked()
+    return f"{stop}\n\n{nothing}" if stop else None
+
+
+# ---- Setup's own message boxes (both windows; gitfurl.setupprompt) -------------------------
+
+def keeps_note(note: str) -> bool:
+    """Notes that stay on screen until the run ends (the progress line is overwritten every
+    few seconds): a crash or a stall, which may need the user to look at a window."""
+    return note.startswith(("crash:", "possibly stalled:", "Setup is waiting for an answer:"))
+
+
+class PromptRequest:
+    """A message box of Setup's for the window's thread: the box and where its answer goes."""
+
+    def __init__(self, prompt):
+        self.prompt = prompt
+        self.reply: queue.Queue = queue.Queue()
+
+
+class PromptBridge:
+    """A window's on_prompt hook (gitfurl.setupprompt). Called on the watcher's helper
+    thread: it hands the box to the window's thread through `put` (the Tk window's update
+    queue, which its poll() reads, or a Qt signal) and waits for the answer from the
+    dialog, or until the box goes away (answered in Setup's own window, or the run ended).
+    Never touches the toolkit itself."""
+
+    def __init__(self, put, wait_s: float = 0.3):
+        self.put, self.wait_s = put, wait_s
+
+    def __call__(self, prompt):
+        req = PromptRequest(prompt)
+        self.put(req)
+        while True:
+            try:
+                return req.reply.get(timeout=self.wait_s)
+            except queue.Empty:
+                if prompt.gone.is_set():
+                    return None
+
+
+PROMPT_SENT_NOTE = ("Your answer is sent to Setup's own window; gitfurl then reads Setup's "
+                    "log to see what it recorded. Closing this dialog sends nothing.")
+
+# ---- the approval's plan in sections (both windows) -----------------------------------------
+
+SECTION_TITLES = {"what": "What happens", "where": "Where it goes", "skipped": "Skipped",
+                  "check": "Check after", "details": "Details"}
+# Clauses that are a risk to check after the run, not a step of it.
+_CHECK = ("may not work", "may have placed", "if the program needs", "not a sandbox",
+          "authorised", "a detection is a guess", "cannot tell a damaged",
+          "is kept and listed")
+_SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[A-Z'])")
+_STEP = re.compile(r"^step \d+: (.*)$")
+_PATH = re.compile(r"\s+(?:/[^\s:;,()]+|[A-Z]:\\[^\s:;,()]*)")
+
+
+@dataclass(frozen=True)
+class Section:
+    kind: str  # one of SECTION_TITLES
+    title: str
+    lines: tuple[str, ...]
+
+
+def split_outside(text: str, sep: str) -> list[str]:
+    """`text` split at `sep`, but never inside parentheses."""
+    out, depth, start, i = [], 0, 0, 0
+    while i < len(text):
+        ch = text[i]
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth = max(0, depth - 1)
+        elif depth == 0 and text.startswith(sep, i):
+            out.append(text[start:i])
+            start = i = i + len(sep)
+            continue
+        i += 1
+    out.append(text[start:])
+    return [part.strip() for part in out if part.strip()]
+
+
+def bullet(text: str) -> str:
+    """One short sentence: a capital first letter and a full stop."""
+    text = text.strip().rstrip(";,")
+    if not text:
+        return text
+    first = text.split(" ", 1)[0]
+    if first != "gitfurl" and "." not in first:  # names (gitfurl, setup.exe) keep their case
+        text = text[0].upper() + text[1:]
+    return text if text[-1] in ".!?" else text + "."
+
+
+def _step_words(rest: str) -> str:
+    """A plan step's headline without its command, paths and parentheses."""
+    head = split_outside(rest, ": ")[0]
+    head = head.split(" (")[0].rstrip(":")
+    return bullet(_PATH.sub("", head))
+
+
+def plan_sections(text: str, summary: str = "", where: str = "", prefix: str = "",
+                  create: bool = False, runtime: str = "wine") -> list[Section]:
+    """The approval's plan as labelled sections: what happens, where it goes, what is skipped,
+    what to check after, and the details: every line of `text` not shown above, as it is, so
+    the full plan stays readable. `summary` is the approval's 1-3 plain lines, `where` the
+    short destination and `prefix` the prefix name. Empty sections are left out."""
+    lead = summary.strip().splitlines()[0] if summary.strip() else ""
+    what = [bullet(c) for c in split_outside(lead, "; ")]
+    skipped: list[str] = []
+    check: list[str] = []
+    details: list[str] = []
+    seen: set[str] = set()
+    for raw in text.splitlines():
+        line = raw.rstrip()
+        bare = line.strip()
+        if not bare:
+            if details and details[-1]:
+                details.append("")
+            continue
+        low = bare.lower()
+        step = _STEP.match(bare)
+        if low.startswith("warning:"):
+            check.append(bullet(bare[len("warning:"):]))
+            continue
+        if bare == "One approval covers every step above.":
+            what.append(bare)
+            continue
+        if step:
+            what.append(_step_words(step[1]))
+        elif not low.startswith(("route:", "note:")):
+            kept = []
+            for sentence in _SENTENCE.split(bare):
+                if sentence.startswith("Skipped:"):
+                    for item in split_outside(sentence[len("Skipped:"):].rstrip("."), ", "):
+                        skipped += [bullet(i) for i in
+                                    split_outside(item.removeprefix("and "), " and ")]
+                    continue
+                if sentence == "Setup is not run." and "Setup is not run." in what:
+                    continue
+                left = []
+                for clause in split_outside(sentence, "; "):
+                    if "may have placed" in clause and any("may have placed" in c
+                                                           for c in check):
+                        continue  # said once is enough
+                    if any(k in clause.lower() for k in _CHECK):
+                        check.append(bullet(clause))
+                    else:
+                        left.append(clause)
+                if left:
+                    kept.append("; ".join(left))
+            if not kept:
+                continue
+            line = line[:len(line) - len(line.lstrip())] + " ".join(kept)
+        if line.strip() in seen:
+            continue
+        seen.add(line.strip())
+        details.append(line)
+    while details and not details[-1]:
+        details.pop()
+    place = [where] if where else []
+    if prefix:
+        tool = "Proton" if runtime == "proton" else "Wine"
+        place.append(f"prefix {prefix} ({tool} creates it first)" if create
+                     else f"prefix {prefix} (used as it is)")
+    out = []
+    for kind, lines in (("what", what), ("where", place), ("skipped", skipped),
+                        ("check", check), ("details", details)):
+        if lines:
+            lines = lines if kind == "details" else list(dict.fromkeys(lines))
+            out.append(Section(kind, SECTION_TITLES[kind], tuple(lines)))
+    return out

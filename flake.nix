@@ -94,6 +94,15 @@
         native = pkgs.mkShell {
           packages = with pkgs; [ (python pkgs) ruff xvfb-run xorg-server cargo rustc clippy rustfmt maturin ];
         };
+        # The Qt Widgets window (gitfurl --qt): PySide6; its tests run offscreen. The default
+        # Python's PySide6 comes from the binary cache (Python 3.12's builds QtWebEngine).
+        qt = pkgs.mkShell {
+          packages = with pkgs; [
+            (python3.withPackages (ps: [ ps.tkinter ps.pytest ps.pyside6 ]))
+            ruff
+          ];
+          QT_QPA_PLATFORM = "offscreen";
+        };
         # Adds Wine. Large download; only for running an installer by hand.
         wine = pkgs.mkShell {
           packages = with pkgs; [ (python pkgs) ruff bubblewrap xvfb-run xorg-server xwininfo xdotool wineWow64Packages.stable ];

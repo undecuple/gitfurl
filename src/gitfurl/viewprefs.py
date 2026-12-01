@@ -1,4 +1,5 @@
-"""The window's view settings: text size, motion, window size and language.
+"""The window's view settings: text size, motion, window size, language and which window
+plain `gitfurl` opens.
 
 They live in one small JSON file, $XDG_CONFIG_HOME/gitfurl/view.json (mode 0600), written only
 when the user changes a view setting or closes the window with "Remember window size" on.
@@ -17,6 +18,7 @@ from gitfurl.i18n import LANGUAGES
 TEXT_SIZES = {"smaller": 0.9, "normal": 1.0, "larger": 1.2}
 _GEOMETRY = re.compile(r"^\d{2,5}x\d{2,5}$")  # size only: the desktop decides the place
 MAX_BYTES = 4096
+WINDOWS = ("classic", "booklet")
 
 
 @dataclass(frozen=True)
@@ -27,6 +29,7 @@ class ViewPrefs:
     size: str = ""  # "WIDTHxHEIGHT" when remember_size is on and the window was closed once
 
     language: str = "en"
+    window: str = "classic"  # what plain `gitfurl` opens: "classic" (Tk) or "booklet" (Qt)
 
     @property
     def scale(self) -> float:
@@ -53,6 +56,8 @@ def clean(raw) -> ViewPrefs:
     language = raw.get("language")
     if isinstance(language, str) and language in LANGUAGES:
         p = replace(p, language=language)
+    if raw.get("window") in WINDOWS:
+        p = replace(p, window=raw["window"])
     size = raw.get("size")
     if isinstance(size, str) and _GEOMETRY.match(size):
         p = replace(p, size=size)

@@ -1,0 +1,370 @@
+"""The booklet page's data, without a toolkit: what the install needs, its stages, the plan
+and the approval texts. Reads installer headers, archive indexes and folder names only; starts
+nothing. The Qt window draws this; the run itself is gitfurl.route / gitfurl.runner, as in the
+Tk window, and the plan helpers come from gitfurl.planview, which the Tk window shares.
+"""
+from __future__ import annotations
+
+import re
+import shutil
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+from types import SimpleNamespace
+
+from gitfurl import approval
+from gitfurl import planview as core
+from gitfurl.prefixes import incomplete_marker, prefixes_root, validate_prefix_name
+from gitfurl.runner import validate_installer
+from gitfurl.safety import ROOT_MESSAGE, running_as_root
+from gitfurl.summary import short_place
+
+
+@dataclass
+class Options:
+    """The Advanced section. Defaults are the recommended route."""
+
+    existing_prefix: str = ""  # install into this existing prefix; "" = a new, auto-named one
+    # the Install folder row, both routes: a Windows path; "" = C:\Games\<prefix> on the
+    # native route, Setup's own choice on the Wine/Proton route (passed to Setup with /DIR=)
+    destination: str = ""
+    unattended: bool = False  # Wine/Proton route, Inno Setup only: Setup without its windows
+    memory_limit: bool = True
+    setup_instead: bool = False  # use the game's own Setup (the Wine/Proton route)
+    runtime: str = "wine"  # wine | proton
+    proton_path: str = ""
+    wine_addons: bool = False
+    link_names: bool = False
+    setup_entries: bool = False  # native route: add the setup's registry entries and shortcuts
+    detailed_log: bool = False
+    # offered inline only when this installer needs them; never remembered
+    accept_bad_index_crc: bool = False
+    keep_bad_file_crc: bool = False
+
+
+def slug(name: str) -> str:
+    """A prefix name from a title: letters, digits and '-', lower case, at most 60 long."""
+    text = re.sub(r"[^A-Za-z0-9]+", "-", name).strip("-").lower()[:60].strip("-")
+    return text or "game"
+
+
+def auto_prefix(title: str, root: Path) -> str:
+    """slug(title), or slug-2, slug-3 ... when a folder of that name exists."""
+    base, n = slug(title), 1
+    name = base
+    while (root / name).exists():
+        n += 1
+        name = f"{base}-{n}"
+    return name
+
+
+def installer_title(installer: Path) -> str:
+    """The setup's application name, else the installer's folder name."""
+    from gitfurl.inno import InnoError, read_setup
+
+    try:
+        name = read_setup(installer).app_name.strip()
+    except (InnoError, OSError, ValueError):
+        name = ""
+    return name or installer.parent.name or installer.stem
+
+
+@dataclass
+class Booklet:
+    """One installer's page: the needed box, the stages, the checks and the plan."""
+
+    installer: Path | None = None
+    title: str = ""
+    prefix: str = ""
+    prefix_exists: bool = False
+    route: str | None = None  # native | wine | unsupported | None (no installer)
+    archives: int = 0
+    det: object = None
+    choice: object = None
+    how: str = ""
+    problems: list[str] = field(default_factory=list)
+    crc_offer: bool = False  # the archive's index fails its checksum: offer "Read it anyway"
+    stages: list[str] = field(default_factory=list)
+    summary: str = ""  # the approval's short text
+    native_plan: object = None  # route.NativeInstallPlan for the native route
+    setup_target: str | None = None  # Wine/Proton route: the folder passed to Setup, if any
+    unattended: bool = False  # Wine/Proton route: Setup runs without its windows
+    done: bool = False  # this installer was installed into this prefix from this window
+
+    @property
+    def create(self) -> bool:
+        return not self.prefix_exists
+
+    @property
+    def destination(self) -> str:
+        """Where the files go, as a short path."""
+        if self.route == "native" and self.choice is not None:
+            return short_place(self.choice.extract.target)
+        if self.setup_target:
+            return (short_place(self.setup_target) if self.unattended
+                    else f"{short_place(self.setup_target)} (suggested to Setup)")
+        return "the folder Setup chooses"
+
+    def needed(self) -> list[tuple[str, str, str]]:
+        """The needed box: (count, what, kind) rows, then the destination ("", "-> ...",
+        "dest"). kind: installer, archives, prefix or dest."""
+        if self.installer is None:
+            return []
+        rows = [("1x", self.installer.name, "installer")]
+        if self.archives:
+            rows.append((f"{self.archives}x", "archive" if self.archives == 1 else "archives",
+                         "archives"))
+        rows.append(("1x", f'new prefix "{self.prefix}"' if self.create
+                     else f'prefix "{self.prefix}"', "prefix"))
+        rows.append(("", f"\u2192 {self.destination}", "dest"))
+        return rows
+
+    def checks(self) -> list[str]:
+        """What was checked, in plain words (shown when the page is ready)."""
+        if self.route == "native":
+            many = "its archives" if self.archives != 1 else "its archive"
+            return [f"The installer and {many} can be read.",
+                    "gitfurl can unpack every file itself.",
+                    "Wine is used only to create the prefix." if self.create
+                    else "Wine is not needed."]
+        if self.route == "wine":
+            return ["The installer can be read.", "The runtime for Setup is installed."]
+        return []
+
+    @property
+    def ready(self) -> bool:
+        return self.route in ("native", "wine") and not self.problems and not self.done
+
+
+ROUTE_HOW = {
+    "native": "gitfurl unpacks the game files itself; Setup is not run.",
+    "wine": "Setup runs under Wine; its own windows ask what to install.",
+    "proton": "Setup runs under Proton; its own windows ask what to install.",
+}
+
+
+def stages_for(route: str | None, create: bool, entries: bool = False) -> list[str]:
+    """Only the stages this route has, in order."""
+    if route not in ("native", "wine"):
+        return []
+    out = ["Create the prefix"] if create else []
+    if route == "native":
+        out.append("Unpack the archives")
+        if entries:
+            out.append("Add the setup's entries")
+    else:
+        out.append("Run Setup")
+    return [*out, "Ready"]
+
+
+# Which of the three house pictures each route stage builds.
+HOUSE_OF_STAGE = {"Create the prefix": 1, "Unpack the archives": 2, "Add the setup's entries": 2,
+                  "Run Setup": 2, "Ready": 3}
+
+
+@dataclass(frozen=True)
+class House:
+    """The house beside the needed box: picture `stage` (1 to 3), settled (`plain`) or with
+    the stage's new piece lifted, faint before anything is built, outlined red on a failure."""
+
+    stage: int
+    plain: bool
+    faint: bool = False
+    failed: bool = False
+    label: str = ""
+
+
+def house_for(stages: list[str], current: int | None = None,
+              outcome: str | None = None) -> House:
+    """The house for the route's `stages`: before a run (current None), while stage `current`
+    runs, or after the run (outcome "ok" or "fail"; a failed run stays on its stage)."""
+    if outcome == "ok":
+        return House(3, True, label="Built")
+    if current is None or not stages:
+        return House(1, True, faint=True, label="Ready to build" if stages
+                     else "Pick a setup.exe to start building")
+    stage = HOUSE_OF_STAGE.get(stages[min(current, len(stages) - 1)], 1)
+    if outcome == "fail":
+        return House(stage, True, failed=True, label="Stopped here")
+    return House(stage, False, label=stages[current])
+
+
+def _archive_count(installer: Path, choice) -> int:
+    if choice is not None and choice.extract is not None:
+        return len(choice.extract.archives)
+    from gitfurl.extract import ExtractRefused, find_archives
+
+    try:
+        paths, _notes = find_archives(installer)
+    except (ExtractRefused, OSError):
+        return 0
+    return sum(1 for p in paths if p != installer)
+
+
+def prepare(installer_text: str, opts: Options, title: str | None = None,
+            which=shutil.which, root: Path | None = None) -> Booklet:
+    """The booklet for an installer and the Advanced options. Starts nothing."""
+    page = Booklet()
+    if not installer_text.strip():
+        return page
+    root = prefixes_root() if root is None else root
+    try:
+        installer = validate_installer(installer_text.strip())
+    except ValueError as exc:
+        page.problems.append(str(exc))
+        return page
+    page.installer = installer
+    page.title = title or installer_title(installer)
+    page.prefix = opts.existing_prefix or auto_prefix(page.title, root)
+    try:
+        path = root / validate_prefix_name(page.prefix)
+    except ValueError as exc:
+        page.problems.append(str(exc))
+        return page
+    page.prefix_exists = path.is_dir()
+    if page.prefix_exists and incomplete_marker(path) is not None:
+        page.problems.append("This prefix was not completely created; choose another one.")
+    if running_as_root():
+        page.problems.append(ROOT_MESSAGE)
+    options = core.window_setup_options(False, False, opts.runtime, False)
+    det, choice, error = core.window_route(
+        installer, page.prefix, setup_instead=opts.setup_instead, setup_options=options,
+        link_names=opts.link_names, accept_bad_index_crc=opts.accept_bad_index_crc,
+        keep_bad_file_crc=opts.keep_bad_file_crc)
+    page.det = det
+    if choice is None:
+        page.route = "unsupported"
+        page.problems.append(core.window_words(error or "No route could be chosen."))
+        return page
+    if choice.route == "native" and opts.destination.strip():
+        try:
+            choice = replace(choice, extract=choice.extract.with_destination(
+                opts.destination.strip()))
+        except ValueError as exc:
+            page.problems.append(f"{exc}.")
+    page.choice, page.route = choice, choice.route
+    page.archives = _archive_count(installer, choice)
+    reasons = " ".join(choice.reasons)
+    page.crc_offer = "--accept-bad-index-crc" in reasons and not opts.accept_bad_index_crc
+    if page.route == "unsupported":
+        page.problems.append("; ".join(choice.reasons).capitalize() + ".")
+        return page
+    page.how = ROUTE_HOW["proton" if page.route == "wine" and opts.runtime == "proton"
+                         else page.route]
+    page.stages = stages_for(page.route, page.create, opts.setup_entries)
+    if page.route == "native":
+        _native(page, opts, which)
+    else:
+        _wine(page, opts, which)
+    return page
+
+
+def _native(page: Booklet, opts: Options, which) -> None:
+    try:
+        plan, stops, _mem = core.native_plan_for(
+            page.installer, page.choice, create_ok=True, memory_on=opts.memory_limit,
+            wine=which("wine"), setup_entries=opts.setup_entries)
+    except Exception as exc:  # noqa: BLE001 - shown; nothing runs
+        page.problems.append(f"The plan could not be made: {exc}")
+        return
+    page.native_plan = plan
+    page.problems += [core.native_stop_text(s) for s in stops]
+    xplan = page.choice.extract
+    page.summary = approval.native_summary(page.installer.name, short_place(xplan.target),
+                                           page.prefix, plan.create_prefix)
+
+
+def sentence(text: str) -> str:
+    """A refusal as a sentence: a capital first letter and a full stop."""
+    text = text.strip()
+    return (text[:1].upper() + text[1:]).rstrip(".") + "." if text else text
+
+
+def setup_folder(page: Booklet, opts: Options, now=None):
+    """(UnattendedPlan or None, WizardFolder or None) for the Install folder row and the
+    unattended switch on the Wine/Proton route, as the classic window makes them
+    (planview.setup_plans_for). Raises ValueError with the reason."""
+    unattended, wizard, _choices = core.setup_plans_for(
+        page.installer, page.prefix, opts.unattended, now, None, opts.destination)
+    stop = core.setup_folder_stop(SimpleNamespace(
+        prefix=prefixes_root() / page.prefix, unattended=unattended, wizard_folder=wizard))
+    if stop:
+        raise ValueError(stop)
+    return unattended, wizard
+
+
+def _wine(page: Booklet, opts: Options, which) -> None:
+    proton = opts.runtime == "proton"
+    try:
+        unattended, wizard = setup_folder(page, opts)
+    except ValueError as exc:
+        page.problems.append(sentence(core.window_words(str(exc))))
+    else:
+        page.unattended = unattended is not None
+        page.setup_target = (unattended or wizard).target if (unattended or wizard) else None
+        if page.unattended:
+            page.how = (f"Setup runs under {'Proton' if proton else 'Wine'} without its own "
+                        "windows; gitfurl shows you any message box it opens.")
+    if not which("umu-run" if proton else "wine"):
+        page.problems.append(f"{'umu-run (for Proton)' if proton else 'Wine'} is not "
+                             "installed; this installer needs it to run Setup.")
+    problem = core.memory_limit_problem(opts.memory_limit)
+    if problem:
+        page.problems.append(problem)
+    page.summary = approval.wine_summary(page.installer.name, opts.runtime, page.prefix,
+                                         page.create, page.unattended, choices=False)
+
+
+def native_full_text(page: Booklet, opts: Options) -> str:
+    """The native approval's full text: the same text the Tk window shows."""
+    from gitfurl.preflight import measure
+
+    xplan = page.choice.extract
+    plan, _stops, mem = core.native_plan_for(
+        page.installer, page.choice, create_ok=True, memory_on=opts.memory_limit,
+        wine=page.native_plan.wine, setup_entries=opts.setup_entries)
+    page.native_plan = plan
+    return core.native_plan_text(plan, page.det, memory_lines=mem,
+                                 preflight=measure(page.installer, xplan.prefix).describe(),
+                                 wine_addons=opts.wine_addons)
+
+
+def wine_plan(page: Booklet, opts: Options, now):
+    """(InstallPlan, staging or None, full approval text) for the Wine/Proton route. Raises
+    ValueError with the reason when it cannot be made."""
+    from gitfurl.detect import detect
+    from gitfurl.namelinks import staged_plan
+    from gitfurl.preflight import measure
+    from gitfurl.route import setup_unpacked
+    from gitfurl.runner import build_plan
+
+    from gitfurl.gamesfolder import plan_lines
+
+    proton = opts.proton_path.strip() or None
+    text, err = core.describe_plan(str(page.installer), page.prefix, opts.runtime, proton,
+                                   memory_limit=opts.memory_limit, unattended=opts.unattended,
+                                   now=now, wine_addons=opts.wine_addons,
+                                   link_names=opts.link_names, dest=opts.destination)
+    if err:
+        raise ValueError(err)
+    # the same folder and switches as in the approved text (same time stamp)
+    unattended, wizard = setup_folder(page, opts, now)
+    plan = build_plan(page.installer, page.prefix, runtime=opts.runtime, proton_path=proton,
+                      memory_limit=opts.memory_limit, unattended=unattended,
+                      wizard_folder=wizard, wine_addons=opts.wine_addons)
+    staging, _lines, links = core.window_links(page.installer, page.prefix, opts.link_names,
+                                               False, now)
+    if staging is not None:
+        plan = staged_plan(plan, staging)
+    extra = (f"\n\nThe prefix does not exist yet and will be created first:\n{plan.prefix}"
+             if not plan.prefix.is_dir() else "")
+    extra += "".join(f"\n{ln}" for ln in plan_lines(plan.prefix))
+    extra += "\n\n" + core.window_words(core.describe_detection(page.det, page.choice))
+    extra += "\n\nChecks before the run (read-only, advisory):\n" + measure(
+        page.installer, plan.prefix,
+        unpacked=setup_unpacked(page.installer, detect(page.installer), links)).describe()
+    if opts.runtime == "proton":
+        extra += core.RUNTIME_DOWNLOAD_NOTE
+    extra += "\n\n" + core.STALL_PLAN_LINE
+    if plan.unattended is not None:
+        extra += "\n\n" + core.PROMPT_PLAN_LINE
+    return plan, staging, f"{text}{extra}\n\n{core.WARNING}"

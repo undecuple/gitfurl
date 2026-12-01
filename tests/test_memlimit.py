@@ -809,7 +809,7 @@ class WindowTests(unittest.TestCase):
         finally:
             sys.path.pop(0)
         r = run_window('''
-            import gitfurl.gui as g
+            import gitfurl.planview as g  # the plan helpers read free memory
             from gitfurl.memlimit import Availability
             root.focus_force()
             ui["show"]("details")
