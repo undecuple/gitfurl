@@ -502,6 +502,76 @@ DEST_NO_BROWSE = ("Browse is off: the prefix does not exist yet (it is created f
 DEST_WINE = ("Setup route, Inno Setup only: passed to Setup (its wizard shows it as the "
              "default); left at C:\\Games\\<prefix>, the wizard keeps its own.")
 
+# ---- the Install folder's Browse (both windows) ---------------------------------------------
+
+def short_path(path: Path) -> str:
+    """Show a path with ~ for the home folder."""
+    home = str(Path.home())
+    text = str(path)
+    return "~" + text[len(home):] if text.startswith(home + "/") else text
+
+
+def destination_browse_state(prefix_path: Path) -> tuple[bool, str]:
+    """(Browse enabled, the row's note): Browse needs the prefix's own drive_c folder (a real
+    folder, not a link)."""
+    drive_c = Path(prefix_path) / "drive_c"
+    ok = (Path(prefix_path).is_dir() and not Path(prefix_path).is_symlink()
+          and drive_c.is_dir() and not drive_c.is_symlink())
+    return (True, DEST_NOTE) if ok else (False, DEST_NO_BROWSE)
+
+
+def destination_last_part(text: str, prefix_name: str) -> str:
+    """The last part of the destination text (kept when Browse picks a new folder above it),
+    or the prefix name when the text is not a destination gitfurl accepts."""
+    from gitfurl.extract import parse_destination
+
+    try:
+        return parse_destination(text)[-1]
+    except ValueError:
+        return prefix_name
+
+
+def destination_from_pick(drive_c: Path, picked: str, name: str) -> str:
+    """The Windows path for the folder `name` inside `picked`, a Linux folder the folder
+    dialog returned, which must be the prefix's drive_c or a folder below it (compared as
+    written: a link is refused later, when the plan checks the prefix). Raises
+    extract.DestinationRefused, also for a folder outside drive_c."""
+    from gitfurl.extract import DestinationRefused, parse_destination, windows_path
+
+    drive = Path(os.path.normpath(os.path.abspath(drive_c)))
+    got = Path(os.path.normpath(os.path.abspath(picked)))
+    try:
+        rel = got.relative_to(drive)
+    except ValueError:
+        raise DestinationRefused(f"the folder you chose ({short_path(got)}) is not inside this "
+                                 f"prefix's drive C: ({short_path(drive)}); gitfurl only "
+                                 "unpacks into a folder there") from None
+    text = windows_path((*rel.parts, name))
+    parse_destination(text)
+    return text
+
+
+def pick_destination(prefix_path: Path, current: str, prefix_name: str, ask):
+    """Browse for the destination: `ask` is the window's folder dialog (called as tkinter's askdirectory), opened
+    at the prefix's drive_c. The folder picked is the one the destination goes in; its last
+    part stays (destination_last_part). Returns (new Windows path, None), (None, None) when
+    the dialog was cancelled, or (None, why) when Browse cannot be used or the folder is
+    refused. Changes nothing."""
+    ok, why = destination_browse_state(prefix_path)
+    if not ok:
+        return None, why
+    drive_c = Path(prefix_path) / "drive_c"
+    picked = ask(title="Choose the folder to install into (inside the prefix's drive C:)",
+                 initialdir=str(drive_c), mustexist=True)
+    if not picked:
+        return None, None
+    try:
+        return destination_from_pick(drive_c, picked,
+                                     destination_last_part(current, prefix_name)), None
+    except ValueError as exc:
+        return None, f"{exc}.\n\nThe destination was not changed."
+
+
 # ---- the games folder, in the windows' words (both windows) ----------------------------------
 
 GAMES_TITLE = "Games folder"
@@ -735,3 +805,220 @@ def plan_sections(text: str, summary: str = "", where: str = "", prefix: str = "
             lines = lines if kind == "details" else list(dict.fromkeys(lines))
             out.append(Section(kind, SECTION_TITLES[kind], tuple(lines)))
     return out
+
+
+# ---- the ClamAV scan, cleanup, the changes report and disc images (both windows) -----------
+
+SCAN_TITLE = "Scan the installer with ClamAV first"
+SCAN_NOTE = "Scans the installer and its folder first; a match or scan error stops the run."
+SCAN_RUNS_FIRST = ("The ClamAV scan runs first, after you approve. A match stops the run (you are "
+                   "then asked a second time whether to run it anyway); a scan error always "
+                   "stops it and is never overridden, also when a signature matched in a scan "
+                   "that had an error.")
+
+
+def scan_option_state(clamscan_path: str | None) -> tuple[bool, str]:
+    """(available, reason) for the ClamAV scan toggle. The reason is shown next to it."""
+    if not clamscan_path:
+        return False, ("Not available: clamscan was not found on PATH. gitfurl does not "
+                       "install ClamAV.")
+    return True, SCAN_NOTE
+
+
+def scan_database_text(scan_plan) -> str:
+    """The approval's lines on the signature database: a bounded version probe of the
+    plan's clamscan (scan.database_info, as doctor does)."""
+    return "\n".join(scanmod.describe_database(scanmod.database_info(scan_plan.clamscan)))
+
+
+def scan_override_question(blocked, native: bool) -> tuple[str, str]:
+    """(title, text) of the second confirmation after a ClamAV match; No is the default."""
+    if native:
+        return "Unpack it anyway?", (f"{blocked}\n\nThis is a second confirmation. Unpack the "
+                                     "installer even though ClamAV matched a signature?")
+    return "Run it anyway?", (f"{blocked}\n\nThis is a second confirmation. Run the installer "
+                              "even though ClamAV matched a signature?")
+
+
+CHANGES_TITLE = "Show what the installer changed on my system"
+CHANGES_NOTE = "Lists new files and registry keys in the prefix and in a few places outside it."
+FIND_TITLE = "Find the installed program"
+FIND_NOTE = ("Guesses which new program the installer added, from names and sizes. Local only; "
+             "nothing is run or added to any launcher.")
+CHANGES_PLAN_LINE = "What the installer changed will be listed afterwards."
+FIND_PLAN_LINE = "A guess at the installed program will be shown afterwards."
+AFTER_INSTALL_TITLE = "After the install"
+
+
+def after_install_text(changes, show_changes: bool, find: bool, prefix, portable: bool = False
+                       ) -> str:
+    """The "After the install" report: what changed and the guess at the installed program,
+    from a run's changes.ChangeReport."""
+    parts = []
+    if show_changes:
+        parts.append(changes.describe() + (
+            "\nPortable run: this covers the checked places only; it says nothing "
+            "about places gitfurl did not check." if portable else ""))
+    if find:
+        parts.append(changes.describe_executables(prefix))
+    return "\n\n".join(parts)
+
+
+CLEANUP_TITLE = "Delete the original installer after a good run"
+CLEANUP_NOTE = ("installer = the file, folder = everything beside it. Only when it exits with "
+                "status 0.")
+
+
+def cleanup_refusal_text() -> str:
+    """Cleanup refused for a Setup on a disc or another read-only mount."""
+    from gitfurl.cleanup import DISC_REFUSAL
+
+    return f"{DISC_REFUSAL}. Nothing was run."
+
+
+def as_sentence(line: str) -> str:
+    """A plan line as a sentence: a capital first letter and a full stop."""
+    return f"{line[0].upper()}{line[1:]}."
+
+
+class DiscSlot:
+    """The disc image a window attached (media.AttachedDisc), without a toolkit: attach after
+    the window's approval, detach (also on closing), the cleanup refusal, the approval's note
+    and "Delete the disc image after a successful install" (discdelete). The window shows the
+    messages these return; nothing here asks or shows anything."""
+
+    def __init__(self):
+        self.attached = None
+
+    @staticmethod
+    def attach_summary(image) -> str:
+        from gitfurl.media import plain
+
+        return (f"gitfurl attaches {plain(image.path.name)} read-only and uses the Setup on it.\n"
+                "It is detached when you choose another installer or close the window.")
+
+    def detach(self) -> tuple[bool, str | None]:
+        """(no disc attached any more, the failure's text or None). A failure keeps the disc
+        recorded, so the next call (another choice, closing the window) tries again; a device
+        that no longer shows this image is not gitfurl's any more and is forgotten."""
+        from gitfurl.media import DiscError
+
+        attached = self.attached
+        if attached is None:
+            return True, None
+        try:
+            attached.detach()
+        except DiscError as exc:
+            if attached.device is not None:
+                return False, f"{exc}."
+            self.attached = None
+            return True, f"{exc}."
+        self.attached = None
+        return True, None
+
+    def attach(self, image) -> str | None:
+        """Attach `image` read-only (the caller has detached the one before and has the
+        approval). Returns the failure's text, or None; a device left over is recorded and
+        tried again on closing."""
+        from gitfurl.media import AttachedDisc, DiscError
+
+        attached = AttachedDisc(image)
+        try:
+            attached.__enter__()
+        except DiscError as exc:
+            if attached.device is not None:
+                self.attached = attached
+            return f"{exc}." + ("" if attached.device is not None else " Nothing was attached.")
+        self.attached = attached
+        return None
+
+    def leave_in_use(self) -> str | None:
+        """Quitting while a run goes on: the disc stays attached (Setup may still read it).
+        Returns the text naming the device and the commands, or None."""
+        from gitfurl.media import by_hand, plain
+
+        attached, self.attached = self.attached, None
+        if attached is None or attached.device is None:
+            return None
+        return (f"Setup may still be using the disc, so gitfurl leaves it attached at "
+                f"{plain(attached.mountpoint)}.\n\n{by_hand(attached.device)}.")
+
+    def on_selected(self, installer: str) -> bool:
+        attached = self.attached
+        return attached is not None and attached.setup is not None \
+            and installer.strip() == str(attached.setup)
+
+    def cleanup_refused(self, mode: str, installer: str) -> bool:
+        """Cleanup never touches a disc: the Setup on the attached disc, or on another
+        read-only mount (cleanup.on_read_only_mount)."""
+        from gitfurl.cleanup import on_read_only_mount
+
+        if mode == "none":
+            return False
+        path = installer.strip()
+        return self.on_selected(installer) or bool(path and on_read_only_mount(
+            Path(path).expanduser()))
+
+    def note(self, installer: str) -> str:
+        """For the run approval: the installer is the Setup on an attached disc image."""
+        from gitfurl.media import plain
+
+        if not self.on_selected(installer):
+            return ""
+        attached = self.attached
+        return (f"\n\nThe installer is on the disc image {plain(attached.image.path)}, "
+                f"attached read-only at {plain(attached.mountpoint)} "
+                f"({attached.device}). gitfurl detaches it "
+                "(unmount, then removes the loop device) when you choose another installer or "
+                "close the window.")
+
+    def offers_delete(self, installer: str) -> bool:
+        """Whether the delete checkbox is shown: the Setup on the attached disc, not chosen
+        through a link (such an image is never deleted)."""
+        from gitfurl.discdelete import through_link
+
+        return self.on_selected(installer) and not through_link(self.attached.image)
+
+    def delete_wanted(self, checked: bool, installer: str):
+        """The attached disc whose image the user asked to delete after this run, or None."""
+        from gitfurl.discdelete import through_link
+
+        if not (checked and self.on_selected(installer)):
+            return None
+        attached = self.attached
+        return None if through_link(attached.image) else attached
+
+    @staticmethod
+    def delete_refused(attached, prefix) -> str | None:
+        """Before the approval: why an image in a place gitfurl protects cannot be deleted."""
+        from gitfurl.discdelete import place_problem, shown_name
+
+        problem = place_problem(attached.image, [prefix])
+        if problem is None:
+            return None
+        return (f"{shown_name(attached.image)} cannot be deleted: {problem}. Turn the option off "
+                "to run. Nothing was run.")
+
+    @staticmethod
+    def delete_detail(attached) -> str:
+        """The last question's text below discdelete.question()."""
+        from gitfurl.media import plain
+
+        return (f"{plain(attached.image.path)}\n\nOnly this file is deleted: nothing beside it, "
+                "not its folder. Cancel keeps it.")
+
+    def finish_delete(self, attached, success: bool, why: str, confirm, prefix=None):
+        """(discdelete.Outcome, the disc was detached and forgotten). Never raises."""
+        from gitfurl import discdelete
+
+        try:
+            outcome = discdelete.finish(attached.image, attached, success=success, why_not=why,
+                                        confirm=confirm,
+                                        prefixes=[prefix] if prefix is not None else ())
+        except Exception as exc:  # noqa: BLE001 - a message, never a failed run
+            outcome = discdelete.Outcome(False, discdelete.shown_name(attached.image),
+                                         f"an error ({exc})")
+        cleared = attached.device is None and self.attached is attached
+        if cleared:
+            self.attached = None
+        return outcome, cleared

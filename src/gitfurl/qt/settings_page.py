@@ -25,9 +25,9 @@ from gitfurl.qt.blocks import KnobBlock
 from gitfurl.qt.common import label, restyle, scroll_page
 
 LEAD = "Changes apply only when you press Save."
-SCAN_NOTE = ("Scans the installer and its folder first; a match or scan error stops the run. "
-             "Used by the classic window; this window does not scan yet.")
-CLASSIC_ONLY = " Used by the classic window."
+SCAN_NOTE = (f"{core.SCAN_NOTE} New runs start with this switch set (step 2 on the Build "
+             "page).")
+LAST_STEP = " New runs start with this switch set (step 3 on the Build page)."
 SIZES = (("smaller", "Smaller"), ("normal", "Normal"), ("larger", "Larger"))
 
 
@@ -94,13 +94,9 @@ class SettingsPage:
         self.detailed = self._check(setup, "Write a detailed log",
                                     "Also writes a JSON event log with progress samples next "
                                     "to the log. New runs start with this switch set.")
-        self.scan = self._check(setup, "Scan the installer with ClamAV first", SCAN_NOTE)
-        self.changes = self._check(setup, "Show what the installer changed on my system",
-                                   "Lists new files and registry keys in the prefix and in a "
-                                   "few places outside it." + CLASSIC_ONLY)
-        self.find = self._check(setup, "Find the installed program",
-                                "Guesses which new program the installer added, from names "
-                                "and sizes. Local only." + CLASSIC_ONLY)
+        self.scan = self._check(setup, core.SCAN_TITLE, SCAN_NOTE)
+        self.changes = self._check(setup, core.CHANGES_TITLE, core.CHANGES_NOTE + LAST_STEP)
+        self.find = self._check(setup, core.FIND_TITLE, core.FIND_NOTE + LAST_STEP)
         self._info(setup, "Limit memory", "On for every run. Turn it off for one installer "
                    "under Advanced on the Build page.")
         self._info(setup, "Install without the installer's windows",

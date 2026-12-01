@@ -4,6 +4,11 @@
 2 Check the plan, 3 Build it (one button, a collapsed Advanced section), the approval with the
 full plan in a scroll box, a thin progress bar while running, and What happened. Nothing runs
 before the approval; Stop stops only what gitfurl started.
+
+Each choice sits in its step, as the classic window offers it: a disc image is a part in step 1
+(sub-step 1a, attached and detached through planview.DiscSlot and gitfurl.media), the ClamAV
+scan is step 2's callout (2a), and step 3's "After a good run" (3a) holds the cleanup, the disc
+image's delete (gitfurl.discdelete) and what the result step also shows.
 """
 from __future__ import annotations
 
@@ -47,10 +52,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from gitfurl import __version__, activity, installprefs, route, theme, viewprefs
+from gitfurl import __version__, activity, discdelete, installprefs, media, route, theme, viewprefs
 from gitfurl import planview as core
+from gitfurl import scan as scanmod
 from gitfurl import summary as whatmod
 from gitfurl import timeline as tlmod
+from gitfurl.cleanup import MODES, perform_cleanup, plan_cleanup
+from gitfurl.gamesfolder import protected_roots
 from gitfurl.prefixes import list_prefixes, prefixes_root
 from gitfurl.qt import model, style
 from gitfurl.qt.blocks import BlockBand, KnobBlock, block_pixmap
@@ -93,7 +101,15 @@ QUIT_STOP_LINE = ("Quitting first stops the run, as Stop does, and closes any Se
 QUIT_WAIT_MS = 20000  # how long closing waits for the stopped run to end
 HOUSE_WIDE, HOUSE_NARROW = 280, 150  # the house's side in pixels
 NEEDED_COLOURS = {"installer": theme.WORKSHOP_BLUE, "archives": theme.WORKSHOP_LIME,
-                  "prefix": theme.FOREST_SLATE}  # the needed box's blocks
+                  "prefix": theme.FOREST_SLATE, "disc": theme.WORKSHOP_ORANGE}  # its blocks
+# Step 3's "After a good run" choice: cleanup.MODES in plain words.
+CLEANUP_WORDS = {"none": "Keep the installer", "installer": "Delete the installer",
+                 "folder": "Delete the installer's whole folder"}
+CHANGES_SHORT = "What the installer changed"
+FIND_SHORT = "The installed program (a guess)"
+DISC_LEAD = ("gitfurl detaches it when you choose another installer, press Detach or close the "
+             "window.")
+DELETE_TITLE = "Delete the disc image?"
 NAV = (("build", "Build", theme.WORKSHOP_BLUE, 2),  # the rail's tabs: key, word, block, knobs
        ("history", "History", theme.WORKSHOP_LIME, 2),
        ("settings", "Settings", theme.WORKSHOP_YELLOW, 1))
@@ -114,6 +130,31 @@ def step_header(number: int, title: str) -> QWidget:
     row.addWidget(label(str(number), "numeral", wrap=False))
     row.addWidget(label(title, "steptitle", wrap=False), 1, Qt.AlignVCenter)
     return box
+
+
+def inset(number: str, title: str = "") -> tuple[QFrame, QVBoxLayout, QHBoxLayout]:
+    """A sub-step in its own inset box: a small number and a title (the booklet's sub-steps).
+    Returns the box, its column and its title row (for the step's one control beside the
+    number)."""
+    box = QFrame(objectName="inset")
+    lay = QVBoxLayout(box)
+    lay.setContentsMargins(S["md"], S["xs"], S["md"], S["xs"])
+    lay.setSpacing(S["xs"])
+    head = QHBoxLayout()
+    head.setSpacing(S["sm"])
+    head.addWidget(label(number, "subnum", wrap=False))
+    if title:
+        head.addWidget(label(title, "subtitle", wrap=False))
+    lay.addLayout(head)
+    return box, lay, head
+
+
+def synced(box: QCheckBox, on: bool) -> None:
+    """Show `on` without calling the box's toggled handler."""
+    if box.isChecked() != on:
+        box.blockSignals(True)
+        box.setChecked(on)
+        box.blockSignals(False)
 
 
 class TextDialog(QDialog):
@@ -191,8 +232,13 @@ class BookletWindow(QMainWindow):
         super().__init__()
         self.which = which
         self.create_prefix = route.native_prefix_create  # how a native run makes its prefix
-        # the saved defaults (Settings): only the detailed log applies to this window's runs
-        self.opts = model.Options(detailed_log=installprefs.load().detailed_log)
+        # the saved defaults (Settings): the detailed log, the scan, the changes report and
+        # the installed-program guess start as saved
+        prefs = installprefs.load()
+        self.opts = model.Options(detailed_log=prefs.detailed_log, scan=prefs.scan,
+                                  show_changes=prefs.show_changes,
+                                  find_program=prefs.find_program)
+        self.disc = core.DiscSlot()  # the disc image this window attached, if any
         self.switches: dict[str, QCheckBox] = {}
         self.entered: dict = {}  # page key: called when the page is shown
         self.installer = ""
@@ -306,6 +352,16 @@ class BookletWindow(QMainWindow):
         needed_row.addWidget(self.needed)
         needed_row.addStretch(1)
         left.addLayout(needed_row)
+        # 1a Attach the disc: shown while the installer is the Setup on a disc gitfurl attached
+        self.disc_step, dl, dhead = inset("1a", "Attach the disc")
+        self.detach_btn = QPushButton("Detach")
+        self.detach_btn.clicked.connect(self.detach_clicked)
+        dhead.addStretch(1)
+        dhead.addWidget(self.detach_btn)
+        self.disc_text = label("", "muted")
+        dl.addWidget(self.disc_text)
+        self.disc_step.hide()
+        left.addWidget(self.disc_step)
         left.addStretch(1)
         header.addLayout(left, 1)
         right = QVBoxLayout()
@@ -343,6 +399,16 @@ class BookletWindow(QMainWindow):
         self.crc_box.toggled.connect(lambda on: self._set(accept_bad_index_crc=on))
         cl.addWidget(self.crc_lead)
         cl.addWidget(self.crc_box)
+        # 2a Scan first: the ClamAV scan as the check step's callout
+        self.scan_box, scl, shead = inset("2a")
+        self.scan_check = QCheckBox(core.SCAN_TITLE)
+        self.scan_check.toggled.connect(lambda on: self._set(scan=on))
+        shead.addWidget(self.scan_check, 1)
+        self.scan_note = label(core.SCAN_NOTE, "muted")
+        scl.addWidget(self.scan_note)
+        self.scan_box.hide()
+        cl.addWidget(self.scan_box)
+        self.switches["scan"] = self.scan_check
         check_col.addWidget(check)
         check_col.addStretch(1)
         build_col = QVBoxLayout()
@@ -354,16 +420,48 @@ class BookletWindow(QMainWindow):
         al.setSpacing(S["md"])
         self.summary = label()
         al.addWidget(self.summary)
+        # 3a After a good run: the cleanup, the disc image and what the result also shows
+        self.after_box, xl, xhead = inset("3a", "After a good run")
+        self.cleanup_pick = QComboBox()
+        for key in MODES:
+            self.cleanup_pick.addItem(CLEANUP_WORDS[key], key)
+        self.cleanup_pick.setToolTip(core.CLEANUP_NOTE)
+        self.cleanup_pick.currentIndexChanged.connect(
+            lambda _i: self._set(cleanup=self.cleanup_pick.currentData()))
+        xhead.addWidget(self.cleanup_pick)
+        xhead.addStretch(1)
+        self.delete_image_box = QCheckBox(discdelete.LABEL)
+        self.delete_image_box.toggled.connect(lambda on: self._set(delete_image=on))
+        self.delete_image_box.hide()
+        xl.addWidget(self.delete_image_box)
+        also = QHBoxLayout()
+        also.setSpacing(S["md"])
+        also.addWidget(label("Also show:", "muted", wrap=False))
+        self.changes_check = QCheckBox(CHANGES_SHORT)
+        self.changes_check.setToolTip(core.CHANGES_NOTE + " Setup route only: on, gitfurl "
+                                      "runs Setup.")
+        self.changes_check.toggled.connect(lambda on: self._set(show_changes=on))
+        self.find_check = QCheckBox(FIND_SHORT)
+        self.find_check.setToolTip(core.FIND_NOTE + " Setup route only.")
+        self.find_check.toggled.connect(lambda on: self._set(find_program=on))
+        also.addWidget(self.changes_check)
+        also.addWidget(self.find_check)
+        also.addStretch(1)
+        xl.addLayout(also)
+        self.after_box.hide()
+        al.addWidget(self.after_box)
+        self.switches["show_changes"] = self.changes_check
+        self.switches["find_program"] = self.find_check
         row = QHBoxLayout()
         self.install = QPushButton("Build it", objectName="primary")
         self.install.clicked.connect(self.install_clicked)
         row.addWidget(self.install)
         self.reason = label("", "muted")
         row.addWidget(self.reason, 1)
-        al.addLayout(row)
         self.adv_toggle = QPushButton("Advanced \u25b8", objectName="link")
         self.adv_toggle.clicked.connect(self.toggle_advanced)
-        al.addWidget(self.adv_toggle, 0, Qt.AlignLeft)
+        row.addWidget(self.adv_toggle, 0, Qt.AlignVCenter)
+        al.addLayout(row)
         self.advanced = QScrollArea(objectName="advanced")
         self.advanced.setWidgetResizable(True)
         self.advanced.setFixedHeight(200)
@@ -389,7 +487,8 @@ class BookletWindow(QMainWindow):
         self.outcome = label("", "outcome")
         self.where = label()
         self.next = label()
-        for w in (self.outcome, self.where, self.next):
+        self.after_lines = label("", "muted")  # the cleanup and the disc image's outcome
+        for w in (self.outcome, self.where, self.next, self.after_lines):
             wl.addWidget(w)
         wrow = QHBoxLayout()
         self.open_btn = QPushButton("Open folder")
@@ -398,7 +497,9 @@ class BookletWindow(QMainWindow):
         self.details_btn.clicked.connect(self.show_details)
         self.keep_btn = QPushButton("Try again and keep them")
         self.keep_btn.clicked.connect(self.retry_keeping)
-        for b in (self.open_btn, self.details_btn, self.keep_btn):
+        self.report_btn = QPushButton(core.AFTER_INSTALL_TITLE)
+        self.report_btn.clicked.connect(self.show_after_report)
+        for b in (self.open_btn, self.details_btn, self.report_btn, self.keep_btn):
             wrow.addWidget(b)
         wrow.addStretch(1)
         wl.addLayout(wrow)
@@ -416,6 +517,8 @@ class BookletWindow(QMainWindow):
         self.bar.setTextVisible(False)
         self.bar.setRange(0, 100)
         fl.addWidget(self.bar, 1)
+        self.rate = label("", "muted", wrap=False)  # the rate and ETA, or a note that stays
+        fl.addWidget(self.rate)
         self.stop = QPushButton("Stop")
         self.stop.clicked.connect(self.stop_clicked)
         fl.addWidget(self.stop)
@@ -468,7 +571,8 @@ class BookletWindow(QMainWindow):
             if app is not None:
                 app.setStyleSheet(stylesheet())
         if self.run is None:
-            self.switches["detailed_log"].setChecked(install.detailed_log)
+            for key in ("detailed_log", "scan", "show_changes", "find_program"):
+                self.switches[key].setChecked(getattr(install, key))
 
     def closeEvent(self, event):  # noqa: N802 - Qt's name
         """While a run goes on: ask first (Cancel is the default; no keeps it running). Yes
@@ -490,6 +594,7 @@ class BookletWindow(QMainWindow):
         prefs = viewprefs.load()
         if prefs.remember_size:
             viewprefs.save(replace(prefs, size=f"{self.width()}x{self.height()}"))
+        self.detach_disc()  # the run has ended; a failure is shown and tried again at exit
         super().closeEvent(event)
 
     def _row(self, lay, widget, note):
@@ -516,10 +621,17 @@ class BookletWindow(QMainWindow):
         self.prefix_pick.currentIndexChanged.connect(self._prefix_picked)
         self._row(lay, self.prefix_pick, "")
         lay.addWidget(label(core.DEST_TITLE))
+        dest_row = QWidget()
+        drow = QHBoxLayout(dest_row)
+        drow.setContentsMargins(0, 0, 0, 0)
         self.dest = QLineEdit()
         self.dest.setPlaceholderText("C:\\Games\\<prefix>")
         self.dest.editingFinished.connect(lambda: self._set(destination=self.dest.text()))
-        self._row(lay, self.dest, core.DEST_NOTE)
+        drow.addWidget(self.dest, 1)
+        self.dest_browse = QPushButton("Browse\u2026")  # inside an existing prefix's drive C:
+        self.dest_browse.clicked.connect(self.browse_dest)
+        drow.addWidget(self.dest_browse)
+        self._row(lay, dest_row, core.DEST_NOTE)
         self.dest_wine = label(core.DEST_WINE, "muted")  # shown on the Wine/Proton route
         self.dest_wine.setContentsMargins(28, 0, 0, S["xs"])
         lay.addWidget(self.dest_wine)
@@ -542,11 +654,18 @@ class BookletWindow(QMainWindow):
             rt.addWidget(radio)
         rt.addStretch(1)
         lay.addLayout(rt)
+        self.proton_row = QWidget()
+        prow = QHBoxLayout(self.proton_row)
+        prow.setContentsMargins(0, 0, 0, 0)
         self.proton = QLineEdit()
         self.proton.setPlaceholderText("Proton folder (optional)")
         self.proton.editingFinished.connect(lambda: self._set(proton_path=self.proton.text()))
-        self.proton.hide()
-        lay.addWidget(self.proton)
+        prow.addWidget(self.proton, 1)
+        self.proton_btn = QPushButton("Folder\u2026")
+        self.proton_btn.clicked.connect(self.choose_proton)
+        prow.addWidget(self.proton_btn)
+        self.proton_row.hide()
+        lay.addWidget(self.proton_row)
         self._switch(lay, "Let Wine offer Mono and Gecko", "Wine may then download them.",
                      "wine_addons")
         self._switch(lay, "Link archives under the names Setup expects",
@@ -577,8 +696,38 @@ class BookletWindow(QMainWindow):
         self.refresh()
 
     def _runtime(self, key):
-        self.proton.setVisible(key == "proton")
+        self.proton_row.setVisible(key == "proton")
         self._set(runtime=key)
+
+    def ask_dir(self, title: str, initialdir: str, mustexist: bool = True) -> str:
+        """The folder dialog, called as the classic window's askdirectory ("" when
+        cancelled)."""
+        return QFileDialog.getExistingDirectory(self, title, initialdir)
+
+    def browse_dest(self):
+        """Install folder's Browse: a folder inside the chosen prefix's drive C:
+        (planview.pick_destination, as the classic window)."""
+        page = self.page
+        if self.run is not None or not page.prefix:
+            return
+        from gitfurl.extract import default_destination
+
+        text, problem = core.pick_destination(
+            prefixes_root() / page.prefix,
+            self.dest.text().strip() or default_destination(page.prefix), page.prefix,
+            self.ask_dir)
+        if problem is not None:
+            self.notice("Install folder", problem)
+        elif text is not None:
+            self.dest.setText(text)
+            self._set(destination=text)
+
+    def choose_proton(self):
+        start = self.proton.text().strip() or str(Path.home())
+        path = QFileDialog.getExistingDirectory(self, "Choose the Proton folder", start)
+        if path:
+            self.proton.setText(path)
+            self._set(proton_path=path)
 
     def _prefix_picked(self, _index):
         self._set(existing_prefix=self.prefix_pick.currentData() or "")
@@ -590,7 +739,10 @@ class BookletWindow(QMainWindow):
             self.refresh()
 
     def set_installer(self, path: str):
-        """A new installer: its own name, and the CRC opt-ins back to off."""
+        """A new installer: its own name, and the CRC opt-ins and the disc image's delete
+        back to off."""
+        if path.strip() != self.installer.strip():
+            self.opts.delete_image = False  # another installer: back to off
         self.installer = path
         self.title_override = None
         self.opts.accept_bad_index_crc = self.opts.keep_bad_file_crc = False
@@ -600,27 +752,59 @@ class BookletWindow(QMainWindow):
         self._fit()
         self.refresh()
 
-    def attach_disc(self, image: Path) -> str | None:
-        """Hook for disc images (gitfurl.media on the disc-images branch): attach the picked
-        image and return the setup program on it, or None when that is not possible."""
-        return None
+    def detach_disc(self, window: bool = True) -> bool:
+        """Detach the disc gitfurl attached; True when none is attached any more. A failure
+        names the device and the commands that remove it by hand, and the disc stays
+        recorded, so the next call (another choice, closing the window) tries again."""
+        ok, text = self.disc.detach()
+        if text is not None:
+            if window:
+                self.notice("Disc not detached", text)
+            else:  # the window is gone
+                print(f"gitfurl: disc not detached: {text}", file=sys.stderr)
+        return ok
+
+    def detach_clicked(self):
+        if self.run is None and self.detach_disc():
+            self.set_installer("")
+
+    def use_installer(self, path: str):
+        """An installer, or a disc image: attach that read-only (after an approval that names
+        it) and use the Setup on it. A disc attached before is detached first."""
+        try:
+            image = media.probe(path)
+        except ValueError as exc:  # DiscError, or a path with an embedded NUL byte
+            self.notice("Disc image", f"{media.plain(exc)}. Nothing was attached.")
+            return
+        if image is None:
+            self.detach_disc()  # on failure it stays recorded and is tried again on closing
+            self.set_installer(path)
+            return
+        if not self.confirm(TextDialog(self, "Attach the disc image?",
+                                       core.DiscSlot.attach_summary(image),
+                                       "\n".join(image.describe()), ok="Attach")):
+            return
+        if not self.detach_disc():
+            return  # the disc before is still attached; it was named with the commands
+        problem = self.disc.attach(image)
+        if problem is not None:
+            self.notice("Disc not attached", problem)
+            return
+        self.set_installer(str(self.disc.attached.setup))
 
     def choose_installer(self):
-        path, _ = QFileDialog.getOpenFileName(
-            self, "Choose the installer", str(Path.home()),
-            "Installers (*.exe *.EXE *.iso *.ISO);;All files (*)")
-        if not path:
+        if self.run is not None:
             return
-        if path.lower().endswith(".iso"):
-            setup = self.attach_disc(Path(path))
-            if setup is None:
-                self.notice("Disc images", "This window cannot open disc images yet. Choose "
-                            "the setup program on the mounted disc instead.")
-                return
-            path = setup
-        self.set_installer(path)
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Choose the installer or a disc image", str(Path.home()),
+            "Installers and disc images (*.exe *.EXE *.msi *.MSI *.iso *.ISO);;All files (*)")
+        if path:
+            self.use_installer(path)
 
     def refresh(self):
+        scan_ok, scan_reason = core.scan_option_state(scanmod.find_clamscan())
+        if not scan_ok:
+            self.opts.scan = False  # as the classic window: off while clamscan is missing
         try:
             opts = self.opts
             if self.done_prefix:  # after a run: this page shows that run's prefix
@@ -631,6 +815,8 @@ class BookletWindow(QMainWindow):
         except Exception as exc:  # noqa: BLE001 - shown; nothing runs
             self.page = model.Booklet(problems=[f"The plan could not be made: {exc}"])
         page = self.page
+        on_disc = self.disc.on_selected(self.installer)
+        page.disc = media.plain(self.disc.attached.image.path.name) if on_disc else ""
         if not self.title.hasFocus() or page.installer is None:
             self.title.setText(page.title)
         self._fill_needed(page)
@@ -643,9 +829,14 @@ class BookletWindow(QMainWindow):
         self.crc_lead.setVisible(page.crc_offer or self.opts.accept_bad_index_crc)
         self.crc_box.setVisible(page.crc_offer or self.opts.accept_bad_index_crc)
         self.dest_wine.setVisible(page.route == "wine")
+        browse_ok, browse_why = (core.destination_browse_state(prefixes_root() / page.prefix)
+                                 if page.prefix else (False, core.DEST_NO_BROWSE))
+        self.dest_browse.setEnabled(browse_ok and self.run is None)
+        self.dest_browse.setToolTip(browse_why)
         self.summary.setText(build_text(page.summary) or ("Pick an installer first; the plan shows here."
                                               if page.installer is None else ""))
         busy = self.run is not None
+        self._fill_options(page, busy, scan_ok, scan_reason, on_disc)
         self.install.setEnabled(page.ready and not busy)
         why = ("A run is in progress." if busy else
                "Done. Choose another installer for the next game." if page.done else
@@ -653,6 +844,38 @@ class BookletWindow(QMainWindow):
                "Build it is off until the checks pass.")
         self.reason.setText(why)
         self.choose.setEnabled(not busy)
+
+    def _fill_options(self, page, busy: bool, scan_ok: bool, scan_reason: str, on_disc: bool):
+        """The disc sub-step, the scan callout and the last step's options, from self.opts."""
+        opts, chosen = self.opts, page.installer is not None
+        self.disc_step.setVisible(on_disc)
+        if on_disc:
+            att = self.disc.attached
+            self.disc_text.setText(f"Mounted read-only at {media.plain(att.mountpoint)} "
+                                   f"({att.device}). {DISC_LEAD}")
+        self.detach_btn.setEnabled(not busy)
+        self.scan_box.setVisible(chosen)
+        synced(self.scan_check, opts.scan)
+        self.scan_check.setEnabled(scan_ok and not busy)
+        self.scan_note.setText(scan_reason)
+        self.scan_check.setToolTip(scan_reason)
+        self.scan_note.setVisible(not (self.narrow and scan_ok))  # a reason it is off stays
+        self.after_box.setVisible(chosen)
+        index = self.cleanup_pick.findData(opts.cleanup)
+        if index != self.cleanup_pick.currentIndex():
+            self.cleanup_pick.blockSignals(True)
+            self.cleanup_pick.setCurrentIndex(max(index, 0))
+            self.cleanup_pick.blockSignals(False)
+        offer = self.disc.offers_delete(self.installer)
+        if not offer:
+            opts.delete_image = False
+        self.delete_image_box.setVisible(offer)
+        synced(self.delete_image_box, opts.delete_image)
+        synced(self.changes_check, opts.show_changes)
+        synced(self.find_check, opts.find_program)
+        for w in (self.cleanup_pick, self.delete_image_box, self.changes_check,
+                  self.find_check):
+            w.setEnabled(not busy)
 
     def set_house(self, house: model.House):
         self.house_state = house
@@ -752,29 +975,65 @@ class BookletWindow(QMainWindow):
         page, opts = self.page, self.opts
         if not page.ready:
             return
+        if self.disc.cleanup_refused(opts.cleanup, self.installer):
+            self.notice("Cleanup not allowed", core.cleanup_refusal_text())
+            return
+        native = page.route == "native"
+        prefix = page.choice.extract.prefix if native else prefixes_root() / page.prefix
         try:
-            if page.route == "native":
-                full = model.native_full_text(page, opts)
+            scan_plan = (scanmod.build_scan_plan(page.installer, scanmod.find_clamscan())
+                         if opts.scan else None)
+        except ValueError as exc:
+            self.notice("Cannot scan", f"{model.sentence(str(exc))} Nothing was run.")
+            return
+        try:
+            protect = [prefix, page.choice.extract.dest] if native else [prefix]
+            clean = plan_cleanup(page.installer, opts.cleanup,
+                                 [*protect, *protected_roots(), logs_root()])
+        except ValueError as exc:
+            self.notice("Cleanup not allowed", f"{model.sentence(str(exc))} Nothing was run.")
+            return
+        cleanup_text = clean.describe() if opts.cleanup != "none" else None
+        delete_disc = self.disc.delete_wanted(opts.delete_image, self.installer)
+        if delete_disc is not None:
+            problem = core.DiscSlot.delete_refused(delete_disc, prefix)
+            if problem is not None:
+                self.notice("Cannot delete the disc image", problem)
+                return
+        summary, tail = page.summary, self.disc.note(self.installer)
+        if delete_disc is not None:
+            line = core.as_sentence(discdelete.plan_line(delete_disc.image))
+            summary += f"\n{line}"
+            tail += f"\n\n{line}"
+        try:
+            if native:
+                db = scanmod.database_info(scan_plan.clamscan) if scan_plan is not None else None
+                full = model.native_full_text(page, opts, scan_plan, db, cleanup_text) + tail
                 wine = None
             else:
                 now = datetime.now()
-                wine = model.wine_plan(page, opts, now)
+                wine = model.wine_plan(page, opts, now, scan_plan, cleanup_text, tail)
                 full = wine[2]
         except (ValueError, OSError) as exc:
             self.notice("Cannot build", "The plan could not be made. Nothing was run.",
                         str(exc))
             return
         sections = core.plan_sections(
-            full, page.summary, page.destination if page.route == "native" else "",
-            page.prefix, page.create, opts.runtime)
-        dialog = TextDialog(self, "Install this game?", page.summary, ok="Install",
+            full, summary, page.destination if native else "", page.prefix, page.create,
+            opts.runtime)
+        dialog = TextDialog(self, "Install this game?", summary, ok="Install",
                             sections=sections)
         if not self.confirm(dialog):
             return
+        # one run at a time: the cleanup and the disc image's delete are chosen again for the
+        # next run, as in the classic window
+        self.opts.cleanup, self.opts.delete_image = "none", False
+        extras = {"clean": clean, "delete": delete_disc, "prefix": prefix, "scan": scan_plan,
+                  "changes": opts.show_changes, "find": opts.find_program, "tl": None}
         if wine is None:
-            self.start_native(page, opts)
+            self.start_native(page, opts, extras)
         else:
-            self.start_wine(page, opts, *wine[:2])
+            self.start_wine(page, opts, *wine[:2], extras)
 
     def _timeline(self, page, prefix: Path, target=None):
         tl = tlmod.Timeline()
@@ -783,9 +1042,13 @@ class BookletWindow(QMainWindow):
         tlmod.approval_entry(tl, "window")
         return tl
 
-    def _begin(self, kind, control, tl, fn, plan=None):
+    def _begin(self, kind, control, tl, fn, plan=None, extras=None, relaunch=None):
+        """Start fn on the worker thread. `extras`: what the approval chose for after the run
+        (the cleanup plan, the disc to delete, the scan); `relaunch(scan_result)` runs the
+        same plan again after a ClamAV match you chose to override."""
         self.run = {"kind": kind, "control": control, "timeline": tl, "notes": [],
-                    "stage": 0, "page": self.page, "stopping": False, "plan": plan}
+                    "stage": 0, "page": self.page, "stopping": False, "plan": plan,
+                    "extras": extras or {}, "relaunch": relaunch}
         self.asks = []
         self.last = None
         self.what.hide()
@@ -793,6 +1056,8 @@ class BookletWindow(QMainWindow):
         self.footer.show()
         self.stop.setEnabled(True)
         self.bar.setValue(0)
+        self.rate.setText("")
+        restyle(self.rate, tone="")
         self._show_stage(0)
         worker = Worker(fn)
         worker.sample.connect(self._sample)
@@ -801,42 +1066,53 @@ class BookletWindow(QMainWindow):
         self.refresh()
         worker.start()
 
-    def start_native(self, page, opts):
+    def start_native(self, page, opts, extras, scan_result=None, allow_hit=False):
         plan = page.native_plan
         xplan = plan.extract
         control = route.NativeControl()
-        tl = self._timeline(page, xplan.prefix, xplan.target)
+        tl = extras["tl"] or self._timeline(page, xplan.prefix, xplan.target)
+        extras["tl"] = tl
         record = activity.Activity()
         create = self.create_prefix
+        memory, detailed = opts.memory_limit, opts.detailed_log
 
         def work(emit):
             return route.perform_native(
-                plan, control, memory_limit=opts.memory_limit,
+                plan, control, memory_limit=memory, scan_plan=extras["scan"],
+                scan_result=scan_result, allow_scan_hit=allow_hit,
                 on_progress=lambda d, t, e: emit(core.NativeSample(d, t, e)), on_note=emit,
-                detailed_log=opts.detailed_log, timeline=tl, activity=record, create=create)
+                detailed_log=detailed, timeline=tl, activity=record, create=create)
 
-        self._begin("native", control, tl, work)
+        self._begin("native", control, tl, work, extras=extras,
+                    relaunch=lambda result: self.start_native(page, opts, extras, result, True))
 
-    def start_wine(self, page, opts, plan, staging):
+    def start_wine(self, page, opts, plan, staging, extras, scan_result=None,
+                   allow_hit=False):
         from gitfurl.namelinks import run_staged
         from gitfurl.runner import RunControl, RunOptions, run_tracked
 
         control = RunControl()
-        tl = self._timeline(page, plan.prefix)
+        tl = extras["tl"] or self._timeline(page, plan.prefix)
+        extras["tl"] = tl
         tool = self.which("umu-run" if opts.runtime == "proton" else "wine")
         create = not plan.prefix.is_dir()
+        track = extras["changes"] or extras["find"]
+        detailed = opts.detailed_log
 
         def work(emit):
             # Setup's own message boxes (unattended runs): the bridge hands each box to this
             # window's thread through the worker's signal and waits for the dialog's answer.
             options = RunOptions(on_progress=emit, progress_interval=3.0,
-                                 detailed_log=opts.detailed_log, control=control, on_note=emit,
+                                 detailed_log=detailed, control=control, on_note=emit,
                                  stall_after_s=core.WINDOW_STALL_S, timeline=tl,
-                                 on_prompt=core.PromptBridge(emit))
-            return run_staged(staging, lambda: run_tracked(plan, tool, create, False,
+                                 on_prompt=core.PromptBridge(emit), scan_result=scan_result,
+                                 allow_scan_hit=allow_hit)
+            return run_staged(staging, lambda: run_tracked(plan, tool, create, track,
                                                            options=options), on_line=emit)
 
-        self._begin("wine", control, tl, work, plan)
+        self._begin("wine", control, tl, work, plan, extras=extras,
+                    relaunch=lambda result: self.start_wine(page, opts, plan, staging, extras,
+                                                            result, True))
 
     def _show_stage(self, index: int):
         run = self.run
@@ -855,15 +1131,28 @@ class BookletWindow(QMainWindow):
         if isinstance(smp, core.PromptRequest):  # Setup's own message box: ask the user
             self.ask_setup(smp)
             return
+        stages = run["page"].stages
         if isinstance(smp, str):
             run["notes"].append(smp)
+            if core.keeps_note(smp) and not run["stopping"]:  # a crash or a stall: it stays
+                self.rate.setText(smp.splitlines()[0])
+                restyle(self.rate, tone="warn")
+            if smp.startswith("ClamAV scan") and stages[run["stage"]] == model.SCAN_STAGE:
+                self._show_stage(run["stage"] + 1)  # the scan passed
             return
-        stages = run["page"].stages
-        work = 1 if stages[0] == "Create the prefix" else 0
-        if run["stage"] != work:
+        work = model.work_stage(stages)
+        if run["stage"] < work:
             self._show_stage(work)
-        if isinstance(smp, core.NativeSample):
-            self.bar.setValue(int(smp.percent))
+        try:
+            if isinstance(smp, core.NativeSample):
+                self.bar.setValue(int(smp.percent))
+                line = smp.line()
+            else:  # Setup's payload read is not the installation's progress
+                line = f"{smp.line()} (payload read, not install progress)"
+        except Exception:  # noqa: BLE001 - a bad sample must not stop the run's display
+            line = "Progress is unavailable for this run."
+        if self.rate.property("tone") != "warn":
+            self.rate.setText(line.splitlines()[0] if line else "")
 
     def ask_setup(self, req) -> SetupAsksDialog:
         """Show one of Setup's message boxes; the answer (or None) goes back to the run."""
@@ -905,33 +1194,90 @@ class BookletWindow(QMainWindow):
     def _ended(self, state, value):
         run, self.run = self.run, None
         run["worker"].wait()
-        page, tl = run["page"], run["timeline"]
-        log = None
-        if state == "error":
+        page, tl, extras = run["page"], run["timeline"], run["extras"]
+        stopping = run["stopping"] or run["control"].cancelled
+        # lines: added to the result text and What happened; shown: What happened only
+        log, after, lines, shown, prefix = None, "", [], [], extras.get("prefix")
+        clean = extras.get("clean")
+        cleaning = clean is not None and clean.mode != "none"
+        if state == "error" and isinstance(value, scanmod.ScanBlocked):
+            if self.scan_override(run, value, stopping):
+                return  # the same plan runs again, the match allowed
+            what = whatmod.WhatHappened("The ClamAV scan stopped the run. Nothing was run or "
+                                        "created.", next="see Details.", tone=whatmod.WARN)
+            result = str(value)
+            lines.append(self.finish_delete(extras, False, "the ClamAV scan stopped the run"))
+        elif state == "error":
             what = whatmod.WhatHappened(f"The run failed: {value}", next="see Details.",
                                         tone=whatmod.FAIL)
             result = str(value)
+            lines.append(self.finish_delete(
+                extras, False, "the unpack failed" if run["kind"] == "native"
+                else "the run failed"))
         elif run["kind"] == "native":
             xplan = page.native_plan.extract
             res = value.result
             what = whatmod.native(res.status if res else value.status,
                                   res.result if res else None, xplan.target, page.prefix,
                                   tl.entries(), core.window_words(value.message or ""))
-            result, _tone = core.native_end_text(value, None, run["notes"])
+            cleanup_line = None
+            if cleaning:
+                if core.native_cleanup_allowed(value, stopping):
+                    deleted, problems = perform_cleanup(clean, 0)
+                    cleanup_line = f"Cleanup: deleted {deleted} file(s)" + (
+                        f", {len(problems)} problem(s)" if problems else "")
+                else:
+                    cleanup_line = "Cleanup skipped: you pressed Stop." if stopping else "skipped"
+            if res is not None and res.status == 0 and stopping:
+                run["notes"].append("Stop came after the unpack had finished; the files are "
+                                    "complete.")
+            result, _tone = core.native_end_text(value, cleanup_line, run["notes"])
+            if cleanup_line:  # the end text has it already; What happened shows it too
+                shown.append("Cleanup skipped." if cleanup_line == "skipped" else cleanup_line)
             log = res.log_path if res else None
+            if res is None:
+                done = (False, "the unpack did not complete")
+            elif stopping:
+                done = (False, "you pressed Stop")
+            else:
+                done = discdelete.native_success(res)
+            lines.append(self.finish_delete(extras, *done, log, prefix))
         else:
-            prefix = prefixes_root() / page.prefix
             plan = run["plan"]
             told = plan.unattended.target if plan is not None and plan.unattended else None
             report = getattr(value, "unattended", None)
             folder = (report.folder if report is not None and report.folder_exists
-                      else prefix / "drive_c")
+                      else prefixes_root() / page.prefix / "drive_c")
+            changes = getattr(value, "changes", None)
             what = whatmod.wine(value, page.prefix, run["control"].cancelled, told, folder,
-                                None, tl.entries())
+                                changes, tl.entries())
             facts = describe_result(value)
             result = (f"Installer exited with status {value.status}\n{facts or ''}\n"
                       f"Local log: {value.log_path}")
             log = value.log_path
+            if cleaning:
+                if run["control"].cancelled:
+                    lines.append("Cleanup skipped.")
+                elif value.status == 0:
+                    deleted, problems = perform_cleanup(clean, value.status)
+                    lines.append(f"Cleanup: deleted {deleted} file(s)" + (
+                        f", {len(problems)} problem(s)" if problems else ""))
+                else:
+                    lines.append("Cleanup skipped: the installer did not exit with status 0.")
+            if run["control"].cancelled:
+                lines.append(self.finish_delete(extras, False, "the run was stopped", log,
+                                                prefix))
+            else:
+                lines.append(self.finish_delete(
+                    extras, value.status == 0, f"the installer exited with status "
+                    f"{value.status}", log, prefix))
+            if changes is not None and not run["control"].cancelled:
+                after = core.after_install_text(changes, extras.get("changes", False),
+                                                extras.get("find", False),
+                                                prefixes_root() / page.prefix)
+        lines = [ln for ln in lines if ln]
+        result += "".join(f"\n{ln}" for ln in lines)
+        lines = shown + lines
         try:
             tl.save(logs_root(), page.prefix)
         except OSError:
@@ -941,7 +1287,8 @@ class BookletWindow(QMainWindow):
         good = state == "ok" and not stopped and what.tone != whatmod.FAIL
         self.last = {"what": what, "result": result, "log": log, "timeline": tl, "good": good,
                      "crc": bool(state == "ok" and run["kind"] == "native" and value.result
-                                 and value.result.result.crc_errors)}
+                                 and value.result.result.crc_errors),
+                     "lines": lines, "after": after}
         self.done_prefix = page.prefix if good else None
         stages = page.stages
         self.set_house(model.house_for(stages, run["stage"], "ok" if good else "fail"))
@@ -951,6 +1298,46 @@ class BookletWindow(QMainWindow):
         self._show_what()
         self.refresh()
 
+    def scan_override(self, run, blocked, stopping: bool) -> bool:
+        """After a ClamAV match (not an error, not a Stop): a second confirmation whose
+        default is Cancel. True when the run was started again with the match allowed."""
+        result = blocked.result
+        if result is None or result.status != scanmod.HIT or stopping \
+                or run["relaunch"] is None:
+            return False
+        title, text = core.scan_override_question(blocked, run["kind"] == "native")
+        question = text.rsplit("\n\n", 1)[-1]
+        if not self.confirm(TextDialog(self, title, question, str(blocked),
+                                       ok="Unpack anyway" if run["kind"] == "native"
+                                       else "Run anyway")):
+            return False
+        run["relaunch"](result)
+        return True
+
+    def finish_delete(self, extras, success: bool, why: str, log_path=None,
+                      prefix=None) -> str:
+        """After the run: discdelete.finish() for the disc chosen at the approval (detach,
+        the checks, then a last question whose default is Keep). Returns the outcome line
+        ("" when nothing was chosen); it never changes how the run ended."""
+        attached, extras["delete"] = extras.get("delete"), None
+        if attached is None:
+            return ""
+
+        def ask(text):
+            return self.confirm(TextDialog(self, DELETE_TITLE, text,
+                                           core.DiscSlot.delete_detail(attached),
+                                           ok="Delete", cancel="Keep"))
+
+        outcome, cleared = self.disc.finish_delete(attached, success, why, ask, prefix)
+        if cleared:  # detached: its Setup is gone from the page
+            self.installer = ""
+        line = outcome.line()
+        tl = extras.get("tl")
+        if tl is not None:
+            tl.add("cleanup", line, "you chose to delete the disc image after this run")
+        discdelete.append_log(log_path, line)
+        return line
+
     def _show_what(self):
         what = self.last["what"]
         self.outcome.setText(what.outcome)
@@ -959,6 +1346,10 @@ class BookletWindow(QMainWindow):
         self.where.setVisible(bool(what.where))
         self.next.setText(f"Next: {what.next}" if what.next else "")
         self.next.setVisible(bool(what.next))
+        lines = self.last.get("lines") or []
+        self.after_lines.setText("\n".join(lines))
+        self.after_lines.setVisible(bool(lines))
+        self.report_btn.setVisible(bool(self.last.get("after")))
         self.open_btn.setEnabled(what.folder is not None)
         self.keep_btn.setVisible(self.last["crc"])
         self.small_house.setVisible(self.last["good"])
@@ -985,13 +1376,22 @@ class BookletWindow(QMainWindow):
         return [("Summary", "\n".join(what.lines()) + "\n\nInventory\n"
                  + "\n".join(f"  {ln}" for ln in what.inventory)),
                 ("Result", last["result"]), ("Timeline", last["timeline"].text()),
-                ("Run log", log)]
+                ("Run log", log)] + ([(core.AFTER_INSTALL_TITLE, last["after"])]
+                                     if last.get("after") else [])
 
     def show_details(self):
         if self.last is None:
             return
         self.confirm(TextDialog(self, "What happened: details", self.last["what"].outcome,
                                 cancel="Close", tabs=self.details_tabs()))
+
+    def show_after_report(self):
+        """The result step's report: what the installer changed, the installed program."""
+        if not (self.last and self.last.get("after")):
+            return
+        self.confirm(TextDialog(self, core.AFTER_INSTALL_TITLE, "Read from the prefix before "
+                                "and after Setup ran. Nothing was changed.",
+                                self.last["after"], cancel="Close"))
 
     def retry_keeping(self):
         self.opts.keep_bad_file_crc = True
@@ -1033,4 +1433,7 @@ def run() -> int:
     win.resize(width, height)
     win.show()
     QTimer.singleShot(0, win.refresh)
-    return app.exec()
+    try:
+        return app.exec()
+    finally:  # also when the window ended another way than closeEvent
+        win.detach_disc(window=False)
