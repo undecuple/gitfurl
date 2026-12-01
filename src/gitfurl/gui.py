@@ -1094,7 +1094,10 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                 messagebox.showwarning("Disc not detached", text, parent=root)
             else:  # the window is gone
                 print(f"gitfurl: disc not detached: {text}", file=sys.stderr)
-            return False
+            if attached.device is not None:
+                return False
+            # A device that no longer shows this image is not gitfurl's any more: it was
+            # named above, and nothing is left to try again.
         disc["attached"] = None
         return True
 

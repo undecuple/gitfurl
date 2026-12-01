@@ -131,6 +131,52 @@ class FindSetupLinks(unittest.TestCase):
         with self.assertRaisesRegex(media.DiscError, "link or leads outside the disc"):
             media.find_setup(self.root)
 
+    def test_a_fifo_autorun_is_not_read(self):
+        os.mkfifo(self.root / "autorun.inf")
+        done = {}
+
+        def look():
+            try:
+                media.find_setup(self.root)
+            except media.DiscError as exc:
+                done["error"] = str(exc)
+
+        import threading
+        t = threading.Thread(target=look, daemon=True)
+        t.start()
+        t.join(timeout=10)
+        self.assertFalse(t.is_alive(), "reading a FIFO autorun.inf blocked")
+        self.assertIn("no single Setup", done.get("error", ""))
+
+    def test_a_linked_autorun_is_not_read(self):
+        (self.root / "launch.exe").write_bytes(b"MZ")
+        (self.outside / "autorun.inf").write_text("[autorun]\nopen=launch.exe\n")
+        (self.root / "autorun.inf").symlink_to(self.outside / "autorun.inf")
+        with self.assertRaisesRegex(media.DiscError, "no single Setup"):
+            media.find_setup(self.root)
+        self.assertIsNone(media._autorun_open(self.root / "autorun.inf"))
+
+    def test_autorun_is_read_up_to_64_kib(self):
+        (self.root / "launch.exe").write_bytes(b"MZ")
+        (self.root / "autorun.inf").write_bytes(b";" * 70000 + b"\n[autorun]\nopen=launch.exe\n")
+        self.assertIsNone(media._autorun_open(self.root / "autorun.inf"))
+        (self.root / "autorun.inf").write_text("[autorun]\nopen=launch.exe\n")
+        self.assertEqual(media.find_setup(self.root), self.root / "launch.exe")
+
+    def test_a_name_that_walks_into_a_file_is_no_setup(self):
+        (self.root / "setup.bin").write_bytes(b"MZ")
+        (self.root / "autorun.inf").write_text("[autorun]\nopen=setup.bin\\x\n")
+        with self.assertRaisesRegex(media.DiscError, "no single Setup"):
+            media.find_setup(self.root)
+
+    def test_an_unreadable_disc_is_a_disc_error(self):
+        with mock.patch.object(media.Path, "iterdir",
+                               side_effect=PermissionError(13, "Permission denied")):
+            with self.assertRaisesRegex(media.DiscError, "no single Setup.*could not be read"):
+                media.find_setup(self.root)
+        with mock.patch.object(media.Path, "iterdir", side_effect=OSError(5, "I/O error")):
+            self.assertIsNone(media._resolve_inside(self.root, "sub\\setup.exe"))
+
     def test_a_folder_named_setup_is_refused(self):
         (self.root / "setup.exe").mkdir()
         with self.assertRaisesRegex(media.DiscError, "not a regular file"):
@@ -245,6 +291,21 @@ class Commands(unittest.TestCase):
                     media._mount_of("/dev/loop12")
         self.assertIsNone(media._mount_of("/dev/loop99"))  # listed mounts, not this one
 
+    def test_findmnt_missing_or_null_fields_are_unreadable(self):
+        good = {"source": "/dev/loop12", "target": "/m", "fstype": "udf", "options": "ro"}
+        answers = [{"filesystems": [{**good, "target": None}]},
+                   {"filesystems": [{k: v for k, v in good.items() if k != "fstype"}]},
+                   {"filesystems": [{**good, "options": None}]},
+                   {"filesystems": ["not a record"]},
+                   {"filesystems": None}]
+        for answer in answers:
+            out = json.dumps(answer)
+            with mock.patch.object(media.subprocess, "run",
+                                   lambda argv, out=out, **kw: subprocess.CompletedProcess(
+                                       argv, 0, out, "")):
+                with self.assertRaisesRegex(media.DiscError, "could not be read", msg=out):
+                    media._mount_of("/dev/loop12")
+
     def test_a_timeout_is_a_disc_error(self):
         def slow(argv, **kw):
             raise subprocess.TimeoutExpired(argv, kw["timeout"])
@@ -285,6 +346,7 @@ class FakeUdisks:
         self.setup_times_out = False  # loop-setup makes the device, then times out
         self.mounted_at = None  # a different mount point (someone moved it)
         self.findmnt_fails = False
+        self.sysfs_fails = False
 
     def udisks(self, args, pass_fds=()):
         self.calls.append(args[0])
@@ -329,6 +391,8 @@ class FakeUdisks:
         return None
 
     def loop_devices(self):
+        if self.sysfs_fails:
+            raise PermissionError(13, "Permission denied")
         return [*self.OTHERS, *([self.DEVICE] if self.looped else [])]
 
     def __enter__(self):
@@ -396,8 +460,29 @@ class Attach(unittest.TestCase):
         with FakeUdisks(self.iso, self.mnt) as fake:
             disc = media.AttachedDisc(media.probe(self.iso)).__enter__()
             fake.image_path = self.dir / "other.iso"  # the device now backs something else
-            disc.detach()
+            with self.assertRaisesRegex(media.DiscError, "/dev/loop7 was left attached: it no "
+                                        "longer shows this disc image.*'losetup -l /dev/loop7' "
+                                        "or 'udisksctl info -b /dev/loop7'"):
+                disc.detach()
             self.assertNotIn("loop-delete", fake.calls)
+            self.assertIsNone(disc.device)  # not gitfurl's any more: nothing to try again
+            disc.detach()
+
+    def test_a_device_freed_by_autoclear_is_a_quiet_success(self):
+        with FakeUdisks(self.iso, self.mnt) as fake:
+            disc = media.AttachedDisc(media.probe(self.iso)).__enter__()
+            real_unmount = fake.udisks
+
+            def unmount_frees(args, pass_fds=()):
+                out = real_unmount(args, pass_fds)
+                if args[0] == "unmount":
+                    fake.looped = False  # autoclear
+                return out
+            fake.udisks = unmount_frees
+            with mock.patch.object(media, "_udisks", unmount_frees):
+                disc.detach()
+            self.assertEqual(fake.calls[-1], "unmount")
+            self.assertIsNone(disc.device)
 
     def test_a_failed_unmount_keeps_the_device_and_a_second_detach_succeeds(self):
         with FakeUdisks(self.iso, self.mnt) as fake:
@@ -450,29 +535,42 @@ class Attach(unittest.TestCase):
             disc.detach()
             self.assertFalse(fake.mounted or fake.looped)
 
-    def test_unreadable_loop_setup_output_finds_and_removes_the_device(self):
+    def test_unreadable_loop_setup_output_names_the_device_and_removes_nothing(self):
         with FakeUdisks(self.iso, self.mnt) as fake:
             fake.setup_output = "Something else entirely\n"
-            with self.assertRaisesRegex(media.DiscError, "did not name the loop device"):
-                media.AttachedDisc(media.probe(self.iso)).__enter__()
-            self.assertEqual(fake.calls, ["loop-setup", "loop-delete"])
-            self.assertFalse(fake.looped)
-
-    def test_a_loop_setup_timeout_finds_and_removes_the_device(self):
-        with FakeUdisks(self.iso, self.mnt) as fake:
-            fake.setup_times_out = True
-            with self.assertRaisesRegex(media.DiscError, "did not complete"):
-                media.AttachedDisc(media.probe(self.iso)).__enter__()
-            self.assertEqual(fake.calls, ["loop-setup", "loop-delete"])
-            self.assertFalse(fake.looped)
-
-    def test_a_device_that_cannot_be_removed_after_loop_setup_is_named(self):
-        with FakeUdisks(self.iso, self.mnt) as fake:
-            fake.setup_output = "?\n"
-            fake.fail["loop-delete"] = 1
             with self.assertRaisesRegex(media.DiscError, "did not name the loop device.*"
+                                        "'udisksctl unmount -b /dev/loop7', then "
                                         "'udisksctl loop-delete -b /dev/loop7'"):
                 media.AttachedDisc(media.probe(self.iso)).__enter__()
+            self.assertEqual(fake.calls, ["loop-setup"])  # never removed automatically
+            self.assertTrue(fake.looped)
+
+    def test_a_loop_setup_timeout_names_the_device_and_removes_nothing(self):
+        with FakeUdisks(self.iso, self.mnt) as fake:
+            fake.setup_times_out = True
+            with self.assertRaisesRegex(media.DiscError, "did not complete.*"
+                                        "loop-delete -b /dev/loop7"):
+                media.AttachedDisc(media.probe(self.iso)).__enter__()
+            self.assertEqual(fake.calls, ["loop-setup"])
+
+    def test_a_device_someone_attached_before_is_not_named(self):
+        with FakeUdisks(self.iso, self.mnt) as fake:
+            fake.OTHERS = {**fake.OTHERS, "/dev/loop3": os.fsencode(str(self.iso))}
+            fake.setup_output = "?\n"
+            with self.assertRaises(media.DiscError) as cm:
+                media.AttachedDisc(media.probe(self.iso)).__enter__()
+            self.assertNotIn("loop3", str(cm.exception))
+            self.assertIn("/dev/loop7", str(cm.exception))
+            self.assertEqual(fake.calls, ["loop-setup"])
+
+    def test_when_sysfs_cannot_be_read_nothing_is_adopted(self):
+        with FakeUdisks(self.iso, self.mnt) as fake:
+            fake.sysfs_fails = True
+            fake.setup_output = "?\n"
+            with self.assertRaisesRegex(media.DiscError, "cannot tell whether a loop device "
+                                        "was left.*udisksctl loop-delete -b /dev/loopN"):
+                media.AttachedDisc(media.probe(self.iso)).__enter__()
+            self.assertEqual(fake.calls, ["loop-setup"])
 
     def test_a_failed_loop_setup_without_a_device_removes_nothing(self):
         with FakeUdisks(self.iso, self.mnt) as fake:

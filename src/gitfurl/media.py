@@ -24,6 +24,7 @@ DESCRIPTOR_SECTORS = 32
 MOUNT_OPTIONS = ("ro", "nosuid", "nodev")
 SETUP_NAMES = ("setup.exe", "install.exe")
 TIMEOUT_S = 60
+AUTORUN_MAX = 65536
 LOOP_NAME = re.compile(r"\bas (/dev/loop\d+)\.?\s*$")  # "Mapped file F as /dev/loopN."
 
 
@@ -143,7 +144,11 @@ def _mount_of(device: str) -> dict | None:
         raise DiscError("findmnt's answer could not be read") from exc
     if len(found) > 1:
         raise DiscError(f"{device} is mounted {len(found)} times; gitfurl leaves it alone")
-    return found[0] if found else None
+    if not found:
+        return None
+    if not all(isinstance(found[0].get(k), str) for k in ("target", "fstype", "options")):
+        raise DiscError("findmnt's answer could not be read")  # a field missing or null
+    return found[0]
 
 
 def _backing_file(device: str) -> bytes | None:
@@ -155,17 +160,19 @@ def _backing_file(device: str) -> bytes | None:
 
 
 def _loop_devices() -> list[str]:
-    try:
-        return sorted(f"/dev/{e.name}" for e in Path("/sys/class/block").iterdir()
-                      if re.fullmatch(r"loop\d+", e.name))
-    except OSError:
-        return []
+    """The loop devices there are now. Raises OSError when /sys cannot be read."""
+    return sorted(f"/dev/{e.name}" for e in Path("/sys/class/block").iterdir()
+                  if re.fullmatch(r"loop\d+", e.name))
 
 
-def _loops_backing(path: Path) -> set[str]:
-    """The loop devices whose backing file is exactly this image (the same check as detach)."""
+def _loops_backing(path: Path) -> set[str] | None:
+    """The loop devices whose backing file is exactly this image (the same check as detach),
+    or None when that cannot be told."""
     wanted = os.fsencode(str(path))
-    return {d for d in _loop_devices() if _backing_file(d) == wanted}
+    try:
+        return {d for d in _loop_devices() if _backing_file(d) == wanted}
+    except OSError:
+        return None
 
 
 def _set_autoclear(device: str) -> bool:
@@ -186,18 +193,25 @@ def _set_autoclear(device: str) -> bool:
     return done.returncode == 0
 
 
+NO_SETUP = ("no single Setup at the disc's root (setup.exe, install.exe or the program "
+            "autorun.inf names); open the disc and choose its Setup")
+
+
 def find_setup(root: Path) -> Path:
     """The Setup at the disc's root: setup.exe or install.exe, else the program autorun.inf
-    names. Exactly one is accepted; links are not followed."""
-    entries = {e.name.casefold(): e for e in root.iterdir()}
+    names. Exactly one is accepted. Links inside the disc are allowed, but the Setup must
+    resolve to a regular file on the disc: nothing may lead outside it."""
+    try:
+        entries = {e.name.casefold(): e for e in root.iterdir()}
+    except OSError as exc:
+        raise DiscError(f"{NO_SETUP} (the disc could not be read: {exc.strerror})") from exc
     found = [entries[n] for n in SETUP_NAMES if n in entries]
     if not found and "autorun.inf" in entries:
         target = _autorun_open(entries["autorun.inf"])
         if target is not None:
             found = [p for p in [_resolve_inside(root, target)] if p is not None]
     if len(found) != 1:
-        raise DiscError("no single Setup at the disc's root (setup.exe, install.exe or the "
-                        "program autorun.inf names); open the disc and choose its Setup")
+        raise DiscError(NO_SETUP)
     setup = found[0]
     # A link on the disc (the file, or a folder on the way) could lead to a file of this
     # computer, which would then run as "the Setup on the disc".
@@ -216,11 +230,27 @@ def find_setup(root: Path) -> Path:
 
 
 def _autorun_open(path: Path) -> str | None:
-    """The `open=` program of an autorun.inf's [autorun] section (its first word)."""
+    """The `open=` program of an autorun.inf's [autorun] section (its first word). Only a
+    regular file is read (at most 64 KiB): a link, a FIFO or anything else counts as no
+    autorun.inf, so reading can neither block nor leave the disc."""
     try:
-        text = path.read_bytes()[:65536].decode("latin-1")
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
     except OSError:
         return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        data = b""
+        while len(data) < AUTORUN_MAX:
+            chunk = os.read(fd, AUTORUN_MAX - len(data))
+            if not chunk:
+                break
+            data += chunk
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+    text = data.decode("latin-1")
     section = None
     for line in text.splitlines():
         line = line.strip()
@@ -243,7 +273,10 @@ def _resolve_inside(root: Path, name: str) -> Path | None:
             continue
         if part == ".." or ":" in part:
             return None
-        matches = [e for e in current.iterdir() if e.name.casefold() == part.casefold()]
+        try:  # a part may name a file, not a folder (open=setup.exe\x), or be unreadable
+            matches = [e for e in current.iterdir() if e.name.casefold() == part.casefold()]
+        except OSError:
+            return None
         if len(matches) != 1:
             return None
         current = matches[0]
@@ -289,14 +322,14 @@ class AttachedDisc:
                 out = _udisks(["loop-setup", "--read-only", "--no-partition-scan",
                                "--file", f"/proc/self/fd/{fd}"], pass_fds=(fd,))
             except DiscError as exc:  # also a timeout after UDisks made the device
-                self._adopt_new_device(before, exc)
+                self._name_new_devices(before, exc)
                 raise
         finally:
             os.close(fd)
         match = LOOP_NAME.search(out.strip())
         if match is None:
             exc = DiscError("udisksctl did not name the loop device it made")
-            self._adopt_new_device(before, exc)
+            self._name_new_devices(before, exc)
             raise exc
         self.device = match[1]
         _udisks(["mount", "--block-device", self.device, "--filesystem-type",
@@ -312,15 +345,20 @@ class AttachedDisc:
         _set_autoclear(self.device)
         self.setup = find_setup(self.mountpoint)
 
-    def _adopt_new_device(self, before: set[str], exc: DiscError) -> None:
+    def _name_new_devices(self, before: set[str] | None, exc: DiscError) -> None:
         """loop-setup failed or said nothing usable, but UDisks may have made the device
-        anyway: a loop device that newly shows this exact image is ours, and is recorded so
-        that detach removes it. More than one cannot be told apart: they are named."""
-        new = sorted(_loops_backing(self.image.path) - before)
-        if len(new) == 1:
-            self.device = new[0]
-        elif new:
-            raise DiscError(f"{exc}; " + "; ".join(by_hand(d) for d in new)) from exc
+        anyway. A loop device that newly shows this exact image is named with the commands
+        that remove it; it is never removed automatically, since someone else may have
+        attached the same image meanwhile. When the devices cannot be listed, that is said."""
+        after = _loops_backing(self.image.path)
+        if before is None or after is None:
+            raise DiscError(f"{exc}; gitfurl cannot tell whether a loop device was left for "
+                            "this image: 'udisksctl status' lists them, and 'udisksctl "
+                            "loop-delete -b /dev/loopN' removes one") from exc
+        new = sorted(after - before)
+        if new:
+            raise DiscError(f"{exc}; a loop device for this image may be left: "
+                            + "; ".join(by_hand(d) for d in new)) from exc
 
     def detach(self) -> None:
         """Unmount and remove the loop device gitfurl made (no-op when nothing is attached).
@@ -337,7 +375,8 @@ class AttachedDisc:
                     raise DiscError(f"{device} is now mounted at {plain(mount['target'])}, "
                                     "not where gitfurl mounted it; gitfurl leaves it alone")
                 _udisks(["unmount", "--block-device", device])
-            if _backing_file(device) == ours:
+            backing = _backing_file(device)
+            if backing == ours:
                 try:
                     _udisks(["loop-delete", "--block-device", device])
                 except DiscError:
@@ -347,3 +386,7 @@ class AttachedDisc:
             raise DiscError(f"{exc}; {by_hand(device)}") from exc
         self.device = None
         self.mountpoint = self.setup = None
+        if backing is not None and backing != ours:  # None: freed (autoclear after unmount)
+            raise DiscError(f"{device} was left attached: it no longer shows this disc image, "
+                            "so gitfurl did not remove it; 'losetup -l "
+                            f"{device}' or 'udisksctl info -b {device}' shows what it holds")
