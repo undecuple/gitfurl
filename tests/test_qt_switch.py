@@ -2,8 +2,13 @@
 
 import contextlib
 import io
+import os
+import shutil
+import signal
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -19,6 +24,14 @@ from gitfurl.qt.style import sizes
 def _pyside6() -> bool:
     try:
         import PySide6.QtWidgets  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+def _tkinter() -> bool:
+    try:
+        import tkinter  # noqa: F401
     except ImportError:
         return False
     return True
@@ -137,38 +150,92 @@ class SwitchTests(unittest.TestCase):
         self.assertEqual(code, 2)
         gui.assert_not_called()
 
-    def test_qt_failing_to_start(self):
-        """A fatal Qt message while the application is made (on_start_failure): one line with
-        its first line, the classic window, then the process ends with the classic window's
-        status (Qt would abort otherwise)."""
+    def fail_in_qt(self, argv, *, execve=None, frozen=None):
+        """Run app.main(argv) with Qt's main sending a fatal start message; os.execve and
+        os._exit are replaced (_exit raises SystemExit). (stderr, execve mock, _exit mock,
+        Tk's main mock)."""
         def fatal(on_start_failure):
             on_start_failure("no Qt platform plugin could be initialized.\n\nAvailable: xcb")
             raise AssertionError("on_start_failure returned")
 
-        with mock.patch("os._exit", side_effect=SystemExit) as exit_:
-            with self.assertRaises(SystemExit):
-                self.run_app([], qt_main=lambda on_start_failure: fatal(on_start_failure), tk=3)
-        exit_.assert_called_once_with(3)
-        with mock.patch("os._exit", side_effect=SystemExit) as exit_:
-            with self.assertRaises(SystemExit):  # asked for by name: status 2, no Tk (tk=3)
-                self.run_app(["--qt"], qt_main=lambda on_start_failure: fatal(on_start_failure),
-                             tk=3)
-        exit_.assert_called_once_with(2)
-
-    def test_fallback_line_for_a_start_failure(self):
         err = io.StringIO()
-        with mock.patch("os._exit", side_effect=SystemExit), \
+        frozen_patch = (mock.patch.object(sys, "frozen", frozen, create=True)
+                        if frozen is not None else contextlib.nullcontext())
+        with mock.patch("os.execve", side_effect=execve) as exec_, \
+                mock.patch("os._exit", side_effect=SystemExit) as exit_, \
                 mock.patch.dict("os.environ", self.env), \
                 mock.patch("gitfurl.qt.load_problem", return_value=None), \
                 mock.patch("gitfurl.qt.start_problem", return_value=None), \
-                mock.patch("gitfurl.qt.main",
-                           side_effect=lambda on_start_failure: on_start_failure("x\ny")), \
-                mock.patch("gitfurl.gui.main", return_value=0) as gui, \
-                contextlib.redirect_stderr(err), self.assertRaises(SystemExit):
-            app.main([])
-        gui.assert_called_once()
-        self.assertEqual(err.getvalue().splitlines(), [
-            "gitfurl: the booklet window could not start (x); opening the classic window."])
+                mock.patch("gitfurl.qt.main", side_effect=fatal), \
+                mock.patch("gitfurl.gui.main", return_value=3) as gui, \
+                frozen_patch, contextlib.redirect_stderr(err), \
+                self.assertRaises(SystemExit):
+            app.main(argv)
+        return err.getvalue(), exec_, exit_, gui
+
+    def test_qt_failing_to_start(self):
+        """A fatal Qt message while the application is made (on_start_failure, inside Qt's
+        message handler): one line, then the process is replaced by a fresh one for the
+        classic window (os.execve); no Tk runs in this process."""
+        err, exec_, exit_, gui = self.fail_in_qt([])
+        self.assertEqual(err.splitlines(), [
+            "gitfurl: the booklet window could not start (no Qt platform plugin could be "
+            "initialized.); opening the classic window."])
+        gui.assert_not_called()
+        exec_.assert_called_once()
+        path, argv, env = exec_.call_args.args
+        self.assertEqual(path, sys.executable)
+        self.assertEqual(argv, [sys.executable, "-m", "gitfurl", "--classic"])
+        self.assertEqual(env, {**os.environ, **self.env, "GITFURL_UI": "tk"})
+        exit_.assert_called_once_with(1)  # reached only because execve is mocked
+
+    def test_qt_failing_to_start_frozen(self):
+        """The release program restarts itself: its own path and --classic, no -m."""
+        _, exec_, _, gui = self.fail_in_qt([], frozen=True)
+        gui.assert_not_called()
+        self.assertEqual(exec_.call_args.args[:2], (sys.executable, [sys.executable, "--classic"]))
+        self.assertEqual(exec_.call_args.args[2]["GITFURL_UI"], "tk")
+
+    def test_qt_failing_to_start_when_asked_for_by_name(self):
+        """--qt: status 2 from the handler, no restart, no Tk."""
+        err, exec_, exit_, gui = self.fail_in_qt(["--qt"])
+        exit_.assert_called_once_with(2)
+        exec_.assert_not_called()
+        gui.assert_not_called()
+        self.assertEqual(err.splitlines(), [
+            "gitfurl: the booklet window could not start (no Qt platform plugin could be "
+            "initialized.)."])
+
+    def test_the_restart_failing(self):
+        """execve itself failing: the reason, then status 1."""
+        err, exec_, exit_, gui = self.fail_in_qt(
+            [], execve=FileNotFoundError(2, "No such file or directory"))
+        exit_.assert_called_once_with(1)
+        gui.assert_not_called()
+        lines = err.splitlines()
+        self.assertEqual(len(lines), 2, err)
+        self.assertTrue(lines[0].endswith("; opening the classic window."))
+        self.assertEqual(lines[1], "gitfurl: could not start the classic window "
+                                   "([Errno 2] No such file or directory).")
+
+    def test_the_restart_happens_at_most_once(self):
+        """The restarted process (its arguments and environment as execve got them) opens
+        the classic window and never touches Qt, so it cannot restart again; even with the
+        argument lost, GITFURL_UI=tk alone does the same."""
+        _, exec_, _, _ = self.fail_in_qt([])
+        _, argv, env = exec_.call_args.args
+        for child_argv in (argv[3:], []):
+            with self.subTest(argv=child_argv):
+                with mock.patch.dict("os.environ", env, clear=True), \
+                        mock.patch("gitfurl.qt.load_problem") as load, \
+                        mock.patch("gitfurl.qt.main") as qt, \
+                        mock.patch("os.execve") as again, \
+                        mock.patch("gitfurl.gui.main", return_value=0) as gui:
+                    self.assertEqual(app.main(child_argv), 0)
+                gui.assert_called_once()
+                load.assert_not_called()
+                qt.assert_not_called()
+                again.assert_not_called()
 
     def test_the_classic_windows_errors_are_its_own_and_never_go_back_to_qt(self):
         code, err, gui, qt = self.run_app([], load="PySide6 is not installed", tk=1)
@@ -206,26 +273,64 @@ class SwitchTests(unittest.TestCase):
         self.assertEqual(err.getvalue().strip(), MISSING)
 
     @unittest.skipUnless(_pyside6(), "needs PySide6")
-    def test_a_real_qt_start_failure_falls_back(self):
-        """Qt itself, in a child process: an unknown platform plugin is a fatal Qt message
-        while the application is made. The classic window is replaced by a print."""
-        import os
-        import subprocess
+    @unittest.skipUnless(shutil.which("xvfb-run"), "needs xvfb-run (the classic window needs X)")
+    @unittest.skipUnless(_tkinter(), "needs tkinter")
+    @unittest.skipUnless(sys.platform.startswith("linux"), "reads /proc")
+    def test_a_real_qt_start_failure_opens_the_real_classic_window(self):
+        """Qt and Tk themselves, in a child process on a virtual display: an unknown platform
+        plugin is a fatal Qt message while the application is made. One fallback line, the
+        process restarts as `python -m gitfurl --classic` and that Tk window is still up 3 s
+        later; Qt does
+        not abort (status 134). The child is stopped through its own process group."""
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {k: v for k, v in os.environ.items()
+                   if k not in ("GITFURL_UI", "DISPLAY", "WAYLAND_DISPLAY", "QT_QPA_PLATFORM")}
+            env.update({name: str(Path(tmp) / name) for name in (
+                "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME")})
+            env.update(QT_QPA_PLATFORM="no-such-platform",
+                       PYTHONPATH=os.pathsep.join(p for p in sys.path if p))
+            proc = subprocess.Popen(
+                ["xvfb-run", "-a", sys.executable, "-m", "gitfurl"], env=env,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                start_new_session=True)
+            classic = [sys.executable, "-m", "gitfurl", "--classic"]
+            try:
+                # xvfb-run waits for its server first; then the restarted process must
+                # appear and still be there (its window open) 3 s later
+                deadline = time.monotonic() + 60
+                while (proc.poll() is None and time.monotonic() < deadline
+                       and classic not in _session_commands(proc.pid)):
+                    time.sleep(0.2)
+                time.sleep(3)
+                alive = proc.poll() is None
+                commands = _session_commands(proc.pid)
+            finally:
+                if proc.poll() is None:
+                    os.killpg(proc.pid, signal.SIGTERM)
+                out, err = proc.communicate(timeout=30)
+        self.assertTrue(alive, f"exited with {proc.returncode}: {err}")
+        self.assertNotIn(proc.returncode, (134, -signal.SIGABRT))
+        self.assertIn(classic, commands, commands)
+        fallback = [line for line in err.splitlines() if line.startswith("gitfurl: ")]
+        self.assertEqual(len(fallback), 1, err)
+        self.assertTrue(fallback[0].startswith("gitfurl: the booklet window could not start ("))
+        self.assertTrue(fallback[0].endswith("); opening the classic window."))
 
-        script = ("import sys\nfrom unittest import mock\nfrom gitfurl import app\n"
-                  "with mock.patch('gitfurl.gui.main', side_effect=lambda: print('classic') "
-                  "or 5):\n    sys.exit(app.main([]))\n")
-        env = {k: v for k, v in os.environ.items() if k not in ("GITFURL_UI", "WAYLAND_DISPLAY")}
-        env.update(self.env, QT_QPA_PLATFORM="no-such-platform", GITFURL_UI="",
-                   PYTHONPATH=os.pathsep.join(sys.path))
-        done = subprocess.run([sys.executable, "-c", script], env=env, capture_output=True,
-                              text=True, timeout=60)
-        self.assertEqual(done.returncode, 5)  # the classic window's status
-        self.assertEqual(done.stdout, "classic\n")
-        lines = done.stderr.splitlines()
-        self.assertEqual(len(lines), 1, done.stderr)
-        self.assertTrue(lines[0].startswith("gitfurl: the booklet window could not start ("))
-        self.assertTrue(lines[0].endswith("); opening the classic window."))
+
+def _session_commands(sid: int) -> list[list[str]]:
+    """The command lines of the processes in session sid (Linux /proc)."""
+    found = []
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            stat = (entry / "stat").read_text()
+            fields = stat[stat.rindex(")") + 2:].split()
+            if int(fields[3]) == sid:  # state ppid pgrp session
+                found.append((entry / "cmdline").read_bytes().decode().split("\0")[:-1])
+        except (OSError, ValueError, IndexError):
+            continue
+    return found
 
 
 class ModelTests(unittest.TestCase):

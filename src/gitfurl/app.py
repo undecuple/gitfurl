@@ -9,7 +9,9 @@ When the booklet window was not asked for by name (the saved setting or the defa
 cannot be loaded or cannot start, gitfurl prints one line saying why and opens the classic
 window instead. --qt and GITFURL_UI=qt print that line and stop (status 2). Only Qt's own
 loading and start are caught, before the booklet window exists; the classic window's errors
-are its own, and it never goes back to Qt.
+are its own, and it never goes back to Qt. A fatal Qt message while Qt starts arrives inside
+Qt's message handler: there gitfurl replaces the process (os.execve) with a fresh
+`gitfurl --classic` and GITFURL_UI=tk, so no Tk runs beside a half-made Qt.
 """
 
 from __future__ import annotations
@@ -52,6 +54,32 @@ def open_classic() -> int:
     return gui_main()
 
 
+def classic_argv() -> list[str]:
+    """This program again, for the classic window: the release program itself, or this
+    Python running the gitfurl package (never a PATH lookup, never argv[0]). The original
+    arguments are dropped: the window path takes none apart from --qt or --classic (main
+    refuses anything else), and --classic replaces them."""
+    if getattr(sys, "frozen", False):
+        return [sys.executable, "--classic"]
+    return [sys.executable, "-m", "gitfurl", "--classic"]
+
+
+def restart_classic() -> None:
+    """Replace this process (Qt failed while starting, inside its message handler) with a
+    fresh one that opens the classic window. GITFURL_UI=tk as well as --classic, so it can
+    never come back here. Never returns."""
+    sys.stdout.flush()
+    sys.stderr.flush()
+    argv = classic_argv()
+    env = {**os.environ, "GITFURL_UI": TK}
+    try:
+        os.execve(argv[0], argv, env)
+    except OSError as exc:
+        print(f"gitfurl: could not start the classic window ({exc}).", file=sys.stderr)
+        sys.stderr.flush()
+    os._exit(1)
+
+
 def open_booklet(named: bool) -> int:
     """The booklet window, or (not named) the classic one when Qt cannot load or start."""
     from gitfurl import qt
@@ -72,11 +100,15 @@ def open_booklet(named: bool) -> int:
 
     def failed_to_start(message: str) -> None:
         """Called from Qt's fatal message while the application is made, before the window
-        exists: Qt aborts the process when this returns, so this never returns."""
-        code = give_up(f"start ({one_line(message)})")
-        sys.stdout.flush()
-        sys.stderr.flush()
-        os._exit(code)
+        exists: Qt aborts the process when this returns, so this never returns. No Tk runs
+        here: the classic window starts in a fresh process (restart_classic)."""
+        why = f"start ({one_line(message)})"
+        if named:
+            print(f"gitfurl: the booklet window could not {why}.", file=sys.stderr)
+            sys.stderr.flush()
+            os._exit(2)
+        print(FALLBACK.format(why=why), file=sys.stderr)
+        restart_classic()
 
     return qt.main(on_start_failure=failed_to_start)
 
