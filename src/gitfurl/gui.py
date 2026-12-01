@@ -51,15 +51,20 @@ from gitfurl.runner import (
 from gitfurl import gamesfolder, installprefs, viewprefs
 from gitfurl.gamesfolder import plan_lines, protected_roots
 from gitfurl.planview import (  # noqa: F401 - the Tk window's names for them
-    BAD_INDEX_CRC_NOTE, BAD_INDEX_CRC_TITLE, KEEP_BAD_CRC_NOTE, KEEP_BAD_CRC_TITLE,
+    BAD_INDEX_CRC_NOTE, BAD_INDEX_CRC_TITLE, DEST_NO_BROWSE, DEST_NOTE, DEST_TITLE, DEST_WINE,
+    GAMES_NOTE, GAMES_TITLE, KEEP_BAD_CRC_NOTE, KEEP_BAD_CRC_TITLE, PromptBridge,
+    PromptRequest,
     LINK_NAMES_NOTE, LINK_NAMES_TITLE, LOG_VIEW_BYTES, MEMORY_NOTE, MEMORY_TITLE,
     NATIVE_ADDONS_LINE, NATIVE_STOP_LINE, NativeSample, PREFIX_STOP_TEXT,
-    PREFIX_STOP_TEXT_PROTON, PROMPT_PLAN_LINE, RUNTIME_DOWNLOAD_NOTE, SETUP_INSTEAD_NOTE,
+    PREFIX_STOP_TEXT_PROTON, PROMPT_PLAN_LINE, PROMPT_SENT_NOTE, RUNTIME_DOWNLOAD_NOTE,
+    SETUP_INSTEAD_NOTE,
     SETUP_INSTEAD_TITLE, STALL_PLAN_LINE, UNATTENDED_NOTE, UNATTENDED_TITLE, WARNING,
     WINDOW_STALL_S, WINDOW_WORDS, WINE_ADDONS_NOTE, WINE_ADDONS_TITLE, boot_line,
     describe_plan, kept_bad_crc, memory_limit_problem, native_cleanup_allowed,
     native_end_text, native_plan_for, native_plan_text, native_stop_text, open_folder,
     read_log_tail, setup_folder_stop, setup_plans_for, unattended_for, window_links,
+    games_blocked_text, games_folder_note, games_now_text, games_pending_text,
+    games_saved_text, keeps_note,
     window_route, window_route_text, window_setup_options, window_words,
 )
 from gitfurl.theme import FG, MUTED, RADIUS, SIDE, SPACE, TYPE  # noqa: F401
@@ -122,15 +127,6 @@ SETUP_ENTRIES_NOTE = ("Off by default. After a complete unpack, gitfurl also wri
                       "registry values and menu entries the setup itself declares, where it "
                       "can do so exactly, without running Wine. The plan lists each one and "
                       "each skipped entry. On the Wine/Proton route Setup writes its own.")
-
-DEST_TITLE = "Install folder"
-DEST_NOTE = "A new folder on drive C: for either route; default C:\\Games\\<prefix>, must not exist yet."
-DEST_NO_BROWSE = ("Browse is off: the prefix does not exist yet (it is created first). Type "
-                  "the Windows path instead (default C:\\Games\\<prefix>); it is checked again "
-                  "once the prefix exists.")
-DEST_WINE = ("Setup route, Inno Setup only: passed to Setup (its wizard shows it as the "
-             "default); left at C:\\Games\\<prefix>, the wizard keeps its own.")
-
 
 def destination_browse_state(prefix_path: Path) -> tuple[bool, str]:
     """(Browse enabled, the row's note): Browse needs the prefix's own drive_c folder (a real
@@ -384,42 +380,7 @@ WINE_MISSING = ("Wine was not found. Install it with your package manager (for e
                 "'wine' package), then press Check again.")
 
 
-def keeps_note(note: str) -> bool:
-    """Notes that stay on screen until the run ends (the progress line is overwritten every
-    few seconds): a crash or a stall, which may need the user to look at a window."""
-    return note.startswith(("crash:", "possibly stalled:", "Setup is waiting for an answer:"))
-
-
-class PromptRequest:
-    """A message box of Setup's for the window's thread: the box and where its answer goes."""
-
-    def __init__(self, prompt):
-        self.prompt = prompt
-        self.reply: queue.Queue = queue.Queue()
-
-
-class TkPromptBridge:
-    """The window's on_prompt hook (gitfurl.setupprompt). Called on the watcher's helper
-    thread: it hands the box to the window's thread through `put` (the window's update
-    queue, which poll() reads) and waits for the answer from the dialog, or until the box
-    goes away (answered in Setup's own window, or the run ended). Never touches Tk itself."""
-
-    def __init__(self, put, wait_s: float = 0.3):
-        self.put, self.wait_s = put, wait_s
-
-    def __call__(self, prompt):
-        req = PromptRequest(prompt)
-        self.put(req)
-        while True:
-            try:
-                return req.reply.get(timeout=self.wait_s)
-            except queue.Empty:
-                if prompt.gone.is_set():
-                    return None
-
-
-PROMPT_SENT_NOTE = ("Your answer is sent to Setup's own window; gitfurl then reads Setup's "
-                    "log to see what it recorded. Closing this dialog sends nothing.")
+TkPromptBridge = PromptBridge  # the Tk window's name for the shared bridge
 
 
 def prompt_dialog(parent, prompt, on_answer, font=None, check_ms: int = 300):
@@ -900,18 +861,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     list_area.pack(fill="x")
 
     def library_games_note() -> str:
-        where = gamesfolder.current()
-        parts = []
-        if where.problem:
-            parts.append(f"The games folder saved in Settings ({short_path(where.saved)}) cannot "
-                         f"be used now: {where.problem}. New prefixes go to the default folder "
-                         f"{short_path(where.root)}.")
-        elif where.chosen:
-            parts.append(f"Games folder: {short_path(where.root)}.")
-        old = gamesfolder.old_note()
-        if old:
-            parts.append(old)
-        return " ".join(parts)
+        return games_folder_note(short_path)
     names: list[str] = []
     cards: list = []
     delete_buttons: dict = {}
@@ -1921,33 +1871,11 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     games_now_var = tk.StringVar()
     games_check_var = tk.StringVar()
 
-    def games_now_text():
-        where = gamesfolder.current()
-        if where.problem:
-            return (f"Now: {short_path(where.root)} (the default; the saved folder "
-                    f"{short_path(where.saved)} cannot be used now: {where.problem})")
-        how = {"default": "the default", "saved": "chosen here",
-               "run": "chosen for this run"}[where.source]
-        return f"Now: {short_path(where.root)} ({how})"
-
     def games_show_pending():
-        p = games["pending"]
-        if p is None:
-            games_check_var.set("")
-            games_save.state(["disabled"])
-        elif p == "default":
-            games_check_var.set("New prefixes will go to the default folder "
-                                f"{short_path(gamesfolder.default_root())}. Nothing "
-                                "is moved. Press Save to use it.")
-            games_save.state(["!disabled"])
-        else:
-            lines = p.lines()
-            if p.ok:
-                lines.append("Nothing is moved: prefixes already made stay where they are. "
-                             "Press Save to use this folder.")
-            games_check_var.set("\n".join(lines))
-            games_save.state(["!disabled" if p.ok else "disabled"])
-        games_check.configure(fg=w.RED if p not in (None, "default") and not p.ok else w.MUTED)
+        text, can_save, problem = games_pending_text(games["pending"], short_path)
+        games_check_var.set(text)
+        games_save.state(["!disabled" if can_save else "disabled"])
+        games_check.configure(fg=w.RED if problem else w.MUTED)
 
     def games_choose():
         if busy["on"]:
@@ -1979,12 +1907,10 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                 games_show_pending()
             return
         games["pending"] = None
-        games_now_var.set(games_now_text())
+        games_now_var.set(games_now_text(short_path))
         games_show_pending()
         refresh_list()
-        messagebox.showinfo("Games folder", "Saved. New prefixes go to "
-                            f"{short_path(gamesfolder.current().root)}. Prefixes already made "
-                            "were not moved.")
+        messagebox.showinfo("Games folder", games_saved_text(short_path))
 
     heading(st, "Where games go")
     c = w.RoundCard(st)
@@ -2001,11 +1927,8 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         return box
 
     games_buttons: dict = {}
-    games_now_var.set(games_now_text())
-    row(c, "Games folder", "Where gitfurl makes new prefixes. Choose a folder on another drive "
-        "if you like; it must use a Linux file system (not NTFS, FAT or exFAT). Nothing changes "
-        "until you press Save, and prefixes already made are not moved.", games_widgets,
-        first=True, stacked=True)
+    games_now_var.set(games_now_text(short_path))
+    row(c, GAMES_TITLE, GAMES_NOTE, games_widgets, first=True, stacked=True)
     games_now = label(c.body, "", T["caption"], False, FG, w.PANEL, justify="left",
                       textvariable=games_now_var)
     games_now.pack(anchor="w", pady=(SP["sm"], 0))
@@ -2440,9 +2363,9 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
 
     def games_blocked(nothing: str) -> bool:
         """Show why the chosen games folder stops this action; True when it does."""
-        stop = gamesfolder.blocked()
+        stop = games_blocked_text(nothing)
         if stop:
-            messagebox.showerror("Games folder", f"{stop}\n\n{nothing}")
+            messagebox.showerror("Games folder", stop)
         return bool(stop)
 
     def create_clicked():

@@ -5,12 +5,14 @@ xdg-open, and only when it is called."""
 from __future__ import annotations
 
 import os
+import queue
 import re
 import shutil
 import stat
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from gitfurl import gamesfolder
 from gitfurl import scan as scanmod
 from gitfurl.detect import clean as describe_clean
 from gitfurl.detect import describe as describe_detection
@@ -491,6 +493,120 @@ PROMPT_PLAN_LINE = ("If Setup shows one of its own message boxes (read from its 
                     "asks you in a small dialog and sends your answer to Setup's window "
                     "(needs xdotool); nothing is answered without you.")
 
+
+DEST_TITLE = "Install folder"
+DEST_NOTE = "A new folder on drive C: for either route; default C:\\Games\\<prefix>, must not exist yet."
+DEST_NO_BROWSE = ("Browse is off: the prefix does not exist yet (it is created first). Type "
+                  "the Windows path instead (default C:\\Games\\<prefix>); it is checked again "
+                  "once the prefix exists.")
+DEST_WINE = ("Setup route, Inno Setup only: passed to Setup (its wizard shows it as the "
+             "default); left at C:\\Games\\<prefix>, the wizard keeps its own.")
+
+# ---- the games folder, in the windows' words (both windows) ----------------------------------
+
+GAMES_TITLE = "Games folder"
+GAMES_NOTE = ("Where gitfurl makes new prefixes. Choose a folder on another drive if you like; it "
+              "must use a Linux file system (not NTFS, FAT or exFAT). Nothing changes until you "
+              "press Save, and prefixes already made are not moved.")
+
+
+def games_folder_note(short=str) -> str:
+    """The note above the Library (and the Qt window's Build and History pages): a saved
+    games folder that cannot be used now, the folder chosen, and games left in the old folder.
+    Empty for the default folder. `short` shortens a path for display. Reads only."""
+    where = gamesfolder.current()
+    parts = []
+    if where.problem:
+        parts.append(f"The games folder saved in Settings ({short(where.saved)}) cannot "
+                     f"be used now: {where.problem}. New prefixes go to the default folder "
+                     f"{short(where.root)}.")
+    elif where.chosen:
+        parts.append(f"Games folder: {short(where.root)}.")
+    old = gamesfolder.old_note()
+    if old:
+        parts.append(old)
+    return " ".join(parts)
+
+
+def games_now_text(short=str) -> str:
+    """Settings' "Now: ..." line under the games folder row. Reads only."""
+    where = gamesfolder.current()
+    if where.problem:
+        return (f"Now: {short(where.root)} (the default; the saved folder "
+                f"{short(where.saved)} cannot be used now: {where.problem})")
+    how = {"default": "the default", "saved": "chosen here",
+           "run": "chosen for this run"}[where.source]
+    return f"Now: {short(where.root)} ({how})"
+
+
+def games_pending_text(pending, short=str) -> tuple[str, bool, bool]:
+    """(text, Save allowed, shown as a problem) for the games folder picked in Settings and not
+    saved yet: None (nothing picked), "default" or a gamesfolder.Check."""
+    if pending is None:
+        return "", False, False
+    if pending == "default":
+        return ("New prefixes will go to the default folder "
+                f"{short(gamesfolder.default_root())}. Nothing is moved. Press Save to use it.",
+                True, False)
+    lines = pending.lines()
+    if pending.ok:
+        lines.append("Nothing is moved: prefixes already made stay where they are. "
+                     "Press Save to use this folder.")
+    return "\n".join(lines), pending.ok, not pending.ok
+
+
+def games_saved_text(short=str) -> str:
+    """The message after the games folder was saved."""
+    return (f"Saved. New prefixes go to {short(gamesfolder.current().root)}. Prefixes already "
+            "made were not moved.")
+
+
+def games_blocked_text(nothing: str) -> str | None:
+    """Why the games folder stops an action that creates or changes something, ending with
+    `nothing` ("Nothing was run."), or None (gamesfolder.blocked)."""
+    stop = gamesfolder.blocked()
+    return f"{stop}\n\n{nothing}" if stop else None
+
+
+# ---- Setup's own message boxes (both windows; gitfurl.setupprompt) -------------------------
+
+def keeps_note(note: str) -> bool:
+    """Notes that stay on screen until the run ends (the progress line is overwritten every
+    few seconds): a crash or a stall, which may need the user to look at a window."""
+    return note.startswith(("crash:", "possibly stalled:", "Setup is waiting for an answer:"))
+
+
+class PromptRequest:
+    """A message box of Setup's for the window's thread: the box and where its answer goes."""
+
+    def __init__(self, prompt):
+        self.prompt = prompt
+        self.reply: queue.Queue = queue.Queue()
+
+
+class PromptBridge:
+    """A window's on_prompt hook (gitfurl.setupprompt). Called on the watcher's helper
+    thread: it hands the box to the window's thread through `put` (the Tk window's update
+    queue, which its poll() reads, or a Qt signal) and waits for the answer from the
+    dialog, or until the box goes away (answered in Setup's own window, or the run ended).
+    Never touches the toolkit itself."""
+
+    def __init__(self, put, wait_s: float = 0.3):
+        self.put, self.wait_s = put, wait_s
+
+    def __call__(self, prompt):
+        req = PromptRequest(prompt)
+        self.put(req)
+        while True:
+            try:
+                return req.reply.get(timeout=self.wait_s)
+            except queue.Empty:
+                if prompt.gone.is_set():
+                    return None
+
+
+PROMPT_SENT_NOTE = ("Your answer is sent to Setup's own window; gitfurl then reads Setup's "
+                    "log to see what it recorded. Closing this dialog sends nothing.")
 
 # ---- the approval's plan in sections (both windows) -----------------------------------------
 
