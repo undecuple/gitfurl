@@ -60,6 +60,13 @@ jobs:
       - name: cargo test
         working-directory: native/gitfurl-codecs
         run: cargo test --locked
+      # Fixed inputs for the build steps below: file times from the commit, not the clock,
+      # and a fixed hash seed for PyInstaller's Python. See docs/development.md for what
+      # is and is not reproducible.
+      - name: reproducible build settings
+        run: |
+          echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
+          echo "PYTHONHASHSEED=0" >> "$GITHUB_ENV"
       - name: build the native module with maturin
         run: sh tools/build_codecs.sh  # writes src/gitfurl/_codecs.abi3.so
       # packaging/gitfurl.spec: one file with the Tk window, the Qt window (QtCore, QtGui,
@@ -96,6 +103,7 @@ jobs:
           {
             echo "# What PyInstaller bundled into the program: pyi-archive_viewer -l -r -b dist/gitfurl"
             echo "# runner image: ${ImageOS:-unknown} ${ImageVersion:-unknown}; PyInstaller $(pyinstaller --version)"
+            echo "# commit $GITHUB_SHA; SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH PYTHONHASHSEED=$PYTHONHASHSEED"
             python -c "import PySide6, PySide6.QtCore as c; print('# PySide6', PySide6.__version__, '/ Qt', c.qVersion())"
             echo "# Debian packages of the libraries Qt's xcb plugin links (in the program when listed below):"
             dpkg-query -W -f='#   ${Package} ${Version}\n' libfontconfig1 libfreetype6 libdbus-1-3 \
