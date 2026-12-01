@@ -84,6 +84,13 @@ WINE_STOP_TEXT = ("Stop sends a polite stop to the installer gitfurl started and
                   "runtime's own container, may keep running. The run is reported as "
                   "cancelled and the log is kept.")
 EMPTY_LEAD = "Pick a setup.exe to start building"
+# Closing while a run goes on: the classic window's question, then what this window does.
+QUIT_TITLE = "Quit while running?"
+QUIT_TEXT = ("Something is still running. Closing gitfurl now stops watching it and the log "
+             "may be incomplete; the installer's own window may stay open.\n\nQuit anyway?")
+QUIT_STOP_LINE = ("Quitting first stops the run, as Stop does, and closes any Setup question "
+                  "without answering it.")
+QUIT_WAIT_MS = 20000  # how long closing waits for the stopped run to end
 HOUSE_WIDE, HOUSE_NARROW = 280, 150  # the house's side in pixels
 NEEDED_COLOURS = {"installer": theme.WORKSHOP_BLUE, "archives": theme.WORKSHOP_LIME,
                   "prefix": theme.FOREST_SLATE}  # the needed box's blocks
@@ -464,8 +471,22 @@ class BookletWindow(QMainWindow):
             self.switches["detailed_log"].setChecked(install.detailed_log)
 
     def closeEvent(self, event):  # noqa: N802 - Qt's name
-        """With Remember window size on (saved in Settings), keep this size for the next
-        start. Nothing is written otherwise."""
+        """While a run goes on: ask first (Cancel is the default; no keeps it running). Yes
+        stops the run through its control, closes any Setup question (sending nothing) and
+        waits a bounded time for the worker thread to end; if it has not ended, the window
+        stays open and says so. With Remember window size on (saved in Settings), keep this
+        size for the next start. Nothing is written otherwise."""
+        run = self.run
+        if run is not None:
+            if not self.confirm(TextDialog(self, QUIT_TITLE, QUIT_TEXT, QUIT_STOP_LINE,
+                                           ok="Quit", cancel="Keep running")):
+                event.ignore()
+                return
+            if self.run is run and not self.stop_for_quit(run):
+                event.ignore()
+                self.notice("Quit while running?", "The run is still stopping; nothing was "
+                            "closed. Try again in a moment.")
+                return
         prefs = viewprefs.load()
         if prefs.remember_size:
             viewprefs.save(replace(prefs, size=f"{self.width()}x{self.height()}"))
@@ -868,6 +889,18 @@ class BookletWindow(QMainWindow):
         run["timeline"].add("note", "You pressed Stop", "you confirmed the Stop dialog; only "
                             "what gitfurl started is stopped")
         threading.Thread(target=run["control"].request_stop, daemon=True).start()
+
+    def stop_for_quit(self, run) -> bool:
+        """Stop `run` for closing the window; True once its worker thread has ended."""
+        if not run["stopping"]:
+            run["stopping"] = True
+            self.stop.setEnabled(False)
+            run["timeline"].add("note", "You closed the window", "you confirmed quitting while "
+                                "running; only what gitfurl started is stopped")
+            threading.Thread(target=run["control"].request_stop, daemon=True).start()
+        for dialog in self.asks:
+            dialog.finish(None)  # sends nothing to Setup
+        return run["worker"].wait(QUIT_WAIT_MS)
 
     def _ended(self, state, value):
         run, self.run = self.run, None

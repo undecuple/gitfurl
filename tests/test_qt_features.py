@@ -13,8 +13,9 @@ from unittest import mock
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 try:
-    from PySide6.QtCore import QObject, Signal
-    from PySide6.QtWidgets import QLabel
+    from PySide6.QtCore import QObject, Qt, Signal
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication, QLabel
 except ImportError as exc:  # PySide6 is optional
     raise unittest.SkipTest(f"PySide6 is not installed: {exc}") from exc
 
@@ -23,7 +24,8 @@ try:
 except ImportError:  # python -m unittest tests.test_qt_features
     from tests.test_qt_window import QtBase, texts, wait_for
 
-from gitfurl import gamesfolder, planview
+from gitfurl import gamesfolder, planview, route
+from gitfurl.extract import ExtractResult
 from gitfurl.qt import window as qw
 from gitfurl.qt.prompt import SetupAsksDialog
 from gitfurl.runner import ExecResult
@@ -302,3 +304,113 @@ class InstallFolderTests(QtBase):
         self.assertEqual(self.needed()[-1], "→ Spiele/Y")
         self.assertFalse(self.win.dest_wine.isVisibleTo(self.win.advanced.widget()))
         self.assertEqual(Path(self.win.page.choice.extract.target), Path("C:\\Spiele\\Y"))
+
+
+EVIL = "<b>x</b><img src=file:///etc/passwd>"
+
+
+class PlainTextTests(QtBase):
+    """Installer- and Setup-derived text is shown as it is, never as rich text."""
+
+    def test_setup_message_is_shown_literally(self):
+        dialog = SetupAsksDialog(self.win, Prompt(7, "OK", ("OK",), EVIL), lambda _a: None)
+        self.addCleanup(dialog.close)
+        labels = dialog.findChildren(QLabel)
+        shown = [w for w in labels if w.text() == EVIL]
+        self.assertEqual(len(shown), 1)
+        for w in labels:
+            self.assertEqual(w.textFormat(), Qt.PlainText, w.text())
+
+    def test_installer_title_and_name_are_shown_literally(self):
+        import inno_writer
+
+        data, _ = inno_writer.build(inno_writer.Spec(app_name=EVIL))
+        folder = self.base / "evil"
+        folder.mkdir()
+        installer = folder / "<b>y<i>z.exe"
+        installer.write_bytes(data)
+        self.win.set_installer(str(installer))
+        self.assertEqual(self.win.page.title, EVIL)
+        self.assertEqual(self.win.title.text(), EVIL)
+        labels = self.win.findChildren(QLabel)
+        self.assertTrue(any(w.text() == installer.name for w in labels))
+        for w in labels:
+            self.assertEqual(w.textFormat(), Qt.PlainText, w.text())
+
+
+class PromptFocusTests(QtBase):
+    def test_space_or_enter_right_after_opening_sends_nothing(self):
+        answers = []
+        dialog = SetupAsksDialog(self.win, Prompt(8, "Yes/No", ("Yes", "No"), "Go on?"),
+                                 answers.append)
+        self.addCleanup(dialog.close)
+        dialog.show()
+        dialog.activateWindow()
+        QTest.qWait(50)
+        for b in dialog.buttons.values():
+            self.assertEqual(b.focusPolicy(), Qt.NoFocus)
+        for key in (Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter):
+            QTest.keyClick(dialog, key)
+            focus = QApplication.focusWidget()
+            if focus is not None:
+                QTest.keyClick(focus, key)
+        QTest.qWait(50)
+        self.assertEqual(answers, [])
+        self.assertTrue(dialog.isVisible())
+        QTest.keyClick(dialog, Qt.Key_Escape)  # Escape still closes, sending nothing
+        self.assertEqual(answers, [None])
+        self.assertFalse(dialog.isVisible())
+
+
+class QuitWhileRunningTests(QtBase):
+    def start_long_run(self):
+        started = []
+
+        def waiting(plan, control, **_kw):
+            started.append(True)
+            assert control.event.wait(30), "Stop never arrived"
+            return route.NativeOutcome(130, None, route.NativeResult(
+                130, ExtractResult(plan.extract.dest, stopped=True), Path("native.log"), None,
+                ["stopped"]))
+
+        self.make_prefix()
+        self.win.opts.existing_prefix = "p1"
+        self.win.set_installer(str(self.setup))
+        self.win.show()
+        self.answer = True
+        patcher = mock.patch("gitfurl.route.perform_native", waiting)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.win.install_clicked()
+        wait_for(lambda: started)
+        return self.win.run
+
+    def test_no_keeps_the_run_going(self):
+        run = self.start_long_run()
+        self.answer = False
+        self.win.close()
+        dialog = self.seen[-1]
+        self.assertEqual(dialog.windowTitle(), qw.QUIT_TITLE)
+        self.assertEqual(dialog.lead.text(), qw.QUIT_TEXT)
+        self.assertTrue(dialog.cancel.isDefault())
+        self.assertTrue(self.win.isVisible())
+        self.assertIs(self.win.run, run)
+        self.assertFalse(run["control"].event.is_set())
+        self.assertTrue(run["worker"].isRunning())
+        self.answer = True  # end the run for the cleanup
+        self.win.close()
+
+    def test_yes_stops_the_run_closes_setups_question_and_waits_for_the_thread(self):
+        run = self.start_long_run()
+        req = planview.PromptRequest(Prompt(9, "Yes/No", ("Yes", "No"), "Go on?"))
+        asked = self.win.ask_setup(req)
+        self.answer = True
+        self.win.close()
+        self.assertEqual(self.seen[-1].windowTitle(), qw.QUIT_TITLE)
+        self.assertTrue(run["control"].event.is_set())  # stopped through its control
+        self.assertTrue(run["worker"].isFinished())  # waited: no thread outlives the window
+        self.assertFalse(self.win.isVisible())
+        self.assertIsNone(req.reply.get_nowait())  # Setup's question closed, nothing sent
+        self.assertFalse(asked.isVisible())
+        wait_for(lambda: self.win.run is None)
+        self.assertIn("You stopped the unpack", self.win.outcome.text())

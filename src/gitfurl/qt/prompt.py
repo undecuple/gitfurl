@@ -8,7 +8,7 @@ planview.PromptRequest to this window's thread (a Qt signal) and waits. The dial
 """
 from __future__ import annotations
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QPushButton, QVBoxLayout
 
 from gitfurl import planview as core
@@ -20,9 +20,11 @@ WIDTH = 460
 
 class SetupAsksDialog(QDialog):
     """"Setup asks:", the box's text, what answering does, and one button per answer. Not
-    modal: the window stays usable (Stop included). No button is the default, so Enter does
-    not answer; Escape or closing the dialog sends nothing. `buttons` maps each answer to its
-    button (for tests)."""
+    modal: the window stays usable (Stop included). The answer buttons take no keyboard focus
+    and none is the default, so only a click answers: a Space or Enter typed for another
+    window when the dialog opens does nothing. Escape or closing the dialog sends nothing.
+    Every text is plain (common.label), so Setup's message cannot render as rich text.
+    `buttons` maps each answer to its button (for tests)."""
 
     def __init__(self, parent, prompt, on_answer, check_ms: int = 300):
         super().__init__(parent)
@@ -46,6 +48,7 @@ class SetupAsksDialog(QDialog):
                 b.setObjectName("primary")
             b.setAutoDefault(False)
             b.setDefault(False)
+            b.setFocusPolicy(Qt.NoFocus)  # only a click answers Setup
             b.clicked.connect(lambda _c=False, a=answer: self.finish(a))
             row.addWidget(b)
             self.buttons[answer] = b

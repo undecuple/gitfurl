@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 
 from gitfurl import theme
 from gitfurl.qt.blocks import KnobBlock
+from gitfurl.qt.common import plain
 from gitfurl.qt.style import S, sizes
 
 BLOCKS = {  # kind: (colour, knobs, mark)
@@ -96,7 +97,7 @@ class PlanView(QScrollArea):
                 head.addWidget(toggle)
                 self.details_toggle = toggle
             else:
-                title = QLabel(sec.title)
+                title = plain(QLabel(sec.title))
                 title.setObjectName("plantitle")
                 head.addWidget(title)
                 self.titles[sec.kind] = title
@@ -112,10 +113,10 @@ class PlanView(QScrollArea):
                     row = QHBoxLayout()
                     row.setSpacing(S["sm"])
                     row.setContentsMargins(S["xs"] + 2, 0, 0, 0)
-                    dot = QLabel("•")
+                    dot = plain(QLabel("•"))
                     dot.setObjectName("planitem")
                     dot.setAlignment(Qt.AlignTop)
-                    text = QLabel(line)
+                    text = plain(QLabel(line))  # plan lines hold installer text
                     text.setObjectName("planitem")
                     text.setWordWrap(True)
                     text.setTextInteractionFlags(Qt.TextSelectableByMouse)

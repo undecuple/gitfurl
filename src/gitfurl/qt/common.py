@@ -11,8 +11,16 @@ CONTENT_MAX = 1100  # the page's content is at most this wide, centred
 BOX_LINES = 9  # the height of every scroll box, in lines
 
 
+def plain(lab: QLabel) -> QLabel:
+    """Show the text as it is: never as rich text. Installer names, Setup's messages, plan
+    lines and log text are untrusted; as rich text `<b>` or `<img src=file:...>` would render
+    (and could look like gitfurl's own words or Setup's buttons)."""
+    lab.setTextFormat(Qt.PlainText)
+    return lab
+
+
 def label(text="", name=None, wrap=True) -> QLabel:
-    lab = QLabel(text)
+    lab = plain(QLabel(text))
     lab.setWordWrap(wrap)
     lab.setTextInteractionFlags(Qt.TextSelectableByMouse)
     if name:
