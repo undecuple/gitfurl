@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import queue
 import shutil
+import sys
 import threading
 from dataclasses import replace
 from pathlib import Path
@@ -16,9 +17,10 @@ from pathlib import Path
 from gitfurl import __version__
 from gitfurl import activity
 from gitfurl import approval
+from gitfurl import media
 from gitfurl import summary as whatmod
 from gitfurl import scan as scanmod
-from gitfurl.cleanup import MODES, perform_cleanup, plan_cleanup
+from gitfurl.cleanup import DISC_REFUSAL, MODES, on_read_only_mount, perform_cleanup, plan_cleanup
 from gitfurl.detect import describe as describe_detection
 from gitfurl.detect import detect
 from gitfurl.doctor import dependency_previews, run_doctor
@@ -1075,11 +1077,112 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     ir = tk.Frame(c.body, bg=theme.PAPER_SURFACE)
     ir.pack(fill="x")
 
-    def browse():
-        path = filedialog.askopenfilename(title="Choose an installer",
-                                          filetypes=[("Installers", "*.exe *.msi"), ("All", "*")])
-        if path:
+    disc = {"attached": None}  # the AttachedDisc whose Setup is chosen, if any
+
+    def detach_disc(window=True) -> bool:
+        """Detach the disc gitfurl attached; True when none is attached any more. A failure is
+        shown with the device and the commands to remove it by hand, and the disc stays
+        recorded, so the next call (another choice, closing the window) tries again."""
+        attached = disc["attached"]
+        if attached is None:
+            return True
+        try:
+            attached.detach()
+        except media.DiscError as exc:
+            text = f"{exc}."
+            if window:
+                messagebox.showwarning("Disc not detached", text, parent=root)
+            else:  # the window is gone
+                print(f"gitfurl: disc not detached: {text}", file=sys.stderr)
+            if attached.device is not None:
+                return False
+            # A device that no longer shows this image is not gitfurl's any more: it was
+            # named above, and nothing is left to try again.
+        disc["attached"] = None
+        return True
+
+    def on_selected_disc() -> bool:
+        attached = disc["attached"]
+        return attached is not None and attached.setup is not None \
+            and installer_var.get().strip() == str(attached.setup)
+
+    def leave_disc_in_use():
+        """Quit while running: Setup may still read from the disc, so it is not unmounted
+        under it. The device and the commands that remove it later are shown."""
+        attached, disc["attached"] = disc["attached"], None
+        if attached is None or attached.device is None:
+            return
+        messagebox.showwarning(
+            "Disc left attached",
+            f"Setup may still be using the disc, so gitfurl leaves it attached at "
+            f"{media.plain(attached.mountpoint)}.\n\n{media.by_hand(attached.device)}.",
+            parent=root)
+
+    def disc_cleanup_refused() -> bool:
+        """Cleanup never touches a disc: refuse it (with a message) before anything runs when
+        the installer is the Setup on the disc gitfurl attached, or on another read-only
+        mount."""
+        if cleanup_var.get() == "none":
+            return False
+        path = installer_var.get().strip()
+        if not (on_selected_disc() or (path and on_read_only_mount(Path(path).expanduser()))):
+            return False
+        messagebox.showerror("Cleanup not allowed", f"{DISC_REFUSAL}. Nothing was run.",
+                             parent=root)
+        return True
+
+    def disc_note() -> str:
+        """For the run approval: the installer is the Setup on an attached disc image."""
+        if not on_selected_disc():
+            return ""
+        attached = disc["attached"]
+        return (f"\n\nThe installer is on the disc image {media.plain(attached.image.path)}, "
+                f"attached read-only at {media.plain(attached.mountpoint)} "
+                f"({attached.device}). gitfurl detaches it "
+                "(unmount, then removes the loop device) when you choose another installer or "
+                "close the window.")
+
+    def use_installer(path):
+        """An installer, or a disc image: attach that read-only (after approval) and use the
+        Setup on it. A disc attached before is detached first."""
+        try:
+            image = media.probe(path)
+        except ValueError as exc:  # DiscError, or a path with an embedded NUL byte
+            messagebox.showerror("Disc image", f"{media.plain(exc)}. Nothing was attached.",
+                                 parent=root)
+            return
+        if image is None:
+            detach_disc()  # on failure it stays recorded and is tried again on closing
             installer_var.set(path)
+            return
+        summary = (f"gitfurl attaches {media.plain(image.path.name)} read-only and uses the Setup on it.\n"
+                   "It is detached when you choose another installer or close the window.")
+        if not ask_approval(root, "Attach the disc image?", summary,
+                            "\n".join(image.describe()), "Attach"):
+            return
+        if not detach_disc():
+            return  # the disc before is still attached; it was named with the commands
+        attached = media.AttachedDisc(image)
+        try:
+            attached.__enter__()
+        except media.DiscError as exc:
+            if attached.device is not None:  # left over: recorded, tried again on closing
+                disc["attached"] = attached
+            messagebox.showerror("Disc not attached", f"{exc}." + (
+                "" if attached.device is not None else " Nothing was attached."), parent=root)
+            return
+        disc["attached"] = attached
+        installer_var.set(str(attached.setup))
+
+    def browse():
+        if busy["on"]:
+            return
+        path = filedialog.askopenfilename(
+            title="Choose an installer or a disc image",
+            filetypes=[("Installers and disc images", "*.exe *.msi *.iso"),
+                       ("Disc images", "*.iso"), ("All", "*")])
+        if path:
+            use_installer(path)
 
     entry(ir, installer_var).pack(side="left", fill="x", expand=True, ipady=6)
     w.PillButton(ir, "Browse...", browse, "plain", F(T["body"]), outer=theme.PAPER_SURFACE
@@ -2428,6 +2531,8 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             return
         if games_blocked("Nothing was run."):
             return
+        if disc_cleanup_refused():
+            return
         route_cache.clear()  # Run decides from the files as they are now, not from the preview
         try:
             native = native_choice()
@@ -2528,6 +2633,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         summary = approval.wine_summary(
             Path(installer_var.get().strip()).name, runtime_var.get(), selected_prefix(), missing,
             plan.unattended is not None, scan_plan is not None, cleanup_var.get() != "none")
+        extra += disc_note()
         if not ask_approval(root, "Run this installer?", summary, f"{text}{extra}\n\n{WARNING}",
                             "Run installer"):
             return
@@ -2589,7 +2695,8 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         summary = approval.native_summary(installer.name, xplan.target, xplan.prefix_name,
                                           plan.create_prefix, scan_plan is not None,
                                           cleanup_var.get() != "none")
-        if not ask_approval(root, "Unpack this installer?", summary, text, "Unpack"):
+        if not ask_approval(root, "Unpack this installer?", summary, text + disc_note(),
+                            "Unpack"):
             return
         pending["cleanup"] = clean
         cleanup_var.set("none")  # one run at a time; choose again for the next
@@ -2921,6 +3028,10 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             return
         if view["prefs"].remember_size and root.state() == "normal":
             set_view(size=f"{root.winfo_width()}x{root.winfo_height()}")
+        if busy["on"]:
+            leave_disc_in_use()
+        else:
+            detach_disc()
         root.destroy()
 
     def on_exception(exc, val, tb):
@@ -3004,6 +3115,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                     "plan_checklist_rows": lambda: {k: (bool(f.winfo_manager()), m.cget("text"))
                                                     for k, (f, _mk, m) in check_rows.items()},
                     "run_clicked": run_clicked,
+                    "cleanup_var": cleanup_var,
                     "stop_clicked": stop_clicked,
                     "status_var": status_var,
                     "head_var": head_var,
@@ -3032,6 +3144,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                     "choices_panel": choices_panel,
                     "what": what,
                     "what_details": what_details,
+                    "on_close": on_close,
                 }
                 driver(root, ui)
             except BaseException:  # noqa: BLE001 - reported on stderr, the exit status says it
@@ -3048,5 +3161,8 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
 
         root.report_callback_exception = driver_error
         root.after(50, drive)
-    root.mainloop()
+    try:
+        root.mainloop()
+    finally:  # also when the window ended another way than on_close
+        detach_disc(window=False)
     return 1 if failed["on"] else 0
