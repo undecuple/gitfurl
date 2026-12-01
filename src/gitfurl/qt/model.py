@@ -311,7 +311,7 @@ def _wine(page: Booklet, opts: Options, which) -> None:
     if problem:
         page.problems.append(problem)
     page.summary = approval.wine_summary(page.installer.name, opts.runtime, page.prefix,
-                                         page.create, page.unattended)
+                                         page.create, page.unattended, choices=False)
 
 
 def native_full_text(page: Booklet, opts: Options) -> str:

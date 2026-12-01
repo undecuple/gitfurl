@@ -31,6 +31,14 @@ def test_wine_summary_names_the_runtime_the_mode_and_the_caution():
     assert "ClamAV" in lines[2] and "deleted" in lines[2]
     assert lines[3] == approval.SANDBOX_LINE
     assert "own windows" in approval.wine_summary("s.exe", "wine", "d", True, False)
+    assert "with the answers chosen here" in lines[0]  # the Tk window's choices card
+
+
+def test_wine_summary_without_a_choices_card_names_setups_own_defaults():
+    text = approval.wine_summary("s.exe", "wine", "d", True, True, choices=False)
+    first = text.splitlines()[0]
+    assert "without its windows and takes its own default answers" in first
+    assert "chosen here" not in text
 
 
 DIALOG = r"""

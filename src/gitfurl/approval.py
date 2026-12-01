@@ -28,10 +28,15 @@ def native_summary(installer: str, target: str, prefix: str, create: bool, scan:
 
 
 def wine_summary(installer: str, runtime: str, prefix: str, create: bool, unattended: bool,
-                 scan: bool = False, cleanup: bool = False) -> str:
-    """Three or four lines for the Wine/Proton route's approval."""
-    how = ("it runs without its windows, with the answers chosen here." if unattended
-           else "its own windows ask what to install.")
+                 scan: bool = False, cleanup: bool = False, choices: bool = True) -> str:
+    """Three or four lines for the Wine/Proton route's approval. `choices`: the window has a
+    card for Setup's choices (the Tk window); without one (the Qt window) an unattended Setup
+    takes its own default answers."""
+    if unattended:
+        how = ("it runs without its windows, with the answers chosen here." if choices
+               else "it runs without its windows and takes its own default answers.")
+    else:
+        how = "its own windows ask what to install."
     where = f'In prefix "{prefix}"' + (", created first." if create else ".")
     name = "Proton" if runtime == "proton" else "Wine"
     return "\n".join([f"{installer} runs under {name}; {how}", where, *_also(scan, cleanup),

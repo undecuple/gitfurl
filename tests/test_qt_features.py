@@ -266,7 +266,9 @@ class InstallFolderTests(QtBase):
         self.win.opts.destination = "C:\\Spiele\\X"
         self.win.set_installer(str(self.setup))
         self.assertEqual(self.needed()[-1], "→ Spiele/X")
-        self.assertIn("without its windows", self.win.page.summary)
+        self.assertIn("without its windows and takes its own default answers",
+                      self.win.page.summary)
+        self.assertNotIn("chosen here", self.win.page.summary)  # no Setup-choices card here
         self.assertIn("without its own windows", self.win.how.text())
         self.win.install_clicked()
         full = self.seen[-1].plan.details.toPlainText()
