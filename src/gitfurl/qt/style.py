@@ -101,6 +101,9 @@ QPlainTextEdit#steps {{ font-family: "Open Sans"; font-size: {z['body']}px;
 #needed QLabel#chip {{ border: 1px solid {t.CHARCOAL}; border-radius: 3px; font-weight: bold;
                        min-width: 30px; padding: 1px 4px; background: {t.PAPER}; }}
 #needed QLabel#dest {{ color: {t.PAPER_MUTED}; }}
+#banner {{ background: {t.PAPER_INPUT}; border: 2px solid {t.PAPER_WARNING};
+            border-radius: 3px; }}
+#banner QLabel {{ background: transparent; border: none; }}
 #inset {{ background: {t.PAPER}; border: 1px solid {t.PAPER_BORDER}; border-radius: 3px; }}
 #inset QLabel {{ background: transparent; border: none; }}
 #subnum {{ font-weight: bold; color: {t.PAPER_MUTED}; }}

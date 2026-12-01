@@ -1247,3 +1247,63 @@ def portable_option_state(runtime: str, bwrap_path: str | None) -> tuple[bool, s
     if not bwrap_path:
         return False, "Not available: bwrap (bubblewrap) was not found on PATH."
     return True, PORTABLE_NOTE
+
+
+# --- the environment, the support report (both windows) ------------------------------------
+def describe_environment(report: dict) -> str:
+    lines = [f"platform: {report['platform']}"]
+    for key in ("wine", "bwrap"):
+        t = report[key]
+        lines.append(f"{t.name}: " + (f"unavailable ({t.problem})" if t.problem else t.version))
+    return "\n".join(lines)
+
+
+def environment_rows(report: dict) -> list[tuple[str, str, bool | None]]:
+    """The Environment card's rows from doctor.run_doctor(): (name, text, found); found is
+    None for the platform row."""
+    rows: list[tuple[str, str, bool | None]] = []
+    for name, key in (("Wine", "wine"), ("Bubblewrap", "bwrap"), ("umu-run (optional)", "umu")):
+        t = report[key]
+        rows.append((name, t.version if not t.problem else f"unavailable ({t.problem})",
+                     not t.problem))
+    rows.append(("Platform", report["platform"], None))
+    return rows
+
+
+def package_preview_lines(report: dict, only=None) -> list[str]:
+    """doctor.dependency_previews as lines: commands for your terminal (gitfurl runs none)."""
+    from gitfurl.doctor import dependency_previews
+
+    previews = dependency_previews(report, only=only)
+    if not previews:
+        return []
+    return ["Package previews (commands for your terminal):",
+            *(f"{purpose}:\n  {command}" for purpose, command in previews)]
+
+
+def wine_missing_report(wine_path: str | None) -> dict:
+    """A doctor-shaped report for Wine from a PATH lookup only (no version probe), so the
+    Wine package preview can be shown without running anything."""
+    from gitfurl.doctor import ToolReport
+
+    return {"wine": ToolReport("wine", wine_path, None,
+                               None if wine_path else "not found on PATH")}
+
+
+REPORT_NONE = ("There is no saved run to report yet: a run's files are written once you "
+               "approve its plan and it starts.")
+
+
+def support_report_view(source, names=(), wine_version=None, umu=None, **kw):
+    """The window's support report as (notice, text, shareable): the same text
+    `gitfurl cli report` prints for the same run (gitfurl.report.build_report). When no report
+    can be made, the reason, and shareable is False (no Copy or Save is offered then)."""
+    from gitfurl import report
+
+    if source is None:
+        return "No support report was made.", REPORT_NONE, False
+    try:
+        rep = report.build_report(source, names=names, wine_version=wine_version, umu=umu, **kw)
+    except (report.ReportRefused, ValueError, OSError) as exc:
+        return "No support report was made.", f"{exc}", False
+    return report.WINDOW_NOTICE, rep.text, True

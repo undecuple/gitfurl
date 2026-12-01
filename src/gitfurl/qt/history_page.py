@@ -86,8 +86,10 @@ class RunCard(QPushButton):
 
 
 class HistoryPage:
-    def __init__(self, log_dir=None, open_folder=core.open_folder):
+    def __init__(self, log_dir=None, open_folder=core.open_folder, support=None):
+        """`support(path)` opens the support report for a run's timeline file."""
         self.log_dir = log_dir
+        self.support = support
         self.open_folder_fn = open_folder
         self.runs: list[runhistory.PastRun] = []
         self.selected: runhistory.PastRun | None = None
@@ -130,8 +132,12 @@ class HistoryPage:
         self.open_btn.clicked.connect(self.open_folder)
         self.copy_btn = QPushButton("Copy log path")
         self.copy_btn.clicked.connect(self.copy_log_path)
+        self.report_btn = QPushButton("Support report")
+        self.report_btn.clicked.connect(self.support_report)
+        self.report_btn.setVisible(support is not None)
         buttons.addWidget(self.open_btn)
         buttons.addWidget(self.copy_btn)
+        buttons.addWidget(self.report_btn)
         self.d_status = label("", "muted")
         buttons.addWidget(self.d_status, 1)
         info.addLayout(buttons)
@@ -221,6 +227,10 @@ class HistoryPage:
             return
         problem = self.open_folder_fn(run.folder)
         self.d_status.setText(problem or "")
+
+    def support_report(self) -> None:
+        if self.selected is not None and self.support is not None:
+            self.support(self.selected.path)
 
     def copy_log_path(self) -> None:
         if self.selected is None:

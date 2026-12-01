@@ -28,6 +28,8 @@ LEAD = "Changes apply only when you press Save."
 SCAN_NOTE = (f"{core.SCAN_NOTE} New runs start with this switch set (step 2 on the Build "
              "page).")
 LAST_STEP = " New runs start with this switch set (step 3 on the Build page)."
+ENV_NOT_YET = ("Checked when you open this page: each tool's version, read with a short "
+               "time limit.")
 SIZES = (("smaller", "Smaller"), ("normal", "Normal"), ("larger", "Larger"))
 
 
@@ -50,10 +52,12 @@ class SettingsPage:
     Save, so the window can use the new values."""
 
     def __init__(self, apply=None, open_folder=core.open_folder, tell=None, busy=None,
-                 games_saved=None, choose_dir=choose_folder):
+                 games_saved=None, choose_dir=choose_folder, check_env=None):
         """`tell(title, text)` shows a message (the window's dialog); `busy()` is True while a
         run is in progress (the games folder cannot change then); `games_saved()` is called
-        after the games folder was saved; `choose_dir(parent, start)` is the folder dialog."""
+        after the games folder was saved; `choose_dir(parent, start)` is the folder dialog;
+        `check_env()` asks the window to run the environment check (doctor's version
+        probes) again."""
         self.apply = apply
         self.open_folder_fn = open_folder
         self.tell = tell or (lambda _title, text: self._status(text, "error"))
@@ -106,6 +110,21 @@ class SettingsPage:
                    "In a run without Setup's windows, a box Setup opens is shown in a small "
                    "dialog with its own buttons; your answer is sent to Setup. Nothing is "
                    "answered without you.")
+
+        env = self._group(lay, "Environment", theme.WORKSHOP_LIME)
+        self.env_rows = QVBoxLayout()
+        self.env_rows.setSpacing(2)
+        env.addLayout(self.env_rows)
+        self.env_previews = label("", "muted")
+        self.env_previews.hide()
+        env.addWidget(self.env_previews)
+        env_row = QHBoxLayout()
+        self.env_btn = QPushButton("Check again")
+        self.env_btn.clicked.connect(lambda: check_env and check_env())
+        env_row.addWidget(self.env_btn)
+        self.env_status = label(ENV_NOT_YET, "muted")
+        env_row.addWidget(self.env_status, 1)
+        env.addLayout(env_row)
 
         window = self._group(lay, "Window", theme.WORKSHOP_YELLOW)
         window.addWidget(label("Text size", "settingname"))
@@ -223,6 +242,32 @@ class SettingsPage:
     def _status(self, text: str, state: str) -> None:
         self.status.setText(text)
         restyle(self.status, state=state)
+
+    # --- the environment -------------------------------------------------------------------
+    def show_environment(self, report: dict | None, checking: bool = False) -> None:
+        """The Environment group from doctor.run_doctor() (None: not checked yet)."""
+        from gitfurl.qt.common import clear
+
+        self.env_btn.setEnabled(not checking)
+        if checking:
+            self.env_status.setText("Checking\u2026")
+            return
+        if report is None:
+            self.env_status.setText(ENV_NOT_YET)
+            return
+        clear(self.env_rows)
+        for name, text, ok in core.environment_rows(report):
+            row = QHBoxLayout()
+            row.addWidget(label(name, "settingname", wrap=False))
+            value = label(text, "ok" if ok else "muted" if ok is None else "fail")
+            value.setAlignment(Qt.AlignRight)
+            row.addWidget(value, 1)
+            self.env_rows.addLayout(row)
+        previews = core.package_preview_lines(report)
+        self.env_previews.setText("\n".join(previews))
+        self.env_previews.setVisible(bool(previews))
+        self.env_status.setText("Checked. gitfurl installs nothing; the previews are commands "
+                                "for your terminal." if previews else "Checked.")
 
     # --- the games folder --------------------------------------------------------------------
     def games_show(self) -> None:

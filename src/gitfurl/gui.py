@@ -74,18 +74,11 @@ from gitfurl.planview import (  # noqa: F401 - the Tk window's names for them
     CREATE_NOTE, CREATE_TITLE, LIBRARY_LEAD, PREFIX_INCOMPLETE, PREFIX_MISSING, WINE_MISSING,
     CreateRefused, delete_end_text, delete_refused_text, delete_result_text, library_rows,
     prefix_create_plan, PORTABLE_NOTE, PORTABLE_TITLE, portable_option_state,
+    REPORT_NONE, describe_environment, environment_rows, support_report_view,
 )
 from gitfurl.theme import FG, MUTED, RADIUS, SIDE, SPACE, TYPE  # noqa: F401
 
 APP_CLASS = "gitfurl"  # the window class; desktop entries use StartupWMClass=Gitfurl
-
-
-def describe_environment(report: dict) -> str:
-    lines = [f"platform: {report['platform']}"]
-    for key in ("wine", "bwrap"):
-        t = report[key]
-        lines.append(f"{t.name}: " + (f"unavailable ({t.problem})" if t.problem else t.version))
-    return "\n".join(lines)
 
 
 ask_approval = approval.ask  # module level, so a test driver can answer it
@@ -107,25 +100,6 @@ def split_result(text: str) -> tuple[str, str]:
     """A result or status text as (headline, details): the first line, then the rest."""
     head, _sep, rest = text.strip().partition("\n")
     return head.strip(), rest.strip()
-
-
-REPORT_NONE = ("There is no saved run to report yet: a run's files are written once you "
-               "approve its plan and it starts.")
-
-
-def support_report_view(source, names=(), wine_version=None, umu=None, **kw):
-    """The window's support report as (notice, text, shareable): the same text
-    `gitfurl cli report` prints for the same run (gitfurl.report.build_report). When no report
-    can be made, the reason, and shareable is False (no Copy or Save is offered then)."""
-    from gitfurl import report
-
-    if source is None:
-        return "No support report was made.", REPORT_NONE, False
-    try:
-        rep = report.build_report(source, names=names, wine_version=wine_version, umu=umu, **kw)
-    except (report.ReportRefused, ValueError, OSError) as exc:
-        return "No support report was made.", f"{exc}", False
-    return report.WINDOW_NOTICE, rep.text, True
 
 
 RUN_ENDED = "The last run has ended; its result is above."
@@ -2348,20 +2322,16 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         wine_path["value"] = shutil.which("wine")
         wine_path["umu"] = shutil.which("umu-run")
         wine_path["version"] = report["wine"].version if not report["wine"].problem else None
-        wr, br = report["wine"], report["bwrap"]
+        wr = report["wine"]
         set_banners(bool(wr.problem))
         for child in env_rows.winfo_children():
             child.destroy()
-        for _i, (n, t) in enumerate((("Wine", wr), ("Bubblewrap", br), ("umu-run (optional)", report["umu"]))):
+        for n, text, ok in environment_rows(report):
             r = tk.Frame(env_rows, bg=w.PANEL)
             r.pack(fill="x", pady=3)
             label(r, n, T["body"], False, FG, w.PANEL).pack(side="left")
-            label(r, t.version if not t.problem else f"unavailable ({t.problem})", T["body"],
-                  False, w.CYAN if not t.problem else w.RED, w.PANEL).pack(side="right")
-        r = tk.Frame(env_rows, bg=w.PANEL)
-        r.pack(fill="x", pady=3)
-        label(r, "Platform", T["body"], False, FG, w.PANEL).pack(side="left")
-        label(r, report["platform"], T["body"], False, w.MUTED, w.PANEL).pack(side="right")
+            label(r, text, T["body"], False, w.MUTED if ok is None else w.CYAN if ok else w.RED,
+                  w.PANEL).pack(side="right")
         previews = dependency_previews(report)
         if previews:
             lines = ["Package previews (commands for your terminal):"]

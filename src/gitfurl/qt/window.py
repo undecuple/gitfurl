@@ -88,9 +88,11 @@ from gitfurl.qt.house import HouseView
 from gitfurl.qt.planbox import PlanView
 from gitfurl.qt.prompt import SetupAsksDialog
 from gitfurl.qt.runview import RunView
+from gitfurl.qt.support import SupportDialog, WineBanner
 from gitfurl.qt.settings_page import SettingsPage, short_home
 from gitfurl.qt.style import S, stylesheet
 from gitfurl.runner import describe_result, logs_root
+from gitfurl.doctor import run_doctor
 from gitfurl.safety import ROOT_MESSAGE, running_as_root
 
 WIDE = 1100  # from this window width, Check and Build sit side by side
@@ -276,6 +278,9 @@ class BookletWindow(QMainWindow):
         self.run: dict | None = None
         self.task: dict | None = None  # the Library's Create now or Delete prefix, while it runs
         self.make_prefix = prefixes.create_prefix  # Create now (tests replace it)
+        self.doctor = run_doctor  # Settings' Environment: bounded version probes (tests replace)
+        self.env_report: dict | None = None
+        self.env_worker = None
         self.plan_delete = prefix_delete.plan_delete_prefix
         self.perform_delete = prefix_delete.perform_delete_prefix
         self.last: dict | None = None  # the finished run: what, result text, log, timeline
@@ -347,6 +352,8 @@ class BookletWindow(QMainWindow):
         self.games_note = label("", "warn")  # the games folder: a lost drive, old prefixes
         self.games_note.hide()
         lay.addWidget(self.games_note)
+        self.banner = WineBanner(self.check_again)  # Wine missing, when this route needs it
+        lay.addWidget(self.banner)
         self.scroll.setWidget(body)
         pl.addWidget(self.scroll, 1)
         self.pages = {"build": page, "library": self._library_page(),
@@ -561,7 +568,10 @@ class BookletWindow(QMainWindow):
         self.keep_btn.clicked.connect(self.retry_keeping)
         self.report_btn = QPushButton(core.AFTER_INSTALL_TITLE)
         self.report_btn.clicked.connect(self.show_after_report)
-        for b in (self.open_btn, self.details_btn, self.report_btn, self.keep_btn):
+        self.support_btn = QPushButton("Support report")
+        self.support_btn.clicked.connect(lambda: self.support_report(self.current_run_file()))
+        for b in (self.open_btn, self.details_btn, self.report_btn, self.support_btn,
+                  self.keep_btn):
             wrow.addWidget(b)
         wrow.addStretch(1)
         wl.addLayout(wrow)
@@ -609,6 +619,8 @@ class BookletWindow(QMainWindow):
                                    runtime=lambda: "Proton" if self.opts.runtime == "proton"
                                    else "Wine", busy=self.busy)
         self.entered["library"] = self.library_entered
+        self.lib_banner = WineBanner(self.check_again)
+        self.library.banner_slot.addWidget(self.lib_banner)
         return self.library.widget
 
     def library_entered(self) -> None:
@@ -618,7 +630,7 @@ class BookletWindow(QMainWindow):
             self.library.suggest(page.prefix)
 
     def _history_page(self) -> QWidget:
-        self.history = HistoryPage()
+        self.history = HistoryPage(support=self.support_report)
         self.entered["history"] = self.history.reload  # read the log folder when shown
         return self.history.widget
 
@@ -626,8 +638,77 @@ class BookletWindow(QMainWindow):
         self.settings = SettingsPage(apply=self.apply_settings,
                                      tell=lambda title, text: self.notice(title, text),
                                      busy=self.busy,
-                                     games_saved=self.games_changed)
+                                     games_saved=self.games_changed,
+                                     check_env=self.check_env)
+        self.entered["settings"] = self.settings_entered
         return self.settings.widget
+
+    # --- the environment: Settings' card, the Wine banner, the support report -------------
+    def settings_entered(self) -> None:
+        if self.env_report is None and self.env_worker is None:
+            self.check_env()
+
+    def check_env(self) -> None:
+        """Run doctor.run_doctor (each tool's --version, with a time limit) off the UI
+        thread; the Environment card shows the result."""
+        if self.env_worker is not None:
+            return
+        doctor = self.doctor
+        worker = Worker(lambda _emit: doctor())
+        self.env_worker = worker
+        worker.ended.connect(self._env_ended)
+        self.settings.show_environment(None, checking=True)
+        worker.start()
+
+    def _env_ended(self, state, value):
+        worker, self.env_worker = self.env_worker, None
+        worker.wait()
+        if state == "ok":
+            self.env_report = value
+            self.settings.show_environment(value)
+        else:
+            self.settings.show_environment(None)
+            self.settings.env_status.setText(f"The check failed: {value}")
+
+    def check_again(self) -> None:
+        """The banner's Check again: look for Wine on PATH again (and the card's versions)."""
+        self.env_report = None
+        self.refresh()
+        if self.current_page == "settings":
+            self.check_env()
+
+    def _fill_banners(self, page) -> None:
+        """The Wine-missing banner: when Wine is not on PATH and this route needs it (or the
+        route is not known yet), with the package manager's command as a preview."""
+        wine = self.which("wine")
+        needs = (page.route not in ("native", "wine")
+                 or (page.route == "native" and page.create and self.opts.create_prefix)
+                 or (page.route == "wine" and self.opts.runtime == "wine"))
+        preview = (core.package_preview_lines(core.wine_missing_report(None), only={"wine"})
+                   if wine is None else [])
+        self.banner.show_for(wine is None and needs, preview)
+        self.lib_banner.show_for(wine is None, preview)  # the Library: prefixes need Wine
+
+    def current_run_file(self):
+        """The last run's saved timeline, else its log (None before a run saved one)."""
+        if not self.last:
+            return None
+        tl = self.last.get("timeline")
+        path = getattr(tl, "path", None) if tl is not None else None
+        return path or self.last.get("log")
+
+    def support_report(self, source) -> None:
+        """The scrubbed support report for a run's files, read-only first."""
+        from gitfurl import report
+
+        try:
+            names = report.plan_names(self.page.det, self.page.choice)
+        except Exception:  # noqa: BLE001 - extra names only remove more; none is fine
+            names = []
+        wine = self.env_report["wine"] if self.env_report else None
+        version = wine.version if wine is not None and not wine.problem else None
+        self.confirm(SupportDialog(self, source, names, version,
+                                   bool(self.which("umu-run"))))
 
     def refresh_games(self) -> None:
         """The Build page's games folder note (as the classic window's Library shows it)."""
@@ -954,6 +1035,7 @@ class BookletWindow(QMainWindow):
         busy = self.busy()
         self._fill_options(page, busy, scan_ok, scan_reason, on_disc)
         self._fill_choices(page, busy)
+        self._fill_banners(page)
         self.install.setEnabled(page.ready and not busy)
         why = ("A run is in progress." if self.run is not None else
                "The Library is busy (a prefix is being created or deleted)." if busy else
