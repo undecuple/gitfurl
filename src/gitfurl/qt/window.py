@@ -87,6 +87,7 @@ from gitfurl.qt.library_page import LibraryPage
 from gitfurl.qt.house import HouseView
 from gitfurl.qt.planbox import PlanView
 from gitfurl.qt.prompt import SetupAsksDialog
+from gitfurl.qt.runview import RunView
 from gitfurl.qt.settings_page import SettingsPage, short_home
 from gitfurl.qt.style import S, stylesheet
 from gitfurl.runner import describe_result, logs_root
@@ -115,6 +116,7 @@ QUIT_STOP_LINE = ("Quitting first stops the run, as Stop does, and closes any Se
                   "without answering it.")
 QUIT_WAIT_MS = 20000  # how long closing waits for the stopped run to end
 HOUSE_WIDE, HOUSE_NARROW = 280, 150  # the house's side in pixels
+ACTIVITY_MS = 1000  # the run view reads the activity, the timeline and the log this often
 CHOICES_HEIGHT = 200  # step 2b's questions scroll in a box of this height
 NEEDED_COLOURS = {"installer": theme.WORKSHOP_BLUE, "archives": theme.WORKSHOP_LIME,
                   "prefix": theme.FOREST_SLATE, "disc": theme.WORKSHOP_ORANGE}  # its blocks
@@ -521,6 +523,14 @@ class BookletWindow(QMainWindow):
         self.sections.addLayout(build_col, 1)
         lay.addLayout(self.sections)
 
+        # 4 Watch it build: the stages, the activity, the timeline and the log while it runs
+        self.runview = RunView(step_header(4, "Watch it build"))
+        self.runview.hide()
+        lay.addWidget(self.runview)
+        self.tick_timer = QTimer(self)
+        self.tick_timer.setInterval(ACTIVITY_MS)
+        self.tick_timer.timeout.connect(lambda: self.runview.tick(self.run))
+
         # What happened
         self.what = QFrame(objectName="section")
         wrow0 = QHBoxLayout(self.what)
@@ -840,6 +850,7 @@ class BookletWindow(QMainWindow):
         self.last = None
         self.done_prefix = None
         self.what.hide()
+        self.runview.hide()
         self._fit()
         self.refresh()
 
@@ -1355,13 +1366,13 @@ class BookletWindow(QMainWindow):
         tlmod.approval_entry(tl, "window")
         return tl
 
-    def _begin(self, kind, control, tl, fn, plan=None, extras=None, relaunch=None):
+    def _begin(self, kind, control, tl, fn, plan=None, extras=None, relaunch=None, live=None):
         """Start fn on the worker thread. `extras`: what the approval chose for after the run
         (the cleanup plan, the disc to delete, the scan); `relaunch(scan_result)` runs the
         same plan again after a ClamAV match you chose to override."""
         self.run = {"kind": kind, "control": control, "timeline": tl, "notes": [],
                     "stage": 0, "page": self.page, "stopping": False, "plan": plan,
-                    "extras": extras or {}, "relaunch": relaunch}
+                    "extras": extras or {}, "relaunch": relaunch, "activity": live}
         self.asks = []
         self.last = None
         self.what.hide()
@@ -1371,6 +1382,7 @@ class BookletWindow(QMainWindow):
         self.bar.setValue(0)
         self.rate.setText("")
         restyle(self.rate, tone="")
+        self.runview.begin(self.page.stages)
         self._show_stage(0)
         worker = Worker(fn)
         worker.sample.connect(self._sample)
@@ -1378,6 +1390,8 @@ class BookletWindow(QMainWindow):
         self.run["worker"] = worker
         self.refresh()
         worker.start()
+        self.runview.tick(self.run)
+        self.tick_timer.start()
 
     def start_native(self, page, opts, extras, scan_result=None, allow_hit=False):
         plan = page.native_plan
@@ -1397,7 +1411,8 @@ class BookletWindow(QMainWindow):
                 detailed_log=detailed, timeline=tl, activity=record, create=create)
 
         self._begin("native", control, tl, work, extras=extras,
-                    relaunch=lambda result: self.start_native(page, opts, extras, result, True))
+                    relaunch=lambda result: self.start_native(page, opts, extras, result, True),
+                    live=lambda: activity.panel_text(record.snapshot()))
 
     def start_wine(self, page, opts, plan, staging, extras, scan_result=None,
                    allow_hit=False):
@@ -1435,6 +1450,7 @@ class BookletWindow(QMainWindow):
         index = min(index, len(stages) - 2)
         run["stage"] = index
         self._fill_strip(stages, index, done=index)
+        self.runview.set_stage(stages, index, index)
         self.set_house(model.house_for(stages, index))
         what = "Stopping" if run["stopping"] else stages[index]
         self.stage_line.setText(f"Stage {index + 1} of {len(stages) - 1}: {what}")
@@ -1464,6 +1480,7 @@ class BookletWindow(QMainWindow):
                 line = smp.line()
             else:  # Setup's payload read is not the installation's progress
                 line = f"{smp.line()} (payload read, not install progress)"
+                run["activity"] = lambda smp=smp: activity.wine_panel_text(smp)
         except Exception:  # noqa: BLE001 - a bad sample must not stop the run's display
             line = "Progress is unavailable for this run."
         if self.rate.property("tone") != "warn":
@@ -1509,6 +1526,7 @@ class BookletWindow(QMainWindow):
     def _ended(self, state, value):
         run, self.run = self.run, None
         run["worker"].wait()
+        self.tick_timer.stop()
         page, tl, extras = run["page"], run["timeline"], run["extras"]
         stopping = run["stopping"] or run["control"].cancelled
         # lines: added to the result text and What happened; shown: What happened only
@@ -1609,6 +1627,9 @@ class BookletWindow(QMainWindow):
         self.set_house(model.house_for(stages, run["stage"], "ok" if good else "fail"))
         self._fill_strip(stages, None if good else run["stage"],
                          done=len(stages) if good else run["stage"])
+        self.runview.set_stage(stages, None if good else run["stage"],
+                               len(stages) if good else run["stage"])
+        self.runview.tick(run)  # the run's last state stays on screen
         self.footer.hide()
         self._show_what()
         self.refresh()

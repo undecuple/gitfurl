@@ -110,6 +110,10 @@ QPlainTextEdit#steps {{ font-family: "Open Sans"; font-size: {z['body']}px;
 #stagenum[state="current"], #stagename[state="current"] {{ color: {t.FOREST_SLATE};
     font-weight: bold; }}
 #stagenum[state="done"] {{ color: {t.PAPER_OK}; font-weight: bold; }}
+#runstage {{ color: {t.PAPER_MUTED}; padding: 1px 4px; }}
+#runstage[state="current"] {{ color: {t.CHARCOAL}; font-weight: bold;
+    background: {t.CREAM}; border-left: 3px solid {t.WORKSHOP_BLUE}; }}
+#runstage[state="done"] {{ color: {t.PAPER_OK}; }}
 #arrow {{ color: {t.PAPER_MUTED}; font-size: {z['heading']}px; }}
 #ok {{ color: {t.PAPER_OK}; }}
 #warn {{ color: {t.PAPER_WARNING}; }}
