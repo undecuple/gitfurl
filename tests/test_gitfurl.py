@@ -1021,7 +1021,7 @@ class ReviewFixTests(unittest.TestCase):
         for tool in (found, gone):
             text = doctor.format_report({"platform": "p", "wine": tool, "bwrap": tool,
                                          "umu": tool, "innoextract": tool, "tkinter": tk})
-            self.assertIn("tkinter: available (importable)\n", text)
+            self.assertIn("tkinter: available (importable) (the classic window)\n", text)
             self.assertNotIn("at importable", text)
             lines = text.splitlines()  # platform, wine, bwrap, umu-run, innoextract, tkinter
             self.assertTrue(lines[2].endswith("(optional, for --portable)"), lines[2])

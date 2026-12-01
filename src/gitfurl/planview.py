@@ -1361,6 +1361,23 @@ def support_report_view(source, names=(), wine_version=None, umu=None, **kw):
     return report.WINDOW_NOTICE, rep.text, True
 
 
+# --- The timeline before a run (both windows) ---------------------------------------------
+TIMELINE_PREVIEW_NOTE = ("Nothing has run yet",
+                         "these rows start the run's timeline once you approve the plan")
+
+
+def timeline_preview(det, choice, prefix: Path, create: bool, target=None,
+                     setup_entries: bool = False):
+    """Before a run: the rows the plan starts the timeline with (route, reasons, prefix, what
+    is skipped), then the note that nothing has run. Nothing is saved or written."""
+    from gitfurl import timeline as tlmod
+
+    tl = tlmod.Timeline()
+    tlmod.plan_entries(tl, det, choice, prefix, prefix.is_dir(), create, target, setup_entries)
+    tl.add("note", *TIMELINE_PREVIEW_NOTE)
+    return tl
+
+
 # --- Help: the keys and About (both windows) ------------------------------------------------
 CLASSIC_KEYS = [
     "In gitfurl",
@@ -1379,9 +1396,12 @@ BOOKLET_KEYS = [
     "In gitfurl",
     "  Tab / Shift+Tab   move between controls",
     "  Enter or Space    press the focused button or switch",
+    "  Up / Down         move between the Library's prefixes; Enter uses one",
     "  Ctrl+O            choose an installer",
+    "  Ctrl+N            new prefix (in the Library)",
     "  Ctrl+1 ... Ctrl+4 Build, Library, History, Settings",
     "  Ctrl+,            settings",
+    "  Ctrl+= / Ctrl+-   larger / smaller text; Ctrl+0 normal text",
     "  F1                these keys",
     "  Ctrl+Q            quit (asks first while something runs)",
     "",

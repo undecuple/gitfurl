@@ -104,6 +104,7 @@ QPlainTextEdit#steps {{ font-family: "Open Sans"; font-size: {z['body']}px;
 #needed, #section {{ background: {t.PAPER_INPUT}; border: 1px solid {t.CHARCOAL};
                      border-radius: 3px; }}
 #needed QLabel, #section QLabel {{ background: transparent; border: none; }}
+#section[card="prefix"]:focus {{ border: {t.FOCUS_WIDTH}px solid {t.PAPER_FOCUS_RING}; }}
 #needed QLabel#chip {{ border: 1px solid {t.CHARCOAL}; border-radius: 3px; font-weight: bold;
                        min-width: 30px; padding: 1px 4px; background: {t.PAPER}; }}
 #needed QLabel#dest {{ color: {t.PAPER_MUTED}; }}

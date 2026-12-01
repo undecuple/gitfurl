@@ -31,6 +31,8 @@ SCAN_NOTE = (f"{core.SCAN_NOTE} New runs start with this switch set (step 2 on t
 LAST_STEP = " New runs start with this switch set (step 3 on the Build page)."
 ENV_NOT_YET = ("Checked when you open this page: each tool's version, read with a short "
                "time limit.")
+RESET_NOTE = ("Return the four switches above to their original defaults (all off) and save "
+              "that now. The plan and approval are still required.")
 SIZES = (("smaller", "Smaller"), ("normal", "Normal"), ("larger", "Larger"))
 
 
@@ -111,6 +113,12 @@ class SettingsPage:
                    "In a run without Setup's windows, a box Setup opens is shown in a small "
                    "dialog with its own buttons; your answer is sent to Setup. Nothing is "
                    "answered without you.")
+        reset_row = QHBoxLayout()
+        self.reset_btn = QPushButton("Reset defaults")
+        self.reset_btn.clicked.connect(self.reset_install)
+        reset_row.addWidget(self.reset_btn, 0, Qt.AlignTop)
+        reset_row.addWidget(label(RESET_NOTE, "muted"), 1)
+        setup.addLayout(reset_row)
 
         env = self._group(lay, "Environment", theme.WORKSHOP_LIME)
         self.env_rows = QVBoxLayout()
@@ -279,6 +287,35 @@ class SettingsPage:
         self._status("Saved. Text size applies now; the window choice at the next start.",
                      "saved")
         return True
+
+    def reset_install(self) -> bool:
+        """Reset defaults (as the classic window's): the four Running Setup switches back to
+        installprefs' defaults, saved at once (the games folder is kept); other changes on this
+        page stay as they are, not saved."""
+        if self.busy():
+            self._status("Not reset: wait until the run ends.", "error")
+            return False
+        inst = installprefs.InstallPrefs()
+        problem = installprefs.save(inst)
+        if problem:
+            self._status(f"Not reset: {problem}", "error")
+            return False
+        self.loading = True
+        for box, key in ((self.detailed, "detailed_log"), (self.scan, "scan"),
+                         (self.changes, "show_changes"), (self.find, "find_program")):
+            box.setChecked(getattr(inst, key))
+        self.loading = False
+        if self.apply is not None:
+            self.apply(viewprefs.load(), inst)
+        self._status("Defaults reset.", "saved")
+        return True
+
+    def show_text_size(self, size: str) -> None:
+        """The text size radio after the window changed it (its keys or its menu): already
+        saved, so it is not marked as a change."""
+        loading, self.loading = self.loading, True
+        self.size_radio[size].setChecked(True)
+        self.loading = loading
 
     def _status(self, text: str, state: str) -> None:
         self.status.setText(text)

@@ -50,6 +50,33 @@ def start_problem(env) -> str | None:
     return None
 
 
+def show_error(title: str, text: str) -> None:
+    """One error dialog (QMessageBox) with no main window, before anything else is shown: a
+    minimal QApplication is made when there is none. A fatal Qt message while it is made (no
+    platform plugin, a display that cannot be reached) ends the process with status 2; the
+    caller has printed the same text on stderr first. Call only when load_problem() and
+    start_problem() are None."""
+    import os
+
+    from PySide6.QtCore import QtMsgType, qInstallMessageHandler
+    from PySide6.QtWidgets import QApplication, QMessageBox
+
+    app = QApplication.instance()
+    if app is None:
+        def during_start(kind, _context, _message):
+            if kind == QtMsgType.QtFatalMsg:
+                sys.stderr.flush()
+                os._exit(2)
+
+        qInstallMessageHandler(during_start)
+        try:
+            app = QApplication(sys.argv[:1])
+        finally:
+            qInstallMessageHandler(None)
+        app.setApplicationName("gitfurl")
+    QMessageBox.critical(None, title, text)
+
+
 def main(on_start_failure=None) -> int:
     """Open the window. on_start_failure(message) is called (and must not return) when Qt
     reports a fatal error while the application is made, before the window exists."""
