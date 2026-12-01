@@ -249,7 +249,7 @@ class Spec:
     types: list = field(default_factory=list)  # (name, kind, custom)
     # (name, types, options[, description[, languages[, check]]])
     components: list = field(default_factory=list)
-    # (name, options[, description[, group description[, components[, check]]]])
+    # (name, options[, description[, group description[, components[, check[, languages]]]]])
     tasks: list = field(default_factory=list)
     dirs: list = field(default_factory=list)  # names
     files: list = field(default_factory=list)  # WFile
@@ -371,8 +371,8 @@ def build_block1(sp: Spec, nlocations: int) -> bytes:
         out += i64(0) + (i32(name.count("\\")) if f < F["6.7.0"] else u8(name.count("\\")))
         out += u8(0) + _ver() + _ver() + u8(options) + i64(0)
     for name, options, *more in sp.tasks:
-        desc, group, comps, check = (*more, "", "", "", "")[:4]
-        out += text(name) + text(desc or name.title()) + text(group) + text(comps) + text("")
+        desc, group, comps, check, langs = (*more, "", "", "", "", "")[:5]
+        out += text(name) + text(desc or name.title()) + text(group) + text(comps) + text(langs)
         out += text(check)
         out += (i32(name.count("\\")) if f < F["6.7.0"] else u8(name.count("\\")))
         out += u8(0) + _ver() + _ver() + u8(options)

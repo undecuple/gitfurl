@@ -10,7 +10,7 @@ import unittest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 try:
-    from PySide6.QtWidgets import QCheckBox, QRadioButton
+    from PySide6.QtWidgets import QCheckBox, QLabel, QRadioButton
 except ImportError as exc:  # PySide6 is optional
     raise unittest.SkipTest(f"PySide6 is not installed: {exc}") from exc
 
@@ -129,3 +129,30 @@ class ChoicesCardTests(ParityBase):
                       "for En by the installer.", self.win.choices_note.text())
         self.assertEqual([ap.path.name for ap in self.win.page.native_plan.extract.archives],
                          ["setup-01.bin", "setup-03.bin"])
+
+    def test_rows_show_the_chosen_languages_entries_once(self):
+        try:
+            from test_native_language import paired_spec
+        except ImportError:
+            from tests.test_native_language import paired_spec
+
+        folder = self.base / "paired"
+        folder.mkdir()
+        paired = folder / "setup.exe"
+        paired.write_bytes(w.build(paired_spec())[0])
+        self.win.set_installer(str(paired))
+        self.win.silent_btn.click()  # the answers are used: the language buttons are live
+        texts = [c.text() for c in self.controls()]
+        self.assertEqual(texts.count("Main game files (text) (fixed)"), 1)
+        self.assertNotIn("Game files RU (text) (fixed)", texts)
+        self.assertIn("Showing Setup's entries for En; 5 entries for other languages are "
+                      "hidden.", [lab.text() for lab in
+                                  self.win.choices_scroll.widget().findChildren(QLabel)])
+        radios = {c.text(): c for c in self.controls()}
+        self.assertTrue(radios["Russian"].isEnabled())
+        radios["Russian"].setChecked(True)
+        self.win.refresh()
+        texts = [c.text() for c in self.controls()]
+        self.assertIn("Game files RU (text) (fixed)", texts)
+        self.assertNotIn("Main game files (text) (fixed)", texts)
+        self.assertEqual(self.win.page.picked.choice.language, "russian")

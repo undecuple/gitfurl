@@ -233,3 +233,79 @@ class CardTests(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def paired_spec():
+    """A setup that defines its components, a task and its postinstall entries once per
+    language (the same names, one copy marked Languages: en and one russian), plus a
+    postinstall entry whose language condition is not understood."""
+    comps = [("text", "", 1, "Game files RU", "russian"), ("text", "", 1, "Main game files", "en"),
+             ("directx", "", 0, "DirectX RU", "russian"), ("directx", "", 0, "DirectX", "en")]
+    tasks = [("desktopicon", 0, "Desktop icon RU", "", "", "", "russian"),
+             ("desktopicon", 0, "Desktop icon", "", "", "", "en")]
+    run = [w.WRun("{app}\\check.exe", flags=("post-install",), description=d, languages=lg)
+           for d, lg in (("Check files RU", "russian"), ("Check files", "en"))]
+    run += [w.WRun("{tmp}\\redist.exe", flags=("post-install",), description=d, languages=lg)
+            for d, lg in (("Install DirectX RU", "russian"), ("Install DirectX", "en"))]
+    run.append(w.WRun("{app}\\odd.exe", flags=("post-install",), description="Odd entry",
+                      languages="en and ("))
+    return w.Spec(languages=list(LANGS), components=comps, tasks=tasks, run=run)
+
+
+class PairedEntryTests(Base):
+    """Every listing shows the chosen language's copy only, once."""
+
+    def setUp(self):
+        super().setUp()
+        self.setup.write_bytes(w.build(paired_spec())[0])
+
+    def dry(self, *extra):
+        code, out, err = run_cli("install", str(self.setup), "--prefix", "p1", "--dry-run",
+                                 *extra)
+        self.assertEqual(code, 0, err)
+        return out
+
+    def test_default_language_shows_one_copy_and_the_hidden_count(self):
+        out = self.dry()
+        for shown in ("Main game files (text)", "DirectX (directx)", "Desktop icon (desktopicon)",
+                      "Check files ({app}\\check.exe)", "Install DirectX ({tmp}\\redist.exe)"):
+            self.assertEqual(out.count(shown), 1, shown)
+        for hidden in ("Game files RU", "DirectX RU", "Desktop icon RU", "Check files RU"):
+            self.assertNotIn(hidden, out)
+        self.assertIn("Showing Setup's entries for En; 5 entries for other languages are "
+                      "hidden.", out)
+        self.assertIn("Odd entry ({app}\\odd.exe) (language condition not understood)", out)
+        self.assertIn("components text, directx; tasks desktopicon; language En", out)
+        self.assertNotIn("text, text", out)
+        # the detection's [Run] list: the script's first language
+        self.assertIn("for En (the script's first language; 2 entries for other languages "
+                      "hidden)", out)
+
+    def test_russian_shows_the_other_copy(self):
+        out = self.dry("--language", "russian")
+        for shown in ("Game files RU (text)", "DirectX RU (directx)",
+                      "Check files RU ({app}\\check.exe)"):
+            self.assertEqual(out.count(shown), 1, shown)
+        self.assertNotIn("Main game files", out)
+        self.assertIn("Showing Setup's entries for Russian; 5 entries for other languages are "
+                      "hidden.", out)
+
+    def test_switches_name_each_component_once(self):
+        out = self.dry("--unattended", "--language", "russian")
+        self.assertIn("/LANG=russian /COMPONENTS=text,directx /TASKS=desktopicon", out)
+        ch = sc.load(self.setup)[1]
+        args, _notes = ch.switches(ch.answer(language="russian"))
+        self.assertIn("/COMPONENTS=text,directx", args)
+
+    def test_card_rows_follow_the_language(self):
+        ch = sc.load(self.setup)[1]
+        rows = sc.window_rows(ch)
+        keys = [r.key for r in rows if r.kind != "text"]
+        self.assertEqual(len(keys), len(set(keys)))
+        texts = [r.text for r in rows]
+        self.assertIn("Main game files (text) (fixed)", texts)
+        self.assertNotIn("Game files RU (text) (fixed)", texts)
+        ru = [r.text for r in sc.window_rows(ch, sc.window_choice(ch, {"language": "russian"}))]
+        self.assertIn("Game files RU (text) (fixed)", ru)
+        self.assertIn("Showing Setup's entries for Russian; 5 entries for other languages are "
+                      "hidden.", ru)

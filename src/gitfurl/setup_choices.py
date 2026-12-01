@@ -144,7 +144,10 @@ class Picked:
                    if sec in SECTIONS[self.mode]]
             out.append("  entries that name components, tasks or languages: "
                        + (", ".join(eff) if eff else "none, so the answers change nothing"))
-        for p in self.choices.postinstall:
+        hidden = self.choices.hidden_line(self.choice.language)
+        if hidden:
+            out.append(f"  {hidden}")
+        for p in self.choices.for_language(self.choices.postinstall, self.choice.language):
             what = (POSTINSTALL_NATIVE if self.mode in (MODE_ENTRIES, MODE_FILES, MODE_NATIVE)
                     else ("runs in a silent install" if p.silent else
                           "does not run in a silent install") if self.mode == MODE_SWITCHES
@@ -575,14 +578,20 @@ def window_rows(ch, choice=None) -> list[Row]:
         rows.append(Row("radio", "language", "Language", c.language,
                         [(x.name.casefold(), clean(x.display or x.name, 40))
                          for x in ch.languages]))
+        hidden = ch.hidden_line(c.language)
+        if hidden:
+            rows.append(Row("text", "hidden", hidden))
     if ch.types:
         rows.append(Row("radio", "type", "Setup type", c.setup_type,
                         [(t.name.casefold(), clean(t.description or t.name, 60))
                          for t in ch.types]))
+    from gitfurl.inno import LANG_UNSURE, lang_state
+
     for what, items, on, shown in (
-            ("c", ch.components, c.components,
+            ("c", ch.for_language(ch.components, c.language), c.components,
              {i.key for i in ch.shown_components(c.language)}),
-            ("t", ch.tasks, c.tasks, {i.key for i in ch.shown_tasks(c.components, c.language)})):
+            ("t", ch.for_language(ch.tasks, c.language), c.tasks,
+             {i.key for i in ch.shown_tasks(c.components, c.language)})):
         if not items:
             continue
         free = what == "t" or ch.components_free(c.setup_type)
@@ -607,10 +616,13 @@ def window_rows(ch, choice=None) -> list[Row]:
                                 i.level, ok))
                 continue
             rows.append(Row("check", f"{what}:{i.key}", _label(i)
-                            + (" (fixed)" if i.fixed else ""), i.key in on, [], i.level, ok))
-    for p in ch.postinstall:
+                            + (" (fixed)" if i.fixed else "")
+                            + (LANG_UNSURE if lang_state(i.cond, c.language) is None else ""),
+                            i.key in on, [], i.level, ok))
+    for p in ch.for_language(ch.postinstall, c.language):
         rows.append(Row("text", "p", f"After the install, Setup offers: "
-                        f"{clean(p.description, 80)}"))
+                        f"{clean(p.description, 80)}"
+                        + (LANG_UNSURE if lang_state(p.cond, c.language) is None else "")))
     rows.extend(Row("text", "u", f"Not seen: {u}") for u in ch.unseen)
     return rows
 
