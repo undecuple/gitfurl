@@ -1335,7 +1335,7 @@ def build_report(source, *, run: str | None = None, all_runs: bool = False,
     """
     from gitfurl.desktop import data_home
     from gitfurl.namelinks import staging_root
-    from gitfurl.prefixes import prefixes_root
+    from gitfurl.prefixes import default_prefixes_root, prefixes_root
     from gitfurl.runner import logs_root
 
     env = os.environ if env is None else env
@@ -1345,7 +1345,8 @@ def build_report(source, *, run: str | None = None, all_runs: bool = False,
     for kind in ("user", "real-name", "host", "machine-id"):
         for name in me.get(kind, []):
             s.known(name, kind)
-    for root, tok in ((logs_root(env), "<logs>"), (prefixes_root(env), "<prefixes>"),
+    roots = list(dict.fromkeys((prefixes_root(env), default_prefixes_root(env))))
+    for root, tok in ((logs_root(env), "<logs>"), *((r, "<prefixes>") for r in roots),
                       (Path(data_home(env)) / "applications", "<applications>"),
                       (staging_root(env), "<staging>")):
         s.root(root, tok)
@@ -1362,7 +1363,8 @@ def build_report(source, *, run: str | None = None, all_runs: bool = False,
         facts = _Facts()
         if r.prefix:
             s.known(r.prefix, "prefix")
-            s.root(prefixes_root(env) / r.prefix, "<prefix-path>")
+            for root in roots:
+                s.root(root / r.prefix, "<prefix-path>")
         sources = _collect_from_log(s, files.get("log", ""), facts)
         _collect_from_timeline(s, files.get("timeline", ""), facts)
         dl = files.get("delete", "")

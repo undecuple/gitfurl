@@ -19,10 +19,19 @@ def validate_prefix_name(name: str) -> str:
     return name
 
 
-def prefixes_root(env: dict[str, str] | None = None) -> Path:
+def default_prefixes_root(env: dict[str, str] | None = None) -> Path:
+    """$XDG_DATA_HOME/gitfurl/prefixes (or ~/.local/share/gitfurl/prefixes)."""
     env = os.environ if env is None else env
     base = env.get("XDG_DATA_HOME") or str(Path(env.get("HOME", "~")).expanduser() / ".local/share")
     return Path(base) / "gitfurl" / "prefixes"
+
+
+def prefixes_root(env: dict[str, str] | None = None) -> Path:
+    """The games folder: the one chosen for this run or saved in Settings when it passes
+    gamesfolder.check(), else default_prefixes_root()."""
+    from gitfurl.gamesfolder import current
+
+    return current(env).root
 
 
 def prefix_path(name: str, env: dict[str, str] | None = None) -> Path:
@@ -316,6 +325,11 @@ def create_prefix(name: str, wine: str, env: dict[str, str] | None = None, run=N
     """
     import subprocess
 
+    from gitfurl.gamesfolder import blocked
+
+    stop = blocked(env)
+    if stop:  # never make the prefix on another disk than the one chosen
+        raise RuntimeError(f"{stop} Nothing was created")
     plan = plan_create(name, wine, env, extra_env)
     path: Path = plan["path"]
     if path.exists():

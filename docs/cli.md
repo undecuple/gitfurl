@@ -24,6 +24,7 @@ flowchart LR
   c --> log["log [PREFIX]<br/>the last run's timeline (read-only)"]
   c --> rep["report [PREFIX]<br/>a scrubbed support report (read-only)"]
   c --> desk["desktop-entry<br/>add or remove gitfurl's menu entry"]
+  c --> sets["settings games-folder [DIR]<br/>show, check or save the games folder"]
 ```
 
 Anything else after `gitfurl` (for example `gitfurl install`) is refused with status 2 and a hint to use `gitfurl cli`.
@@ -118,7 +119,7 @@ The files Inno Setup itself holds for the program folder (`{app}`) go into `C:\G
 
 ### `gitfurl cli prefix list`
 
-No options. Prints the prefixes folder and the prefixes in it.
+No options. Prints the games folder in use, its file system and free space, and the prefixes in it. When another games folder is in use and the default folder still holds prefixes, it says how many (they are not moved).
 
 ### `gitfurl cli prefix delete NAME`
 
@@ -136,7 +137,8 @@ No options. Read-only. It reports:
 - the platform, memory and CPU threads;
 - the versions of `wine`, `bwrap`, `umu-run`, `innoextract` and `clamscan` (with the ClamAV database date), and whether tkinter works;
 - which stages the native module decodes (`native decoders: cm, rolz`, or "not installed");
-- whether the memory limit can be used.
+- whether the memory limit can be used;
+- the games folder in use, with its file system and free space.
 
 On Debian and Ubuntu with `apt-get` on PATH, a missing `wine`, `bwrap`, `clamscan` or tkinter gets a preview command such as `apt-get --simulate install wine`. A simulation changes no packages. Gitfurl only prints these commands and never runs them.
 
@@ -171,11 +173,23 @@ Adds a menu entry and an icon for the window in your own data folder. See the [R
 | `--dry-run` | Show the plan and change nothing. | off |
 | `--yes` | Approve without typing `yes`. | off |
 
+### `gitfurl cli settings games-folder [DIR]`
+
+Shows the games folder (where new prefixes are made). With `DIR` it checks that folder, prints what it found (file system, free space, problems) and, after you type `yes`, saves it; a new folder is made with mode 0700. Prefixes already made are not moved. See [The games folder](user-guide.md#the-games-folder).
+
+| Option | What it does | Default |
+|---|---|---|
+| `DIR` | The folder to save. | show only |
+| `--default` | Go back to the default folder (`$XDG_DATA_HOME/gitfurl/prefixes`). | off |
+| `--dry-run` | Check only; save nothing. | off |
+| `--yes` | Approve without typing `yes`. | off |
+
 ### `gitfurl cli`
 
 | Option | What it does |
 |---|---|
 | `--version` | Print gitfurl's version. |
+| `--games-folder DIR` | Before the command: use DIR as the games folder for this command only (not saved). It must exist and pass the same checks; for example `gitfurl cli --games-folder ~/.local/share/gitfurl/prefixes prefix list` lists the default folder while another is saved. |
 | `-h`, `--help` | Help; also after any command, for example `gitfurl cli install --help`. |
 
 ## Recipes

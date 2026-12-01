@@ -104,9 +104,9 @@ Text size, reduced motion and the window size are under **View** and in **Settin
 
 ## Privacy
 Gitfurl itself never goes online: no network requests, no telemetry, no uploads. `install.sh` is separate from the app: when you run it, it downloads the release's program and `SHA256SUMS` from GitHub over HTTPS, and nothing else. Two other things can use the network: umu-run, which downloads its runtime the first time, and the installer itself. Gitfurl never writes to `~/.wine`. It keeps its own files here:
-- Prefixes in `~/.local/share/gitfurl/prefixes/`.
+- Prefixes in `~/.local/share/gitfurl/prefixes/`, or in the games folder you choose in Settings (see the [user guide](docs/user-guide.md#the-games-folder)).
 - Logs in `~/.local/state/gitfurl/logs/`, with each run's timeline beside its log (`.timeline.txt`), and a `.delete.log` when you delete a prefix. Before the setup's registry entries change a prefix's `system.reg` or `user.reg`, a copy of each goes into the log folder. These files are readable only by you; they can hold your user name and local paths, so remove those before sharing one, or share a scrubbed support report instead (`gitfurl cli report PREFIX`, or "Copy support report" in the window), which gitfurl only prints, copies or saves.
-- View settings and the language in `~/.config/gitfurl/view.json`. Installation defaults, only if you save them, in `~/.config/gitfurl/install-defaults.json`.
+- View settings and the language in `~/.config/gitfurl/view.json`. Installation defaults and the games folder, only if you save them, in `~/.config/gitfurl/install-defaults.json`.
 - With `--link-names` on the Setup route: a staging folder of links in `~/.local/state/gitfurl/staging/`, removed after the run.
 - Menu entries in `~/.local/share/applications/`, only when you ask: `gitfurl-PREFIX-NAME.desktop` files with `--apply-setup-entries`, and `gitfurl.desktop` (with a copy of the icon) from `cli desktop-entry`.
 

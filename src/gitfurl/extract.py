@@ -50,6 +50,7 @@ from pathlib import Path
 
 from gitfurl import farc, farc_codecs
 from gitfurl.detect import clean
+from gitfurl.gamesfolder import plan_lines
 from gitfurl.prefixes import prefix_path, validate_prefix_name
 
 MAX_ARCHIVES = 64  # FreeArc files beside the installer that are read
@@ -365,6 +366,7 @@ class ExtractPlan:
              + ("; the folder you chose" if self.dest_chosen else "")
              + "); it must not exist yet, folders above it that are missing are created, and "
              "no existing file is overwritten"),
+            *(f"  {ln}" for ln in plan_lines(self.prefix)),
         ]
         for ap in self.archives:
             lines.append(f"  archive: {clean(ap.path.name, 80)} ({farc._size(ap.archive.size)}"

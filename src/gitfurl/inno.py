@@ -2365,6 +2365,12 @@ def _clean(text: str, limit: int = SHOW) -> str:
     return clean(text, limit)
 
 
+def _games_folder_lines(prefix) -> list[str]:
+    from gitfurl.gamesfolder import plan_lines
+
+    return plan_lines(prefix)
+
+
 def _n(count: int, one: str, many: str) -> str:
     return f"{count:,} {one if count == 1 else many}"
 
@@ -2849,6 +2855,7 @@ class InnoExtractPlan:
              "[Code] steps. The result may not work."),
             (f"  destination: {self.target} (in the prefix: {self.dest}), used as {{app}}; it "
              "must not exist yet, and no existing file is overwritten"),
+            *(f"  {ln}" for ln in _games_folder_lines(self.prefix)),
             (f"  in total: {_n(self.file_count, 'file', 'files')}, {_size(self.total_size)} to "
              f"write, from {_n(len(self.chunks), 'data chunk', 'data chunks')}"),
         ]

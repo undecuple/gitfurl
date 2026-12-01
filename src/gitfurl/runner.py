@@ -778,8 +778,12 @@ def run_with_prefix(plan: InstallPlan, wine: str, create_if_missing: bool,
     (prefixes.run_in_group); the result is then a cancelled run that never started, with a
     note in control.notes, and the prefix folder is kept with its incomplete marker.
     """
+    from gitfurl.gamesfolder import blocked
     from gitfurl.prefixes import create_prefix
 
+    stop = blocked(env)
+    if stop:  # the chosen games folder cannot be used: never run on another disk
+        raise RuntimeError(f"{stop} Nothing was run")
     if plan.portable:  # refuse before a prefix is created for a run that cannot happen
         from gitfurl.portable import check_portable_supported, find_bwrap
 
@@ -954,15 +958,15 @@ def run_tracked(plan: InstallPlan, wine: str, create_if_missing: bool, track: bo
         return TrackedResult(**vars(res))
     from gitfurl.changes import compare, take_snapshot
 
-    skip = [logs_root(env), plan.prefix.parent.parent]  # gitfurl's own data and state
+    skip = [logs_root(env)]  # gitfurl's own logs
     box = {}
 
     def before():
-        box["b"] = take_snapshot(plan.prefix, skip=[logs_root(env)])
+        box["b"] = take_snapshot(plan.prefix, skip=skip)
 
     res = run_with_prefix(plan, wine, create_if_missing, env, run, on_ready=before,
                           options=options)
-    after = take_snapshot(plan.prefix, skip=skip[:1])
+    after = take_snapshot(plan.prefix, skip=skip)
     report = compare(box["b"], after, plan.prefix)
     if options is not None and options.timeline is not None:
         from gitfurl.timeline import changes_entry

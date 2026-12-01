@@ -15,6 +15,7 @@ from gitfurl.cleanup import MODES, perform_cleanup, plan_cleanup
 from gitfurl.detect import describe as describe_detection
 from gitfurl.detect import detect
 from gitfurl.doctor import format_report, run_doctor
+from gitfurl.gamesfolder import plan_lines, protected_roots
 from gitfurl.memlimit import MemoryLimitError
 from gitfurl.namelinks import plan_staging, propose_for, run_staged, staged_plan
 from gitfurl.prefixes import (
@@ -57,7 +58,19 @@ def build_parser() -> argparse.ArgumentParser:
         "through Wine. Wine prefixes are not security sandboxes.",
     )
     p.add_argument("--version", action="version", version=f"gitfurl {__version__}")
+    p.add_argument("--games-folder", metavar="DIR", default=None,
+                   help="keep prefixes in DIR for this run only (not saved; it must exist and "
+                   "pass the same checks as Settings)")
     sub = p.add_subparsers(dest="command", required=True)
+    sets = sub.add_parser("settings", help="show or change saved settings")
+    sets_sub = sets.add_subparsers(dest="settings_command", required=True)
+    gf = sets_sub.add_parser("games-folder", help="show, check or save the games folder "
+                             "(where new prefixes are made); existing prefixes are not moved")
+    gf.add_argument("dir", nargs="?", metavar="DIR", help="the folder to save")
+    gf.add_argument("--default", action="store_true",
+                    help="go back to the default folder ($XDG_DATA_HOME/gitfurl/prefixes)")
+    gf.add_argument("--dry-run", action="store_true", help="check only; save nothing")
+    gf.add_argument("--yes", action="store_true", help="approve without prompting")
     sub.add_parser("doctor", help="report the local environment (read-only)")
     inst = sub.add_parser("install", help="preview or run an installer")
     inst.add_argument("installer", help="path to a local installer file")
@@ -240,6 +253,85 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.games_folder is not None:
+        from gitfurl.gamesfolder import clear_run, use_for_this_run
+
+        try:
+            use_for_this_run(args.games_folder)
+        except ValueError as exc:
+            print(f"error: {exc}. Nothing was run.", file=sys.stderr)
+            return 1
+        try:
+            return _main(args)
+        finally:
+            clear_run()
+    return _main(args)
+
+
+def _games_folder_command(args) -> int:
+    """gitfurl cli settings games-folder [DIR | --default]: show, check and save."""
+    from gitfurl import gamesfolder
+
+    if args.dir is not None and args.default:
+        print("error: give a folder or --default, not both. Nothing was saved.", file=sys.stderr)
+        return 1
+    print(f"games folder now: {gamesfolder.describe()}")
+    note = gamesfolder.old_note()
+    if note:
+        print(note)
+    if args.dir is None and not args.default:
+        return 0
+    if args.default:
+        if gamesfolder.saved() is None:
+            print("The default folder is already used. Nothing was changed.")
+            return 0
+        print("This will forget the saved games folder; new prefixes go to the default folder "
+              "again. Nothing is moved or deleted.")
+        check = None
+    else:
+        check = gamesfolder.check(os.path.abspath(os.path.expanduser(args.dir)))
+        for line in check.lines():
+            print(line)
+        if not check.ok:
+            print("Nothing was saved.")
+            return 1
+        print("This will save it as the games folder: new prefixes are made there"
+              + ("" if check.exists else " (the folder is made first, mode 0700)")
+              + ". Existing prefixes are not moved.")
+    if args.dry_run:
+        print("DRY RUN: nothing was saved.")
+        return 0
+    if not args.yes:
+        refused = _confirm("Type 'yes' to save it: ", "Nothing was saved.")
+        if refused is not None:
+            return refused
+    _check, problem = gamesfolder.save(None if args.default else check.path)
+    if problem:
+        print(f"error: {problem}", file=sys.stderr)
+        return 1
+    print(f"Saved. games folder: {gamesfolder.describe()}")
+    return 0
+
+
+def _changes_something(args) -> bool:
+    """Whether this command would create, run or delete something (not a dry run)."""
+    if getattr(args, "dry_run", False):
+        return False
+    if args.command in ("install", "extract", "extract-inno"):
+        return True
+    return args.command == "prefix" and args.prefix_command in ("create", "delete")
+
+
+def _main(args) -> int:
+    if args.command == "settings":
+        return _games_folder_command(args)
+    if _changes_something(args):
+        from gitfurl.gamesfolder import blocked
+
+        stop = blocked()
+        if stop:
+            print(f"error: {stop} Nothing was run.", file=sys.stderr)
+            return 1
     if args.command == "doctor":
         print(format_report(run_doctor()))
         return 0
@@ -305,6 +397,8 @@ def main(argv: list[str] | None = None) -> int:
     print("DRY RUN: nothing was executed, created or changed.")
     print(f"command:     {plan.preview()}")
     print(f"prefix:      {plan.prefix}")
+    for line in plan_lines(plan.prefix):
+        print(f"             {line}")
     boot = wineboot_line(plan.runtime, plan.wine_addons)
     if boot and not plan.prefix.is_dir():
         print(f"if created:  {boot}")
@@ -566,9 +660,15 @@ def _prefix_command(args) -> int:
         print(f"error: {ROOT_MESSAGE}", file=sys.stderr)
         return 1
     if args.prefix_command == "list":
+        from gitfurl.gamesfolder import describe, old_note
+
         names = list_prefixes()
         print(f"prefix root: {prefixes_root()}")
+        print(f"games folder: {describe()}")
         print("\n".join(names) if names else "(no prefixes)")
+        note = old_note()
+        if note:
+            print(note)
         return 0
     try:
         validate_prefix_name(args.name)
@@ -593,6 +693,8 @@ def _prefix_command(args) -> int:
     extra = {**runtime_extra, **wineboot_env(args.runtime, args.wine_addons)}
     plan = plan_create(args.name, wine, extra_env=extra)
     print(f"This will create a new dedicated prefix at {plan['path']}")
+    for line in plan_lines(plan["path"]):
+        print(line)
     shown = " ".join(f"{k}={v}" for k, v in runtime_extra.items())
     print(f"command: {' '.join(plan['argv'])}  (with WINEPREFIX{' ' + shown if shown else ''} "
           "set for that command only)")
@@ -803,7 +905,8 @@ def _real_install(args, det, choice, links=None, picked=None) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     try:
-        clean = plan_cleanup(installer, args.cleanup, [plan.prefix, prefixes_root(), logs_root()])
+        clean = plan_cleanup(installer, args.cleanup,
+                             [plan.prefix, *protected_roots(), logs_root()])
     except ValueError as exc:
         print(f"error: {exc}. Nothing was run.", file=sys.stderr)
         return 1
@@ -815,6 +918,8 @@ def _real_install(args, det, choice, links=None, picked=None) -> int:
         return 2
     print(f"About to run: {plan.preview()}")
     print(f"prefix: {plan.prefix}" + (" (will be created first)" if missing else ""))
+    for line in plan_lines(plan.prefix):
+        print(line)
     boot = wineboot_line(plan.runtime, plan.wine_addons) if missing else None
     if boot:
         print(boot)
@@ -982,7 +1087,7 @@ def _native_install(args, installer, det, choice, links=None, picked=None) -> in
             raise ValueError("--progress-interval must be above 0")
         scan_plan = _scan_plan(args, installer)
         clean = plan_cleanup(installer, args.cleanup,
-                             [xplan.prefix, xplan.dest, prefixes_root(), logs_root()])
+                             [xplan.prefix, xplan.dest, *protected_roots(), logs_root()])
     except ValueError as exc:
         print(f"error: {exc}. Nothing was run.", file=sys.stderr)
         return 1
