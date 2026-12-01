@@ -98,6 +98,7 @@ from gitfurl.qt.common import (  # noqa: F401 - mono_box and BOX_LINES for tests
 )
 from gitfurl.qt.history_page import HistoryPage
 from gitfurl.qt.library_page import LibraryPage
+from gitfurl.qt.notify import EndNotifier, end_line
 from gitfurl.qt.house import HouseView
 from gitfurl.qt.planbox import PlanView
 from gitfurl.qt.prompt import SetupAsksDialog
@@ -306,6 +307,7 @@ class BookletWindow(QMainWindow):
         self.preview_key = None  # what step 4's timeline preview was made from
         self.setWindowTitle("gitfurl")
         self.setWindowIcon(app_icon())
+        self.notifier = EndNotifier(self, self.windowIcon())  # a run ended while away
         self._build()
         self.entered["build"] = self.refresh_games
         self.refresh_games()
@@ -1927,6 +1929,8 @@ class BookletWindow(QMainWindow):
         self.footer.hide()
         self._show_what()
         self.refresh()
+        verdict = "stopped" if stopped else "finished" if good else "failed"
+        self.notifier.tell(end_line(page.prefix, verdict, what.outcome))
 
     def scan_override(self, run, blocked, stopping: bool) -> bool:
         """After a ClamAV match (not an error, not a Stop): a second confirmation whose
