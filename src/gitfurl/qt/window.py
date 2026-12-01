@@ -115,6 +115,7 @@ QUIT_STOP_LINE = ("Quitting first stops the run, as Stop does, and closes any Se
                   "without answering it.")
 QUIT_WAIT_MS = 20000  # how long closing waits for the stopped run to end
 HOUSE_WIDE, HOUSE_NARROW = 280, 150  # the house's side in pixels
+CHOICES_HEIGHT = 200  # step 2b's questions scroll in a box of this height
 NEEDED_COLOURS = {"installer": theme.WORKSHOP_BLUE, "archives": theme.WORKSHOP_LIME,
                   "prefix": theme.FOREST_SLATE, "disc": theme.WORKSHOP_ORANGE}  # its blocks
 # Step 3's "After a good run" choice: cleanup.MODES in plain words.
@@ -255,6 +256,10 @@ class BookletWindow(QMainWindow):
                                   show_changes=prefs.show_changes,
                                   find_program=prefs.find_program)
         self.disc = core.DiscSlot()  # the disc image this window attached, if any
+        self.choices = core.ChoicesState()  # step 2b: Setup's questions and the answers
+        self.choices_drawn = -1  # the ChoicesState version the card shows
+        self.choice_controls: dict = {}  # row key: QCheckBox or {value: QRadioButton}
+        self.setup_for: str | None = None  # the installer "Choose tasks here" switched
         self.switches: dict[str, QCheckBox] = {}
         self.entered: dict = {}  # page key: called when the page is shown
         self.installer = ""
@@ -429,6 +434,28 @@ class BookletWindow(QMainWindow):
         self.scan_box.hide()
         cl.addWidget(self.scan_box)
         self.switches["scan"] = self.scan_check
+        # 2b Setup's choices: Inno Setup's questions (planview.ChoicesState, as the classic card)
+        self.choices_box, chl, chead = inset("2b", "Setup's choices")
+        chead.addStretch(1)
+        self.silent_btn = QPushButton("Choose tasks here (silent)")
+        self.silent_btn.clicked.connect(lambda: self.choose_setup_mode(True))
+        self.wizard_btn = QPushButton("Use installer wizard")
+        self.wizard_btn.clicked.connect(lambda: self.choose_setup_mode(False))
+        chead.addWidget(self.silent_btn)
+        chead.addWidget(self.wizard_btn)
+        self.choices_note = label("", "muted")
+        chl.addWidget(self.choices_note)
+        self.choices_scroll = QScrollArea(objectName="advanced")
+        self.choices_scroll.setWidgetResizable(True)
+        self.choices_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.choices_scroll.setFixedHeight(CHOICES_HEIGHT)
+        inner = QWidget(objectName="advancedinner")
+        self.choice_rows = QVBoxLayout(inner)
+        self.choice_rows.setSpacing(2)
+        self.choices_scroll.setWidget(inner)
+        chl.addWidget(self.choices_scroll)
+        self.choices_box.hide()
+        cl.addWidget(self.choices_box)
         check_col.addWidget(check)
         check_col.addStretch(1)
         build_col = QVBoxLayout()
@@ -659,10 +686,15 @@ class BookletWindow(QMainWindow):
     def _switch(self, lay, text, note, key):
         box = QCheckBox(text)
         box.setChecked(getattr(self.opts, key))
-        box.toggled.connect(lambda on: self._set(**{key: on}))
+        box.toggled.connect(lambda on: self._switched(key, on))
         self._row(lay, box, note)
         self.switches[key] = box
         return box
+
+    def _switched(self, key: str, on: bool):
+        if key == "setup_instead":
+            self.setup_for = None  # set by hand: kept for the next installer (as classic)
+        self._set(**{key: on})
 
     def _advanced_rows(self) -> QWidget:
         inner = QWidget(objectName="advancedinner")
@@ -693,8 +725,8 @@ class BookletWindow(QMainWindow):
         self._switch(lay, "Use the game's own Setup instead",
                      "Setup runs under Wine and does all of its own steps.", "setup_instead")
         self._switch(lay, "Install without Setup's windows (Inno Setup only)",
-                     "Setup runs without its own windows and takes its default answers. If it "
-                     "opens a message box, gitfurl shows it to you; nothing is answered "
+                     "Setup runs without its own windows and takes the answers in step 2b. If "
+                     "it opens a message box, gitfurl shows it to you; nothing is answered "
                      "without you.", "unattended")
         lay.addWidget(label("Runtime for Setup"))
         group = QButtonGroup(inner)
@@ -796,6 +828,12 @@ class BookletWindow(QMainWindow):
         back to off. The delete goes back to off on every choice, even of the same path: a
         disc attached again (another image with the same label) must never keep it."""
         self.opts.delete_image = False
+        if self.setup_for is not None and path.strip() != self.setup_for:
+            # "Choose tasks here" / "Use installer wizard" applied to that installer only
+            self.setup_for = None
+            self.opts.setup_instead = self.opts.unattended = False
+            synced(self.switches["setup_instead"], False)
+            synced(self.switches["unattended"], False)
         self.installer = path
         self.title_override = None
         self.opts.accept_bad_index_crc = self.opts.keep_bad_file_crc = False
@@ -862,7 +900,8 @@ class BookletWindow(QMainWindow):
             opts = self.opts
             if self.done_prefix:  # after a run: this page shows that run's prefix
                 opts = replace(opts, existing_prefix=self.done_prefix)
-            self.page = model.prepare(self.installer, opts, self.title_override, self.which)
+            self.page = model.prepare(self.installer, opts, self.title_override, self.which,
+                                      choices=self.choices)
             if self.done_prefix:
                 self.page.problems, self.page.done = [], True
         except Exception as exc:  # noqa: BLE001 - shown; nothing runs
@@ -890,6 +929,7 @@ class BookletWindow(QMainWindow):
                                               if page.installer is None else ""))
         busy = self.busy()
         self._fill_options(page, busy, scan_ok, scan_reason, on_disc)
+        self._fill_choices(page, busy)
         self.install.setEnabled(page.ready and not busy)
         why = ("A run is in progress." if self.run is not None else
                "The Library is busy (a prefix is being created or deleted)." if busy else
@@ -930,6 +970,86 @@ class BookletWindow(QMainWindow):
         for w in (self.cleanup_pick, self.delete_image_box, self.changes_check,
                   self.find_check):
             w.setEnabled(not busy)
+
+    def _fill_choices(self, page, busy: bool):
+        """Step 2b: Setup's questions, drawn again only when they or the route changed."""
+        state = self.choices
+        # shown when Setup asks something; without questions the sub-step stays out of the way
+        self.choices_box.setVisible(page.installer is not None and state.loaded is not None)
+        self.choices_note.setText(state.note_text())
+        self.silent_btn.setEnabled(state.silent_ok and not busy)
+        self.wizard_btn.setEnabled(state.wizard_ok and not busy)
+        self.choices_scroll.setVisible(state.loaded is not None)
+        if state.version != self.choices_drawn:
+            self.choices_drawn = state.version
+            clear(self.choice_rows)
+            self.choice_controls = {}
+            applied = state.applied
+            for r in state.rows():
+                pad = 18 * r.indent
+                if r.kind in ("heading", "text"):
+                    lab = label(r.text, "settingname" if r.kind == "heading" else "muted")
+                    lab.setContentsMargins(pad, S["xs"] if r.kind == "heading" else 0, 0, 0)
+                    self.choice_rows.addWidget(lab)
+                elif r.kind == "check":
+                    box = QCheckBox(r.text)  # plain text: Setup's words are never markup
+                    box.setChecked(bool(r.value))
+                    box.setEnabled(r.enabled and applied)
+                    box.setContentsMargins(pad, 0, 0, 0)
+                    box.toggled.connect(self._choice_changed)
+                    self.choice_rows.addWidget(self._indented(box, pad))
+                    self.choice_controls[r.key] = box
+                else:  # radio
+                    self.choice_rows.addWidget(self._indented(label(r.text), pad))
+                    group = QButtonGroup(self.choices_scroll)
+                    radios = {}
+                    for value, text in r.options:
+                        radio = QRadioButton(text)
+                        radio.setChecked(str(r.value) == value)
+                        radio.setEnabled(r.enabled and applied)
+                        radio.toggled.connect(lambda on: on and self._choice_changed())
+                        group.addButton(radio)
+                        self.choice_rows.addWidget(self._indented(radio, pad + 18))
+                        radios[value] = radio
+                    self.choice_controls[r.key] = radios
+            self.choice_rows.addStretch(1)
+        for control in self.choice_controls.values():
+            for w in (control.values() if isinstance(control, dict) else [control]):
+                if busy:
+                    w.setEnabled(False)
+
+    @staticmethod
+    def _indented(widget, pad: int) -> QWidget:
+        if not pad:
+            return widget
+        box = QWidget()
+        row = QHBoxLayout(box)
+        row.setContentsMargins(pad, 0, 0, 0)
+        row.addWidget(widget)
+        return box
+
+    def _choice_changed(self, *_a):
+        """An answer changed: the answers go to the plan, and the card is drawn again later
+        (dependent tasks and components follow), not inside the control's own signal."""
+        values = {}
+        for key, control in self.choice_controls.items():
+            if isinstance(control, dict):
+                values[key] = next((v for v, r in control.items() if r.isChecked()), "")
+            else:
+                values[key] = control.isChecked()
+        self.choices.set_values(values)
+        QTimer.singleShot(0, self.refresh)
+
+    def choose_setup_mode(self, silent: bool):
+        """The card's buttons: run Setup (the Wine/Proton route), with or without its windows,
+        for this installer only (as the classic card)."""
+        if self.busy():
+            return
+        self.setup_for = self.installer.strip()
+        self.opts.setup_instead, self.opts.unattended = True, silent
+        synced(self.switches["setup_instead"], True)
+        synced(self.switches["unattended"], silent)
+        self.refresh()
 
     def set_house(self, house: model.House):
         self.house_state = house
@@ -1231,6 +1351,7 @@ class BookletWindow(QMainWindow):
         tl = tlmod.Timeline()
         tlmod.plan_entries(tl, page.det, page.choice, prefix, prefix.is_dir(), page.create,
                            target, self.opts.setup_entries)
+        tlmod.choices_entry(tl, page.picked)
         tlmod.approval_entry(tl, "window")
         return tl
 
@@ -1290,6 +1411,8 @@ class BookletWindow(QMainWindow):
         create = not plan.prefix.is_dir() and opts.create_prefix
         track = extras["changes"] or extras["find"]
         detailed = opts.detailed_log
+        picked = page.picked
+        choices_line = picked.record() if picked and picked.applied else None
 
         def work(emit):
             # Setup's own message boxes (unattended runs): the bridge hands each box to this
@@ -1298,7 +1421,7 @@ class BookletWindow(QMainWindow):
                                  detailed_log=detailed, control=control, on_note=emit,
                                  stall_after_s=core.WINDOW_STALL_S, timeline=tl,
                                  on_prompt=core.PromptBridge(emit), scan_result=scan_result,
-                                 allow_scan_hit=allow_hit)
+                                 allow_scan_hit=allow_hit, choices_line=choices_line)
             return run_staged(staging, lambda: run_tracked(plan, tool, create, track,
                                                            options=options), on_line=emit)
 

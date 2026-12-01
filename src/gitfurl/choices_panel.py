@@ -8,24 +8,21 @@ defaults when another installer is chosen. Nothing here runs anything.
 
 from __future__ import annotations
 
-import os
-from pathlib import Path
+from gitfurl.planview import NO_QUESTIONS, ChoicesState
 
-from gitfurl import setup_choices as sc
-
-NO_QUESTIONS = ("No questions to show: the installer is not an Inno Setup installer gitfurl "
-                "can read, or its setup asks for no language, setup type, component or task. "
-                "Use the installer wizard for custom questions.")
+__all__ = ["NO_QUESTIONS", "ChoicesPanel"]
 
 
-class ChoicesPanel:
+class ChoicesPanel(ChoicesState):
     """Builds its widgets into `parent`; `on_change()` is called after the user changes an
-    answer (the window refreshes its plan then)."""
+    answer (the window refreshes its plan then). The state (the questions, the answers, the
+    mode) is planview.ChoicesState, which the Qt window's card shares."""
 
     def __init__(self, parent, *, bg: str, fg: str, muted: str, font, small, on_change,
                  on_silent, on_wizard):
         import tkinter as tk
 
+        super().__init__()
         self.tk = tk
         self.bg, self.fg, self.muted, self.font, self.small = bg, fg, muted, font, small
         self.on_change = on_change
@@ -44,10 +41,6 @@ class ChoicesPanel:
         self.frame.bind("<Configure>", self._wrap)
         self.body = tk.Frame(self.frame, bg=bg)
         self.body.pack(fill="x")
-        self.key = None
-        self.mode = sc.MODE_WIZARD
-        self.loaded = None  # (Setup, Choices) or None
-        self.values: dict = {}
         self.vars: dict = {}
         self.controls: dict = {}
 
@@ -62,48 +55,16 @@ class ChoicesPanel:
     def update(self, installer: str, mode: str) -> None:
         """Follow the chosen installer (its questions, reset to the defaults when it changes)
         and the route's mode (how the answers are used)."""
-        try:
-            st = os.stat(installer) if installer else None
-            key = (installer, st.st_mtime_ns, st.st_size) if st else None
-        except OSError:
-            key = None
-        changed = key != self.key or mode != self.mode
-        self.mode = mode
-        if key != self.key:
-            self.key = key
-            got = sc.load(Path(installer)) if key else None
-            self.loaded = got if got is not None and got[1].asks else None
-            self.values = {}
-        if changed:
+        if self.follow(installer, mode):
             self._build()
-        self.silent.configure(state="normal" if self.loaded and mode != sc.MODE_SWITCHES
-                              else "disabled")
-        self.wizard.configure(state="normal" if key and mode != sc.MODE_WIZARD
-                              else "disabled")
-        text = sc.MODE_TEXT[mode]
-        self.note.configure(text=text[:1].upper() + text[1:] + "."
-                            if self.loaded else NO_QUESTIONS)
-
-    def choice(self):
-        """The answered gitfurl.inno.Choice, or None when there is nothing to answer."""
-        if self.loaded is None:
-            return None
-        ch = self.loaded[1]
-        return sc.window_choice(ch, self.values) if self.values else ch.answer()
-
-    def picked(self):
-        """A setup_choices.Picked for the plan, or None."""
-        if self.loaded is None:
-            return None
-        setup, ch = self.loaded
-        if self.mode in sc.APPLIED:
-            return sc.Picked(ch, self.choice(), self.mode, "chosen in the window", setup)
-        return sc.Picked(ch, ch.defaults(), self.mode, "shown", setup)
+        self.silent.configure(state="normal" if self.silent_ok else "disabled")
+        self.wizard.configure(state="normal" if self.wizard_ok else "disabled")
+        self.note.configure(text=self.note_text())
 
     # -- widgets --
 
     def _changed(self) -> None:
-        self.values = {k: v.get() for k, v in self.vars.items()}
+        self.set_values({k: v.get() for k, v in self.vars.items()})
         self.frame.after_idle(self._rebuild)
 
     def _rebuild(self) -> None:
@@ -127,9 +88,8 @@ class ChoicesPanel:
         self.controls = {}
         if self.loaded is None:
             return
-        ch = self.loaded[1]
-        applied = self.mode in sc.APPLIED
-        for r in sc.window_rows(ch, self.choice() if applied else ch.defaults()):
+        applied = self.applied
+        for r in self.rows():
             pad = 18 * r.indent
             if r.kind in ("heading", "text"):
                 tk.Label(self.body, text=r.text, bg=self.bg,

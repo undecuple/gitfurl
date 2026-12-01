@@ -1129,3 +1129,104 @@ def delete_end_text(state: str, value, plan) -> tuple[str, bool]:
 
 def delete_refused_text(exc) -> str:
     return f"{exc}.\n\nNothing was deleted."
+
+
+# --- Setup's choices card (both windows) ---------------------------------------------------
+NO_QUESTIONS = ("No questions to show: the installer is not an Inno Setup installer gitfurl "
+                "can read, or its setup asks for no language, setup type, component or task. "
+                "Use the installer wizard for custom questions.")
+
+
+class ChoicesState:
+    """The card's state without a toolkit (setup_choices.window_rows and window_choice): the
+    questions of the chosen installer, read-only, starting at the script's defaults and again
+    at the defaults when another installer is chosen, and how the route uses the answers.
+    `version` changes whenever the rows must be drawn again."""
+
+    def __init__(self):
+        from gitfurl import setup_choices as sc
+
+        self.key = None
+        self.mode = sc.MODE_WIZARD
+        self.loaded = None  # (Setup, Choices) or None
+        self.values: dict = {}
+        self.version = 0
+
+    def follow(self, installer: str, mode: str) -> bool:
+        """Follow the chosen installer and the route's mode; True when the rows changed."""
+        from gitfurl import setup_choices as sc
+
+        try:
+            st = os.stat(installer) if installer else None
+            key = (installer, st.st_mtime_ns, st.st_size) if st else None
+        except (OSError, ValueError):
+            key = None
+        changed = key != self.key or mode != self.mode
+        self.mode = mode
+        if key != self.key:
+            self.key = key
+            got = sc.load(Path(installer)) if key else None
+            self.loaded = got if got is not None and got[1].asks else None
+            self.values = {}
+        if changed:
+            self.version += 1
+        return changed
+
+    def set_values(self, values: dict) -> None:
+        self.values = dict(values)
+        self.version += 1
+
+    @property
+    def applied(self) -> bool:
+        from gitfurl import setup_choices as sc
+
+        return self.mode in sc.APPLIED
+
+    @property
+    def silent_ok(self) -> bool:
+        """"Choose tasks here (silent)" can be pressed."""
+        from gitfurl import setup_choices as sc
+
+        return self.loaded is not None and self.mode != sc.MODE_SWITCHES
+
+    @property
+    def wizard_ok(self) -> bool:
+        """"Use installer wizard" can be pressed."""
+        from gitfurl import setup_choices as sc
+
+        return self.key is not None and self.mode != sc.MODE_WIZARD
+
+    def note_text(self) -> str:
+        from gitfurl import setup_choices as sc
+
+        text = sc.MODE_TEXT[self.mode]
+        return text[:1].upper() + text[1:] + "." if self.loaded else NO_QUESTIONS
+
+    def choice(self):
+        """The answered gitfurl.inno.Choice, or None when there is nothing to answer."""
+        from gitfurl import setup_choices as sc
+
+        if self.loaded is None:
+            return None
+        ch = self.loaded[1]
+        return sc.window_choice(ch, self.values) if self.values else ch.answer()
+
+    def picked(self):
+        """A setup_choices.Picked for the plan, or None."""
+        from gitfurl import setup_choices as sc
+
+        if self.loaded is None:
+            return None
+        setup, ch = self.loaded
+        if self.applied:
+            return sc.Picked(ch, self.choice(), self.mode, "chosen in the window", setup)
+        return sc.Picked(ch, ch.defaults(), self.mode, "shown", setup)
+
+    def rows(self):
+        """setup_choices.window_rows for the answers in use (the defaults when shown only)."""
+        from gitfurl import setup_choices as sc
+
+        if self.loaded is None:
+            return []
+        ch = self.loaded[1]
+        return sc.window_rows(ch, self.choice() if self.applied else ch.defaults())
