@@ -2,7 +2,7 @@
 
 The window is in English. Settings > Window has a **Language** row with English, Español and Русский.
 
-- The choice is saved in `view.json` (see the [user guide](user-guide.md#menu-and-view-settings)). For now it translates only that row's own note.
+- The choice is saved in `view.json` (see the [user guide](user-guide.md#view-settings)). For now it translates only that row's own note.
 - There is no first-run guide any more. A `view.json` written by an older version still loads; its `tutorial_seen` and `guided` keys are ignored and not written back.
 
 ## Adding or changing text

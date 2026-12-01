@@ -24,24 +24,25 @@ Running a Windows installer under Wine by hand works, until it does not. Gitfurl
 - **You want a stricter box.** The repository has a bubblewrap wrapper that runs an installer with no network and an empty home folder. It is a manual script, tested on NixOS only, and it opens no window.
 
 ## Screenshots
-These were made on 2026-11-30 from the code after 1.6.0 with [tools/screenshots.py](../tools/screenshots.py), on a virtual display, in a demo home folder (`/home/demo`) with three empty example prefixes. The installer is a synthetic Inno Setup file built by the test helpers, with one small FreeArc archive of made-up data beside it; it is not a real program. No installer, Wine or other program was run: the screenshot script replaced the tool checks (the Wine, bubblewrap and platform lines, umu-run missing) and the memory-limit check with stand-ins. More pictures are in the sections below.
+These were made on 2026-12-01 from the code after 1.6.0 with [tools/screenshots_qt.py](../tools/screenshots_qt.py), from the booklet window on a virtual display, in a demo home folder (`/home/demo`) with three empty example prefixes. The installer is a synthetic Inno Setup file built by the test helpers, with one small FreeArc archive of made-up data beside it; it is not a real program. No installer, Wine or other program was run. Set by hand by the screenshot script: the tool checks (Wine and bubblewrap found, with made-up versions in Settings; umu-run missing; the platform line), the memory-limit check (reported as available) and the prefix (the existing demo prefix "default"). The pictures were reduced to at most 256 colours. More pictures are in the sections below.
 
-![A prefix's page with an installer chosen: the installer field, Setup's tasks, the options, Advanced options collapsed and the plan](screenshot-plan.png)
+![The Build page with Advanced open: step 1 lists setup.exe, one archive and the prefix "default", step 2 says gitfurl unpacks the files itself with four ticks, the ClamAV switch and Setup's tasks, step 3 has Build it and Advanced with the prefix and install folder](screenshot-plan.png)
 
-*Before a run: the chosen installer, Setup's choices (shown for information on this route), the options, Advanced options collapsed, and the plan. The installer's archive can be unpacked by gitfurl itself, so the plan says Setup is not run. Nothing runs until you approve the plan.*
+*Before a run: the chosen installer and what the build needs (step 1), the plan's checks, the scan switch and Setup's choices, shown for information on this route (step 2), and Build it with Advanced open (step 3). The installer's archive can be unpacked by gitfurl itself, so the plan says Setup is not run. Nothing runs until you approve the plan.*
 
-![The Settings page: Wine, bubblewrap, umu-run and platform, the Window card (text size, reduce motion, remember window size, language) and the installation defaults](screenshot-settings.png)
+![The Settings page: Where games go, Running Setup, Environment (Wine, bubblewrap, umu-run missing, platform) and the Window card with text size, language, remember window size, reduce motion and Window: Booklet (Qt) or Classic](screenshot-settings.png)
 
-*Settings: the Wine and bubblewrap versions, the missing umu-run and the platform line were all set by the screenshot script.*
+*Settings: the Wine and bubblewrap versions, the missing umu-run and the platform line were all set by the screenshot script. The Window card's last row chooses which window opens at the next start.*
 
 ## Before you start
 You need:
 - Linux with Python 3.11 or newer.
 - Wine (`wine --version` should work). Wine 11 was used for the testing described below.
-- tkinter for the graphical app (Debian and Ubuntu: `python3-tk`; Fedora: `python3-tkinter`; Arch: `tk`). The command line does not need it.
+- For the booklet window (the default): PySide6's Essentials part, Qt 6 for Python (`pip install PySide6-Essentials`; installing gitfurl with pip installs it too). The release program includes it. It needs glibc 2.34 or later.
+- For the classic window (`gitfurl --classic`, and the fallback when the booklet window cannot start): tkinter (Debian and Ubuntu: `python3-tk`; Fedora: `python3-tkinter`; Arch: `tk`). The command line needs neither.
 - Optional: bubblewrap (`bwrap`), if you want to run an installer in a stricter sandbox yourself (see "Safer runs").
 
-With Nix, `nix develop` gives you Python with tkinter, and `nix develop .#wine` adds Wine.
+With Nix, `nix develop` gives you Python with tkinter, `nix develop .#qt` adds PySide6, and `nix develop .#wine` adds Wine.
 
 ## Install script
 `install.sh` in the repository downloads the release's single-file program and installs it, or runs it once. gitfurl itself never goes online; this script is the one part that does, and only when you run it. Read it first if you can:
@@ -74,11 +75,28 @@ For a manual download, put the program, `THIRD_PARTY.md`, `BUNDLED.txt` and `SHA
 **Missing tools on Debian and Ubuntu.** When `apt-get` is available, the Environment card in Settings and `gitfurl cli doctor` show a preview command for each missing tool, for example `apt-get --simulate install wine`. A simulation installs nothing. Gitfurl only shows the commands; you decide whether to run them. When the chosen route needs Wine and Wine is missing, the Plan box shows the same preview. A native unpack into an existing prefix does not need Wine.
 
 ## Start the app
-Start `gitfurl` with no arguments (from a source checkout: `PYTHONPATH=src python -m gitfurl`). The window has a sidebar with **Library** and **Settings**.
+Start `gitfurl` with no arguments (from a source checkout: `PYTHONPATH=src python -m gitfurl`). It opens the **booklet window**: one instruction-booklet page per installer, built with Qt. The **classic window** (Tk), the only window up to v1.6.0, is still there: `gitfurl --classic`.
 
-Gitfurl opens on the Library. There is no first-run guide.
+**Which window opens.** The first of these that applies:
 
-**The installer page.** A prefix's page is one page with all its controls: the checklist, the installer, Setup's choices, the options, the plan, the progress and the activity. There are no guided pages or page turns. **Run installer** always asks for your approval first.
+| You start | Window |
+|---|---|
+| `gitfurl --classic` | classic |
+| `gitfurl --qt` | booklet |
+| `gitfurl` with `GITFURL_UI=tk` | classic |
+| `gitfurl` with `GITFURL_UI=qt` | booklet |
+| `gitfurl`, with **Window: Classic** saved in Settings | classic |
+| `gitfurl` | booklet |
+
+Settings > Window > **Window: Booklet (Qt) / Classic** is in both windows and is saved in `view.json`; it takes effect at the next start. `gitfurl cli` and `gitfurl tui` are not windows and do not change.
+
+**When the booklet window cannot start.** If PySide6 is not installed, or Qt cannot start (no display, a platform plugin or a library it needs is missing, or the system's C library is older than glibc 2.34), plain `gitfurl` prints one line to stderr and opens the classic window instead, for example:
+
+    gitfurl: the booklet window could not load (PySide6 is not installed); opening the classic window.
+
+Only Qt's own start is handled this way, before the booklet window exists. If the classic window cannot start either (no tkinter, no display), you get its own message, and gitfurl does not try Qt again. With `--qt` or `GITFURL_UI=qt` you asked for the booklet window by name: gitfurl prints the same reason, opens nothing and exits with status 2.
+
+**What has been tried.** The booklet window has so far been tested only offscreen and on virtual displays (Xvfb, under `xvfb-run -a`), with synthetic installers; it has not been tried on a real desktop. The release program bundles Qt 6.12 with its X11 platform plugin only; on a Wayland desktop it runs through XWayland. It needs glibc 2.34 or later and the system's EGL and GL libraries. On an older system the Qt libraries fail to load, and gitfurl should then fall back to the classic window with the line above; that fallback was tested with PySide6 missing and with a Qt platform that does not exist, not on an older system.
 
 **Menu entry (optional).** `gitfurl cli desktop-entry` adds gitfurl to your desktop's application menu. It shows the plan first and asks before it changes anything (`--dry-run` only shows it):
 - `~/.local/share/applications/gitfurl.desktop` (or under `$XDG_DATA_HOME`). It starts the window with the built program itself, else the `gitfurl` found on PATH, else `python -m gitfurl` run from the folder that holds gitfurl (so a source checkout works too), by absolute path. The plan shows the exact `Exec` line;
@@ -87,64 +105,49 @@ Gitfurl opens on the Library. There is no first-run guide.
 
 Nothing else is changed and no program is started; the menu may take a moment, or a new login, to show it. `gitfurl cli desktop-entry --remove` removes both files, and gitfurl's own temporary files if an interrupted run left any; it leaves the folders. gitfurl replaces or removes only files it wrote itself: the entry carries the line `X-Gitfurl-Generated=true`, and the icon must be gitfurl's icon or sit beside gitfurl's entry. A link in place of the entry or the icon is refused; folders on the way (for example a linked `~/.local/share/applications`) are used as they are. If a step fails, gitfurl says what it had already done. If you move or reinstall gitfurl, run it again so the entry points at the new place. It refuses to run as root.
 
-### The Qt window (preview)
-`gitfurl --qt` (or `GITFURL_UI=qt`) opens a second window built with Qt (PySide6, the optional `qt` extra; gitfurl never installs it). From the first release built with it, the release program includes it (Qt 6.12 with the X11 platform plugin only; on a Wayland desktop it runs through XWayland; it needs glibc 2.34 or later and the system's EGL and GL libraries). From source, install PySide6 yourself. The classic window stays the default. The Qt window is one instruction-booklet page per installer, with **Build**, **History** and **Settings** in its sidebar:
+### The booklet window
+The sidebar has **Build**, **Library**, **History** and **Settings**, and a small **Menu** (Choose installer…, Ctrl+O; Keys, F1; About gitfurl; Quit, Ctrl+Q). Ctrl+1 to Ctrl+4 open Build, Library, History and Settings. **Library** lists your prefixes (ready or incomplete): **Use in Build**, **Last run**, **Delete…**, and a name with **Create now**, each with its plan and approval; Stop ends a prefix creation. **History** lists earlier runs with their support reports.
 
-The sidebar also has **Library** (your prefixes: **Use in Build**, **Last run**, **Delete…**, and a name with **Create now**, with the classic window's guards, plans and approvals; Stop ends a prefix creation) and a small **Menu** (Choose installer…, Ctrl+O; Keys, F1; About gitfurl; Quit, Ctrl+Q). Ctrl+1 to Ctrl+4 open Build, Library, History and Settings.
+The Build page has the booklet's steps:
 
-1. **Pick your installer.** The parts box lists what the build needs: the installer, its archives, the prefix and where the files go. Choosing a disc image (`.iso`) asks first, then attaches it read-only and uses the Setup on it; the image is then a part too, and sub-step **1a Attach the disc** says where it is mounted. **Detach**, choosing another installer or closing the window detaches it. A detach that fails names the device and the commands that remove it by hand, and is tried again on closing.
+1. **Pick your installer.** The parts box lists what the build needs: the installer, its archives, the prefix and where the files go. A new prefix is named after the game; Advanced > "Install into an existing prefix" picks one you have. Choosing a disc image (`.iso`) asks first, then attaches it read-only and uses the Setup on it; the image is then a part too, and sub-step **1a Attach the disc** says where it is mounted. **Detach**, choosing another installer or closing the window detaches it. A detach that fails names the device and the commands that remove it by hand, and is tried again on closing.
 2. **Check the plan.** What was checked; **2b Setup's choices** when an Inno Setup installer asks for a language, setup type, components or tasks (shown at the script's defaults; answered only when Setup runs without its windows or the setup's entries are written; **Choose tasks here (silent)** and **Use installer wizard** apply to this installer only); and **2a**: "Scan the installer with ClamAV first" (off when `clamscan` is not on PATH). A match asks a second time whether to run anyway (Cancel is the default); a scan error always stops the run.
 3. **Build it.** **3a After a good run**: keep the installer (the default), delete it, or delete its whole folder (the same guards as in "Cleanup", refused for a Setup on a disc or another read-only mount); for a disc gitfurl attached, "Delete the disc image after a successful install" (see "Deleting the disc image"; the last question's default is Keep); and **Also show** what the installer changed and the installed program (Setup route only; turning on the changes report makes gitfurl run Setup). The cleanup and the delete go back to off after each approval. **Build it** shows the approval with the full plan first. **Advanced** holds the other options (among them "Create the prefix if it does not exist", on by default: off, a missing prefix keeps Build it off until you create it in Library, and Offline Setup, offered with Wine and `bwrap` on PATH), the Install folder with **Browse…** (inside an existing prefix's drive C:) and the Proton folder with **Folder…**.
+4. **Watch it build.** While a run goes on, step 4 lists the stages (the current one highlighted), what the run is doing now, the timeline and the run's log, each in a box of a fixed height (Follow latest pauses the log), and the footer shows the stage, the bar, the rate and any note that needs you (a crash or a stall). **Stop** stops only what gitfurl started.
 
-**What happened** shows the result, the cleanup and disc image lines, and **After the install** (what changed, the installed program) when you asked for it; **Details** has every text. While a run goes on, **4 Watch it build** lists the stages (the current one highlighted), what the run is doing now, the timeline and the run's log, each in a box of a fixed height (Follow latest pauses the log), and the footer shows the stage, the bar, the rate and any note that needs you (a crash or a stall). **Support report** (What happened, or a run in History) shows the scrubbed report first; Copy and Save… need a press. Settings has the **Environment** card (each tool's version, checked when you open Settings or press Check again) and the **Language** row. When Wine is missing and the route needs it, an amber banner says so, with the package command as a preview. An error in the window's own code shows "Something went wrong" with the details; nothing more is started. Settings' scan, changes and installed-program switches set how new runs start.
+**What happened** shows the result, the cleanup and disc image lines, and **After the install** (what changed, the installed program) when you asked for it; **Open folder** opens the new folder and **Details** has every text. **Support report** (What happened, or a run in History) shows the scrubbed report first; Copy and Save… need a press. Settings has the **Environment** card (each tool's version, checked when you open Settings or press Check again), **Where games go**, **Running Setup** (the switches new runs start with) and the **Window** card (text size, language, remember window size, which window opens). When Wine is missing and the route needs it, an amber banner says so, with the package command as a preview. An error in the window's own code shows "Something went wrong" with the details; nothing more is started.
 
-The Qt window has no text-size keys (Ctrl+= and Ctrl+-; the size is in Settings), no Reduce motion (it has no motion) and no Up/Down keys in the Library; the classic window keeps those.
+The booklet window has no text-size keys (Ctrl+= and Ctrl+-; the size is in Settings), no Reduce motion (it has no motion) and no Up/Down keys in the Library; the classic window keeps those.
 
-### Library
-The Library lists your prefixes. A prefix is a folder where Wine keeps its own fake Windows drive and registry. gitfurl keeps its prefixes in the games folder, `~/.local/share/gitfurl/prefixes/` (or under `$XDG_DATA_HOME`) unless you choose another one in Settings (see "The games folder"), and **never uses `~/.wine`**.
-- **+ New prefix** adds a name to the list. The folder is created only when you create it or run an installer.
-- Click a prefix, or move to it with Up/Down and press Enter, to open it.
-- "ready" means the folder exists. "not created yet" means it does not.
-- **Delete...** on a ready prefix (or File > Delete prefix... for the prefix you have open) deletes it after an approval; see "Deleting a prefix".
+![The approval dialog: two lines on what runs and where, then the full plan in a scrolling box (What happens, Where it goes), and the Install and Cancel buttons](screenshot-approval.png)
 
-### The window, keys and footer
-The window can be resized (smallest size about 900 x 620); the content follows its width and the pages scroll with the mouse wheel. The bar along the bottom shows, from left to right: whether Wine and umu-run were found ("ok" or "missing"), the keys that work on this page, and what gitfurl is doing ("Idle", "Creating prefix", "Installer running", "Unpacking" (the native route), "Deleting prefix" or "Stopping...").
+*The approval after **Build it**, for the synthetic installer in the Screenshots section, on 2026-12-01. The dialog keeps its size; the full plan scrolls in its box, and Cancel is the default. The window title is not in the picture: it is the dialog's own drawing, without the desktop's frame.*
 
-Keys: **Tab** and **Shift+Tab** move through everything you can use, in the order it appears on screen, and the page scrolls to keep the focused item visible. The focused item gets an orange outline (white on the orange buttons): a coloured line, not colour alone. **Enter** or **Space** activates it (open a prefix, press a button, flip a switch, choose an option). In the Library, **Up** and **Down** move between prefixes. **Esc** goes from a prefix's page back to the Library, except while an installer is running: then the page with the Stop button stays in view, as it does for the sidebar. While a run is going, Run and Create are off because their buttons are disabled; that is the only guard against a second start. These keys are for the keyboard; gitfurl does not provide screen-reader support (the toolkit it uses, Tk, cannot).
+![A run in progress: step 4 Watch it build with 4a Unpack the archives highlighted, what it is doing now (data block 2 of 2), the timeline and the run log, and the footer's bar at 47.6 percent with the rate and Stop](screenshot-run.png)
 
-If Wine is not found, an amber box on the Library and on a prefix's page says so and has a **Check again** button.
+*During a run (step 4). This is gitfurl's own unpack of the synthetic archive into the demo prefix. The screenshot script held it at the start of the second data block for the picture and had the progress line updated after every file instead of every few seconds; the numbers are what the unpack measured up to that point.*
 
-### Menu and view settings
-A menu bar at the top has **File** (Choose installer..., Ctrl+O; New prefix..., Ctrl+N; Delete prefix... (the prefix you have open); Settings, Ctrl+,; Quit, Ctrl+Q), **View** (smaller, normal or larger text, also Ctrl+-, Ctrl+0 and Ctrl+=; Reduce motion; Remember window size) and **Help** (Keys, F1; About gitfurl). The same view settings are in the **Window** card in Settings. The Window card also has a **Language** row (English, Español, Русский). The window is in English for now, so the choice changes only that row's note. Reduce motion makes the page jump at once when you turn the mouse wheel, instead of gliding. Remember window size starts gitfurl with the size it had when you closed it; where the window opens is up to your desktop.
+![The result after the unpack: the finished stage, the timeline and log, and What happened: the game files are unpacked, 4 files, all checksums OK, with Open folder, Details and Support report](screenshot-result.png)
 
-The view settings are kept in `$XDG_CONFIG_HOME/gitfurl/view.json` (usually `~/.config/gitfurl/view.json`, mode 0600). Besides the view settings, it holds the language. It is written only when one of these changes, or when you close the window with Remember window size on. A `view.json` from an older version still loads. Its `tutorial_seen` and `guided` keys (the removed first-run guide and guided pages) are ignored and not written back.
+*The result: the stage ticked, the timeline's last lines, and What happened with Open folder, Details and Support report. The same run as above, after the script let it finish.*
 
-**Installation defaults** (in Settings). **Save defaults** remembers four options for the next start: the ClamAV scan, the detailed log, the changes report and "Find the installed program". **Reset defaults** turns them off again. They are kept in `install-defaults.json` beside `view.json` (mode 0600). Nothing else is remembered: no installer path, prefix, cleanup choice, CRC opt-in, unattended choice or other safety override. Every run still shows the plan and asks for approval. Note that the changes report is a Setup-only option, so saving it on makes the automatic route Wine/Proton.
+### View settings
+The **Window** card in Settings (in both windows) has the text size, the language (English, Español, Русский; the window is in English for now, so the choice changes only that row's note), Remember window size (gitfurl starts with the size it had when you closed it; where the window opens is up to your desktop), Reduce motion (the classic window's page glide) and **Window: Booklet (Qt) / Classic**, which window plain `gitfurl` opens.
 
-The window uses your desktop's own title bar. On niri, X11 programs get a title bar with only a close button, and niri does not act on a program's own maximize or minimize; Help > Keys lists niri's default keys for those instead (Mod+F maximizes the column, Mod+Shift+F is full screen; niri has no minimize).
+The view settings are kept in `$XDG_CONFIG_HOME/gitfurl/view.json` (usually `~/.config/gitfurl/view.json`, mode 0600), with the language and the window choice. It is written only when one of these changes, or when you close the window with Remember window size on. A `view.json` from an older version still loads. Its `tutorial_seen` and `guided` keys (the removed first-run guide and guided pages) are ignored and not written back. A file that already says `"window": "classic"` keeps the classic window.
 
-### Running an installer
-Open a prefix, then:
-1. **Installer:** type or browse to the installer file (`setup.exe`). The **Checklist** at the top of the page shows what Run needs, each with a tick or a cross and a sentence: an installer file chosen, Wine (or umu-run for proton) found, or "not needed" when the native route unpacks the archives itself, and the prefix existing or set to be created. **Run installer**, **Create now** and **Stop** sit in a bar at the bottom of the page that stays in view; when Run is off, the bar says why in words.
-2. Read the **Plan**. It shows the exact command, the prefix, the working folder and the environment variable gitfurl will set. Nothing has run yet. For an Inno Setup installer, the **Installer steps and choices** card near the installer field shows the questions Setup's wizard would ask, set to the script's defaults (see "Setup's choices").
-3. Choose options (below).
-4. Click **Run installer**. A dialog of a fixed size shows two or three lines on what runs and where, the warning, and below them the full plan in a scrolling box. **Cancel** is the default button (Enter and Esc also cancel). Nothing starts until you press the approve button.
-5. On the Wine/Proton route, the installer's own window opens; use it as you normally would. On the native route, Setup is not run: the footer says "Unpacking" and the status shows the progress.
-6. When it ends, gitfurl shows the result: a headline in bold (for example "Unpacked (Setup was not run).") and the details below it, with the exit status and where the log is. The progress line says the run has ended. After an unpack, the checklist marks it done ("Done: the files are in ...") and Run stays off, because gitfurl only unpacks into a new folder: to unpack the same installer again, choose another prefix.
+**Installation defaults** (in Settings). Saving them remembers four options for the next start: the ClamAV scan, the detailed log, the changes report and "Find the installed program" (in the booklet window, the **Running Setup** switches and **Save**; in the classic window, **Save defaults**, and **Reset defaults** turns them off again). They are kept in `install-defaults.json` beside `view.json` (mode 0600). Nothing else is remembered: no installer path, prefix, cleanup choice, CRC opt-in, unattended choice or other safety override. Every run still shows the plan and asks for approval. Note that the changes report is a Setup-only option, so saving it on makes the automatic route Wine/Proton.
 
-If the prefix does not exist and "Create the prefix if it does not exist" is on (the default), gitfurl creates it first. If creating it fails, the installer is not run.
+### The classic window
+`gitfurl --classic` (or `GITFURL_UI=tk`, or Window: Classic in Settings) opens the classic Tk window, also when the booklet window cannot start. It does the same work with the same plans and approvals. Its sidebar has **Library** and **Settings**; a prefix's page holds everything for one installer.
 
-![The approval dialog: two lines on what runs and where, the full plan in a scrolling box below them, and the Unpack and Cancel buttons](screenshot-approval.png)
+- **Library.** **+ New prefix** adds a name to the list (the folder is created only when you create it or run an installer). Click a prefix, or move to it with Up/Down and press Enter, to open it. "ready" means the folder exists; "not created yet" means it does not. **Delete...** on a ready prefix (or File > Delete prefix...) deletes it after an approval; see "Deleting a prefix". gitfurl keeps its prefixes in the games folder (see "The games folder") and **never uses `~/.wine`**.
+- **Running an installer.** Open a prefix, type or browse to the installer, and read the **Checklist** (what Run needs, each with a tick or a cross and a sentence) and the **Plan** (the exact command, the prefix, the working folder and the environment variable gitfurl will set). Choose options (below) and press **Run installer**: the approval shows two or three lines on what runs and where, then the full plan in a scrolling box, with **Cancel** as the default (Enter and Esc also cancel). **Run installer**, **Create now** and **Stop** sit in a bar at the bottom that stays in view; when Run is off, the bar says why. After an unpack, Run stays off: gitfurl only unpacks into a new folder, so choose another prefix to unpack the same installer again.
+- **Menu bar.** **File** (Choose installer..., Ctrl+O; New prefix..., Ctrl+N; Delete prefix...; Settings, Ctrl+,; Quit, Ctrl+Q), **View** (smaller, normal or larger text, also Ctrl+-, Ctrl+0 and Ctrl+=; Reduce motion; Remember window size) and **Help** (Keys, F1; About gitfurl).
+- **Keys and footer.** **Tab** and **Shift+Tab** move through everything you can use, in the order it appears on screen, and the page scrolls to keep the focused item visible; the focused item gets an orange outline (white on the orange buttons). **Enter** or **Space** activates it. In the Library, **Up** and **Down** move between prefixes. **Esc** goes from a prefix's page back to the Library, except while an installer is running. The bar along the bottom shows whether Wine and umu-run were found, the keys that work on this page, and what gitfurl is doing ("Idle", "Creating prefix", "Installer running", "Unpacking", "Deleting prefix" or "Stopping..."). gitfurl does not provide screen-reader support in this window (Tk cannot).
+- The window can be resized (smallest size about 900 x 620). If Wine is not found, an amber box on the Library and on a prefix's page says so and has a **Check again** button. The window uses your desktop's own title bar; on niri, Help > Keys lists niri's keys for maximize and full screen.
 
-*The approval (step 4) for the synthetic installer in the Screenshots section, on 2026-11-30. The dialog keeps its size; the full plan scrolls in its box. The window title ("Unpack this installer?") is not in the picture because the virtual display has no title bars.*
-
-![A run in progress: the build picture, the progress bar at 47.6 percent with the amount written, rate and estimate, the Activity card on data block 2 of 2, and the Timeline below](screenshot-run.png)
-
-*During a run (step 5). This is gitfurl's own unpack of the synthetic archive. The screenshot script held it at the start of the second data block for the picture and had the progress line updated after every file instead of every few seconds; the numbers are what the unpack measured up to that point.*
-
-![The result after the unpack: three plain lines saying the files are unpacked, where they are and what to do next, with Open folder and Details](screenshot-result.png)
-
-*The result (step 6): three plain lines, with Open folder and Details for the full text. The same run as above, after the script let it finish.*
+In both windows, if the prefix does not exist and "Create the prefix if it does not exist" is on (the default), gitfurl creates it first. If creating it fails, the installer is not run.
 
 ### Options (all off unless stated)
 - **Create the prefix if it does not exist** (on by default).
@@ -265,7 +268,7 @@ The run is shown as **cancelled**, not as a success or a failure. On the command
 What may remain, because nothing is deleted: files that were already copied into the prefix, registry changes, files written elsewhere on this machine (for example in your home folder), and any program that moved itself out of the run's process group. A group stop cannot reach such a program, so complete process-tree termination is **not guaranteed**: check with `ps` if something looks left over. For Proton, stopping through `umu-run` is **unverified**: it needs umu's runtime, which could not be set up offline, so whether the runtime's own container always ends with the group is untested.
 
 ### Settings
-Shows the **Environment** card (the Wine, bubblewrap and umu-run versions, the platform, a **Check again** button, and package previews for missing tools on Debian and Ubuntu), the **Window** card with the view settings and the language, **Where games go** (see "The games folder"), **Installation defaults** (see "Menu and view settings") and **About**.
+Shows the **Environment** card (the Wine, bubblewrap and umu-run versions, the platform, a **Check again** button, and package previews for missing tools on Debian and Ubuntu), the **Window** card with the view settings, the language and which window opens, **Where games go** (see "The games folder") and the installation defaults (see "View settings"; in the booklet window the **Running Setup** card, in the classic window **Installation defaults**, which also has **About**).
 
 ### The games folder
 New prefixes go into the games folder. By default it is `~/.local/share/gitfurl/prefixes/` (under `$XDG_DATA_HOME`). To keep games on another drive, open Settings > **Where games go**, press **Choose...** and pick a folder, or type a new one whose parent exists. gitfurl checks it at once and says what it found; nothing changes until you press **Save**. **Use the default** followed by **Save** goes back to the default folder. On the command line, `gitfurl cli settings games-folder DIR` does the same after you type `yes` (`--default` goes back, `--dry-run` checks only), and `gitfurl cli --games-folder DIR ...` uses a folder for that one command without saving it.
@@ -642,10 +645,11 @@ The full list, with dates, is in [status.md](status.md); the details of each run
 - **Not tested:** a complete install of a third-party installer, or running an installed program. Treat gitfurl as unverified for any particular installer.
 
 ## Troubleshooting
-- **"The graphical interface needs tkinter"** Install your distribution's tkinter package, or use `gitfurl cli`.
+- **"the booklet window could not load (PySide6 is not installed); opening the classic window"** Install PySide6 (`pip install PySide6-Essentials`) for the booklet window, or start `gitfurl --classic` (or choose Window: Classic in Settings) to keep the classic window without the line. See "Start the app" for the other reasons in that line.
+- **"The graphical interface could not load tkinter"** The classic window needs your distribution's tkinter package; or use `gitfurl cli`.
 - **"wine not found on PATH"** Install Wine, then check `gitfurl cli doctor`.
 - **A `.exe` does nothing, or Wine prints "no driver could be loaded"** There is no display. Run it inside a graphical session.
-- **Run installer is greyed out** Choose an installer file and a valid prefix name (letters, digits, `-` and `_`, up to 64 characters).
+- **Build it (booklet window) or Run installer (classic window) is greyed out** Choose an installer file and a valid prefix name (letters, digits, `-` and `_`, up to 64 characters).
 - **"prefix path already exists"** gitfurl will not touch an existing folder when creating a prefix. Pick another name, or remove the folder yourself.
 - **Progress stays at 0%** The installer may keep its payload somewhere else or read it differently. The run is unaffected.
 - **The installer exited with a non-zero status** The number does not say why. Read the log; `--wine-debug err+all` adds detail.

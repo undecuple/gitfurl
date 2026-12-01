@@ -1,4 +1,6 @@
-"""Retake the documentation screenshots from the real window, with synthetic data only.
+"""Screenshots of the classic (Tk) window, with synthetic data only. The documentation now
+uses the booklet window's pictures (tools/screenshots_qt.py); this one is kept for the classic
+window.
 
     tools/screenshots.py OUTDIR
 
