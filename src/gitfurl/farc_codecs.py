@@ -1,6 +1,7 @@
 """Streaming decoders for FreeArc method chains: storing, lzma, exe, x86, delta, rep, 4x4 (with
-lzma inside), srep, rolz (gitfurl's optional native module when it is built, else the
-pure-Python farc_rolz.py) and the cm stage (only in the native module, gitfurl._codecs).
+lzma or tor inside), srep, rolz (gitfurl's optional native module when it is built, else the
+pure-Python farc_rolz.py), and the cm, tor and grzip stages (only in the native module,
+gitfurl._codecs).
 
 A chain is decoded right to left: the last method in the archive's string reads the block's
 stored bytes, and the first method's output is the block's file data. Each stage here is a
@@ -67,6 +68,14 @@ CM_THREADS = 1  # cm-stage jobs decoded at once, each on its own thread
 CM_HEADER = 11  # bytes of the cm stage's stream header
 CM_COUNT_MAX = 1 << 16  # cm jobs counted for the activity view, at most
 CM_MISSING = "the cm stage needs gitfurl's native decoder module, which is not installed"
+NATIVE_MISSING = ("the {} stage needs gitfurl's native decoder module (a build with it), "
+                  "which is not installed")
+# tor keeps its window plus this much of finished output before dropping the oldest bytes
+TOR_SLACK_MIN = 1 << 20
+# grzip: one block (at most 8 MiB - 512 decoded) with its payload, its transform's work space
+# (four 32-bit words and a few bytes per byte) and the largest LZP hash table allowed
+GRZIP_BLOCK = 8 * 1024 * 1024 - 512
+GRZIP_MEMORY = 24 * GRZIP_BLOCK + 4 * (1 << farc.GRZIP_MAX_HASH_BITS)
 
 _LITTLE = sys.byteorder == "little"
 _OPCODES = re.compile(b"[\xe8\xe9]")
@@ -144,11 +153,19 @@ def stage_plan(method: farc.Method, out_size: int) -> list[StagePlan]:
             w = st.size if limit is None else min(st.size, limit)
             tables = 12 * _rep_match_cap(w) + 8
             out.append(StagePlan(st, w, w + tables, limit))
+        elif st.name == "4x4" and st.inner == "tor":  # one piece at a time, like tor
+            out.append(StagePlan(st, st.size, tor_memory(st.size), limit))
         elif st.name == "4x4":  # one lzma decoder at a time, like lzma
             d = st.lzma["dict_size"]
             if limit is not None:
                 d = min(d, max(4096, limit))
             out.append(StagePlan(st, d, d, limit))
+        elif st.name == "tor":
+            # the window is the header's buffer, or the output wanted when that is smaller
+            w = st.size if limit is None else min(st.size, limit)
+            out.append(StagePlan(st, w, tor_memory(w), limit))
+        elif st.name == "grzip":
+            out.append(StagePlan(st, GRZIP_BLOCK, GRZIP_MEMORY, limit))
         elif st.name == "x86":
             # a code block is held whole, encoded and decoded (one that runs past the limit
             # is refused); the encoded part is converted in place, half a stream at a time
@@ -171,6 +188,12 @@ def stage_plan(method: farc.Method, out_size: int) -> list[StagePlan]:
         elif st.name not in _SIZE_KEEPING:
             limit = None
     return out
+
+
+def tor_memory(window: int) -> int:
+    """Bytes a tor stream with this window may hold: the window and the finished output kept
+    past it before the oldest bytes are dropped."""
+    return window + max(window // 2, TOR_SLACK_MIN)
 
 
 def rolz_window(limit: int | None) -> int:
@@ -734,24 +757,35 @@ class RepStage(_Stage):
 
 
 class X4Stage(_Stage):
-    """The 4x4 wrapper with lzma inside: a version word (0), then pieces, each an 8-byte header
-    (decoded size, or X4_STORED for a piece kept as it is; then the payload's length) and its
-    payload. Each lzma piece is a complete raw LZMA1 stream with its end marker, decoded by a
-    fresh decoder fed only that piece's payload, a chunk at a time; it must give exactly the
-    header's size. With a `limit`, the output ends after that many bytes and the rest is never
-    read."""
+    """The 4x4 wrapper with lzma or tor inside: a version word (0), then pieces, each an 8-byte
+    header (decoded size, or X4_STORED for a piece kept as it is; then the payload's length)
+    and its payload. Each lzma piece is a complete raw LZMA1 stream with its end marker,
+    decoded by a fresh decoder fed only that piece's payload, a chunk at a time; it must give
+    exactly the header's size. Each tor piece is likewise a complete Tornado stream (its own
+    header and end code), decoded by the native module from that piece's payload only; it must
+    give exactly the header's size, end there and use the whole payload. With a `limit`, the
+    output ends after that many bytes and the rest is never read.
 
-    def __init__(self, src, opts: dict, dict_size: int, chunk: int, limit: int | None = None,
-                 stop=None):
+    `opts` is the lzma settings, or None for tor inside (then `dict_size` is the largest tor
+    window accepted)."""
+
+    def __init__(self, src, opts: dict | None, dict_size: int, chunk: int,
+                 limit: int | None = None, stop=None):
         super().__init__(stop)
         self.inp = _Input(src, chunk)
         self.opts, self.dict, self.chunk, self.left = opts, dict_size, chunk, limit
         self.started = False
-        self.kind = ""  # "" between pieces, else "stored" or "lzma"
+        self.kind = ""  # "" between pieces, else "stored", "lzma" or "tor"
         self.pay = 0  # payload bytes of the current piece not read yet
         self.want = 0  # output the current lzma piece still owes
         self.idle = 0
-        self.dec = self._decoder(dict_size)  # fails here, before anything is read
+        self.tor = None  # the current tor piece's decoder (an iterator of output pieces)
+        self.tor_pay = 0  # the current tor piece's payload length
+        if opts is None:
+            if not tor_native():
+                raise StartError(NATIVE_MISSING.format("tor"))
+        else:
+            self.dec = self._decoder(dict_size)  # fails here, before anything is read
         self.dec = None
 
     def _decoder(self, d: int):
@@ -785,6 +819,11 @@ class X4Stage(_Stage):
             if not 0 < pay < I31:
                 raise CodecError("bad 4x4 piece header")
             self.kind = "stored"
+        elif self.opts is None:
+            if not 0 < size < I31 or not 0 < pay <= 2 * size + 16384:
+                raise CodecError("bad 4x4 piece header")
+            self.kind, self.tor_pay = "tor", pay
+            self.tor = _codecs.tor_stream(self._tor_read, self.dict, self.chunk, size, True)
         else:
             if not 0 < size < I31 or not 0 < pay <= size + size // 4 + 16384:
                 raise CodecError("bad 4x4 piece header")
@@ -793,6 +832,32 @@ class X4Stage(_Stage):
             self.dec = self._decoder(max(4096, min(self.dict, size)))
         self.pay = pay
         return True
+
+    def _tor_read(self, n: int) -> bytes:
+        """The current tor piece's next payload bytes (b"" at the piece's end)."""
+        self.stop()
+        if not self.pay:
+            return b""
+        data = self.inp.some(min(n, self.pay))
+        if not data:
+            raise CodecError("the 4x4 data ended inside a piece")
+        self.pay -= len(data)
+        return data if type(data) is bytes else bytes(data)
+
+    def _tor_next(self) -> bytes | None:
+        """The current tor piece's next output; None (and the piece checked) at its end."""
+        try:
+            return next(self.tor)
+        except StopIteration:
+            pass
+        except _codecs.TorError as exc:
+            raise CodecError(f"damaged tor data in a 4x4 piece ({exc})") from None
+        except MemoryError:
+            raise CodecError("not enough memory for a tor piece of a 4x4 stage") from None
+        if self.pay or self.tor.taken != self.tor_pay:
+            raise CodecError("data after the end of a 4x4 piece's tor stream")
+        self.kind, self.tor = "", None
+        return None
 
     def _feed(self) -> bytes:
         """The current piece's next payload bytes for the lzma decoder."""
@@ -841,6 +906,11 @@ class X4Stage(_Stage):
                 self.pay -= len(out)
                 if not self.pay:
                     self.kind = ""
+            elif self.kind == "tor":
+                out = self._tor_next()
+                if out is None:
+                    continue
+                out = out[:room]  # the tor stream gives at most the chunk, or at the limit
             else:
                 if not self.want:
                     self._piece_end()
@@ -2019,6 +2089,103 @@ class RolzStage(_Stage):
             raise CodecError(f"rolz stage: {exc}") from None
 
 
+def tor_native() -> bool:
+    """True when the native module has the tor decoder (a module built before it has not)."""
+    return _codecs is not None and hasattr(_codecs, "tor_stream")
+
+
+def grzip_native() -> bool:
+    """True when the native module has the grzip decoder (a module built before it has not)."""
+    return _codecs is not None and hasattr(_codecs, "grzip_block")
+
+
+def native_missing(method: farc.Method) -> str | None:
+    """The refusal text when a stage of the chain needs a native decoder that is not there."""
+    for st in method.stages:
+        if st.name == "cm" and not cm_available():
+            return CM_MISSING
+        if (st.name == "tor" or st.name == "4x4" and st.inner == "tor") and not tor_native():
+            return NATIVE_MISSING.format("tor")
+        if st.name == "grzip" and not grzip_native():
+            return NATIVE_MISSING.format("grzip")
+    return None
+
+
+class TorStage(_Stage):
+    """A Tornado stream, decoded by gitfurl's native module: a 6-byte header (coder, minimum
+    match length, buffer), then the coder's body up to its end code; anything after the end
+    code is not read. `window` is the largest window accepted (the plan's). With a `limit`,
+    at most that many bytes are decoded and the output then ends: the rest is never looked
+    at, and damage there is not seen."""
+
+    def __init__(self, src, window: int, chunk: int, limit: int | None = None, stop=None):
+        super().__init__(stop)
+        if not tor_native():
+            raise StartError(NATIVE_MISSING.format("tor"))
+        self.inp = _Input(src, chunk)
+        self.gen = _codecs.tor_stream(self._read, window, chunk, limit, False)
+
+    def _read(self, n: int) -> bytes:
+        self.stop()
+        data = self.inp.some(n)
+        return data if type(data) is bytes else bytes(data)
+
+    def _next(self) -> bytes:
+        try:
+            return next(self.gen)
+        except StopIteration:
+            self.done = True
+            return b""
+        except _codecs.TorError as exc:
+            self.done = True
+            raise CodecError(f"tor stage: {exc}") from None
+        except MemoryError:
+            self.done = True
+            raise CodecError("tor stage: not enough memory") from None
+
+
+class GrzipStage(_Stage):
+    """A GRZip stream, decoded by gitfurl's native module a block at a time: each block is a
+    28-byte header (its decoded size, at most GRZIP_BLOCK bytes, and its payload's length)
+    and its payload, held whole while it is decoded; the stream ends where its input ends.
+    With a `limit`, the output ends after that many bytes and the rest is never read."""
+
+    def __init__(self, src, chunk: int, limit: int | None = None, stop=None):
+        super().__init__(stop)
+        if not grzip_native():
+            raise StartError(NATIVE_MISSING.format("grzip"))
+        self.inp = _Input(src, chunk)
+        self.left = limit
+
+    def _next(self) -> bytes:
+        if self.left == 0:
+            self.done = True
+            return b""
+        head = self.inp.exact(_codecs.GRZIP_HEADER_LEN)
+        if not head:
+            self.done = True
+            return b""
+        if len(head) != _codecs.GRZIP_HEADER_LEN:
+            raise CodecError("grzip stage: the data ended inside a block header")
+        try:
+            _orig, plen = _codecs.grzip_header(bytes(head))
+            self.stop()
+            body = self.inp.exact(plen)
+            if len(body) != plen:
+                raise CodecError("grzip stage: the data ended inside a block")
+            head += body
+            del body
+            out = _codecs.grzip_block(bytes(head))
+        except _codecs.GrzipError as exc:
+            raise CodecError(f"grzip stage: {exc}") from None
+        except MemoryError:
+            raise CodecError("grzip stage: not enough memory for a block") from None
+        if self.left is not None:
+            out = out[:self.left]
+            self.left -= len(out)
+        return out
+
+
 def open_chain(method: farc.Method, fd: int, offset: int, compsize: int, out_size: int,
                chunk: int, stop, parts: list | None = None):
     """The leftmost stage of the block's chain (read(n) gives the file data). Every decoder is
@@ -2042,7 +2209,12 @@ def open_chain(method: farc.Method, fd: int, offset: int, compsize: int, out_siz
         elif name == "rep":
             reader = RepStage(reader, p.budget, chunk, p.limit, stop)
         elif name == "4x4":
-            reader = X4Stage(reader, p.stage.lzma, p.budget, chunk, p.limit, stop)
+            opts = None if p.stage.inner == "tor" else p.stage.lzma
+            reader = X4Stage(reader, opts, p.budget, chunk, p.limit, stop)
+        elif name == "tor":
+            reader = TorStage(reader, p.budget, chunk, p.limit, stop)
+        elif name == "grzip":
+            reader = GrzipStage(reader, chunk, p.limit, stop)
         elif name == "x86":
             reader = X86Stage(reader, p.stage.size, p.budget, chunk, p.limit, stop)
         elif name == "srep":

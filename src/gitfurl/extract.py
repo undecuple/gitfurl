@@ -1,8 +1,8 @@
 """Native extraction of FreeArc archives, without running the installer.
 
-Methods decoded: storing, lzma, exe, x86, delta, rep, 4x4 (with lzma inside), srep, rolz and
-the cm stage (with gitfurl's optional native module), alone or chained (farc_codecs.py,
-farc_rolz.py).
+Methods decoded: storing, lzma, exe, x86, delta, rep, 4x4 (with lzma or tor inside), srep,
+rolz, and the cm, tor and grzip stages (with gitfurl's optional native module), alone or
+chained (farc_codecs.py, farc_rolz.py).
 
 Off unless asked for, per run, after an approval that shows the plan. gitfurl reads each
 FreeArc archive beside the installer itself (gitfurl.farc) and writes the files into a new
@@ -363,7 +363,7 @@ class ExtractPlan:
     def describe(self) -> list[str]:
         lines = [
             ("NATIVE EXTRACTION (FreeArc: storing, lzma, exe, x86, delta, rep, 4x4, srep, "
-             "cm and rolz): "
+             "cm, rolz, tor and grzip): "
             "gitfurl reads the archives itself."),
         ]
         if self.keep_bad_file_crc:
@@ -379,6 +379,8 @@ class ExtractPlan:
         for ap in self.archives:
             lines.append(f"  archive: {clean(ap.path.name, 80)} ({farc._size(ap.archive.size)}"
                          f", {farc._n(len(ap.files), 'file', 'files')})")
+            if ap.archive.crc_note:
+                lines.append(f"    {ap.archive.crc_note}")
         lines.append(f"  in total: {farc._n(self.file_count, 'file', 'files')}, "
                      f"{farc._size(self.total_size)} to write")
         if self.memory:
@@ -497,11 +499,14 @@ def plan_extract(installer: Path, prefix_name: str,
             raise ExtractRefused(f"{name} uses {farc.KIND_OTHER} "
                                  f"({len(arc.unsupported)} of {len(arc.blocks)} data blocks); "
                                  "only storing, lzma, exe, x86, delta, rep, 4x4 (with "
-                                 "lzma inside), srep, cm and rolz, alone or chained, can be "
-                                 "extracted")
-        if not farc_codecs.cm_available() and any(
-                st.name == "cm" for blk in arc.blocks for st in blk.method.stages):
-            raise ExtractRefused(f"{name}: {farc_codecs.CM_MISSING}")
+                                 "lzma or tor inside), srep, cm, rolz, tor and grzip, alone "
+                                 "or chained, can be extracted")
+        missing = next((m for m in (farc_codecs.native_missing(blk.method)
+                                    for blk in arc.blocks) if m), None)
+        if missing:
+            raise ExtractRefused(f"{name}: {missing}")
+        if arc.crc_poly != farc.CRC_STANDARD and not farc.crc_native():
+            raise ExtractRefused(f"{name}: {farc.CRC_NATIVE_MISSING.format(arc.crc_poly)}")
         ap = ArchivePlan(path, arc, [], [])
         for entry in arc.entries:
             parts = farc.relative_parts(entry.path)
@@ -840,8 +845,9 @@ def extract(plan: ExtractPlan, cancel: threading.Event | None = None,
             except farc.FarcError as exc:
                 raise ExtractRefused(f"{clean(ap.path.name, 80)}: {clean(str(exc), 200)}") \
                     from exc
-            if (again.size, again.blocks, again.entries, again.warnings) != \
-                    (ap.archive.size, ap.archive.blocks, ap.archive.entries, ap.archive.warnings):
+            if (again.size, again.blocks, again.entries, again.warnings, again.crc_poly) != \
+                    (ap.archive.size, ap.archive.blocks, ap.archive.entries, ap.archive.warnings,
+                     ap.archive.crc_poly):
                 raise ExtractRefused(f"{clean(ap.path.name, 80)} changed after the plan was "
                                      "made; make the plan again")
             if on_event is not None:
@@ -877,6 +883,7 @@ def _write_all(plan, opened, root, cancel, on_progress, on_event=None,
     try:
         for fd, ap in opened:
             count = [clean(ap.path.name, 80), len(ap.files), 0, 0]
+            poly = ap.archive.crc_poly  # the archive's CRC-32 variant (zlib's for most)
             counts.append(count)
             for folder in ap.dirs:
                 tree.fd(folder)
@@ -911,7 +918,8 @@ def _write_all(plan, opened, root, cancel, on_progress, on_event=None,
                             piece = buf[at:at + left]
                             at += len(piece)
                             left -= len(piece)
-                            crc = zlib.crc32(piece, crc)
+                            crc = (zlib.crc32(piece, crc) if poly == farc.CRC_STANDARD
+                                   else farc.crc32(piece, crc, poly, large=True))
                             while piece:
                                 piece = piece[os.write(out, piece):]
                             written = entry.size - left
