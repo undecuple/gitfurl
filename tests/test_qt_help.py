@@ -32,7 +32,8 @@ class MenuTests(ParityBase):
     def test_menu_holds_the_classic_menu_bars_rest(self):
         acts = self.win.menu_actions
         self.assertEqual([a.text() for a in self.win.menu.actions()],
-                         ["Choose installer…", "Keys", "About gitfurl", "Quit"])
+                         ["Choose installer…", "New prefix…", "Text size", "Keys",
+                          "About gitfurl", "Quit"])
         self.assertEqual(acts["keys"].shortcut().toString(), "F1")
         self.assertEqual(acts["quit"].shortcut().toString(), "Ctrl+Q")
         self.assertEqual(acts["choose"].shortcut().toString(), "Ctrl+O")
@@ -41,7 +42,7 @@ class MenuTests(ParityBase):
         self.win.menu_actions["keys"].trigger()
         text = self.full(self.dialog("Keys"))
         self.assertIn("Ctrl+1 ... Ctrl+4 Build, Library, History, Settings", text)
-        self.assertNotIn("Up / Down", text)  # the classic library's keys
+        self.assertIn("Up / Down         move between the Library's prefixes", text)
         with mock.patch.dict(os.environ, {"XDG_CURRENT_DESKTOP": "niri"}):
             self.win.show_keys()
         self.assertIn("Mod+Shift+F", self.full(self.seen[-1]))

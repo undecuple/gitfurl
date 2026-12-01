@@ -43,12 +43,29 @@ def probe_tool(name: str, version_args: list[str]) -> ToolReport:
     return ToolReport(name, path, out[0][:200], None)
 
 
+PYSIDE6_HINT = "pip install PySide6-Essentials"
+
+
+def probe_pyside6() -> ToolReport:
+    """The booklet window's Qt (PySide6): the same import check the window makes before it
+    starts (gitfurl.qt.load_problem), and PySide6's version. Nothing is started."""
+    from gitfurl import qt
+
+    problem = qt.load_problem()
+    if problem is not None:
+        return ToolReport("PySide6", None, None,
+                          f"{problem}; try {PYSIDE6_HINT}")
+    import PySide6
+
+    return ToolReport("PySide6", None, f"{PySide6.__version__} (importable)", None)
+
+
 def probe_tkinter() -> ToolReport:
     import importlib.util
 
     if importlib.util.find_spec("tkinter") is None:
         return ToolReport("tkinter", None, None,
-                          "not installed (the graphical app needs it; try python3-tk)")
+                          "not installed (the classic window needs it; try python3-tk)")
     return ToolReport("tkinter", None, "available (importable)", None)
 
 
@@ -104,6 +121,7 @@ def run_doctor() -> dict:
         "innoextract": probe_tool("innoextract", ["--version"]),
         "clamscan": probe_tool("clamscan", ["--version"]),
         "xdotool": probe_tool("xdotool", ["--version"]),
+        "pyside6": probe_pyside6(),
         "tkinter": probe_tkinter(),
         "memory_limit": memory_limit_report(),
         "native": native_decoders(),
@@ -147,7 +165,7 @@ def dependency_previews(
         "bwrap": ("bubblewrap", "optional portable Wine runs"),
         "clamscan": ("clamav", "optional pre-install scan"),
         "xdotool": ("xdotool", "optional: send your answers to Setup's own message boxes"),
-        "tkinter": ("python3-tk", "the window with the distribution's Python"),
+        "tkinter": ("python3-tk", "the classic window with the distribution's Python"),
     }
     missing = [package for key, package in packages.items()
                if (only is None or key in only)
@@ -172,8 +190,10 @@ def format_report(report: dict) -> str:
              "umu": " (optional, for the proton runtime)",
              "innoextract": " (optional; only noted: gitfurl never runs it to extract)",
              "xdotool": " (optional, to send your answer to a message box Setup shows in an "
-                        "unattended run)"}
-    for key in ("wine", "bwrap", "umu", "innoextract", "xdotool", "tkinter"):
+                        "unattended run)",
+             "pyside6": " (the booklet window)",
+             "tkinter": " (the classic window)"}
+    for key in ("wine", "bwrap", "umu", "innoextract", "xdotool", "pyside6", "tkinter"):
         t: ToolReport | None = report.get(key)
         if t is None:
             continue

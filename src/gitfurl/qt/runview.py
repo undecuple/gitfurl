@@ -7,7 +7,15 @@ Read only: the log is read through planview.read_log_tail (a private regular fil
 """
 from __future__ import annotations
 
-from PySide6.QtWidgets import QCheckBox, QFrame, QHBoxLayout, QPlainTextEdit, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QFrame,
+    QHBoxLayout,
+    QPlainTextEdit,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
 
 from gitfurl import activity
 from gitfurl import planview as core
@@ -20,6 +28,11 @@ LOG_WAIT = "Waiting for this run to open its log…"
 LOG_NONE = "No log for this run. See the timeline for details."
 LOG_NOTE = ("Local output may include your user name and paths. Scroll up to pause; turn "
             "Follow latest on again to catch up.")
+PREVIEW_TITLE = "Watch it build: nothing has run yet"
+PREVIEW_OPEN = "Timeline preview \u25b8"
+PREVIEW_CLOSE = "Timeline preview \u25be"
+PREVIEW_LEAD = ("Before the run: the timeline starts with these rows once you approve the "
+                "plan. The activity and the run's log show here while it runs.")
 BOX_SHORT = 6  # the activity, timeline and log boxes' height in lines
 
 
@@ -40,7 +53,22 @@ class RunView(QFrame):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(S["lg"], S["md"], S["lg"], S["lg"])
         lay.setSpacing(S["sm"])
+        self.header = header
         lay.addWidget(header)
+        # before a run: one short row (the page still fits), the preview opens under it
+        self.preview_bar = QWidget()
+        bar = QHBoxLayout(self.preview_bar)
+        bar.setContentsMargins(0, 0, 0, 0)
+        bar.setSpacing(S["sm"])
+        bar.addWidget(label("4", "subnum", wrap=False))
+        bar.addWidget(label(PREVIEW_TITLE, "subtitle", wrap=False))
+        bar.addStretch(1)
+        self.preview_btn = QPushButton(PREVIEW_OPEN, objectName="link")
+        self.preview_btn.clicked.connect(self.toggle_preview)
+        bar.addWidget(self.preview_btn)
+        self.preview_bar.hide()
+        lay.addWidget(self.preview_bar)
+        self.preview_open = False
         row = QHBoxLayout()
         row.setSpacing(S["xl"])
         steps = QVBoxLayout()
@@ -52,13 +80,18 @@ class RunView(QFrame):
         row.addLayout(steps, 0)
         right = QVBoxLayout()
         right.setSpacing(S["xs"])
-        right.addWidget(label("What it is doing now", "settingname"))
+        self.activity_title = label("What it is doing now", "settingname")
+        right.addWidget(self.activity_title)
         self.activity = mono_box(activity.panel_text(None), BOX_SHORT)
         self.activity.setObjectName("activity")
         right.addWidget(self.activity)
         row.addLayout(right, 1)
+        self.preview_note = label(PREVIEW_LEAD, "muted")
+        self.preview_note.hide()
+        lay.addWidget(self.preview_note)
         lay.addLayout(row)
-        lay.addWidget(label("Timeline: what each step did and why", "settingname"))
+        self.timeline_title = label("Timeline: what each step did and why", "settingname")
+        lay.addWidget(self.timeline_title)
         self.timeline = QPlainTextEdit(objectName="steps")
         self.timeline.setReadOnly(True)
         self.timeline.ensurePolished()
@@ -66,7 +99,8 @@ class RunView(QFrame):
         self.timeline.setPlainText(TL_EMPTY)
         lay.addWidget(self.timeline)
         head = QHBoxLayout()
-        head.addWidget(label("Run log", "settingname"))
+        self.log_title = label("Run log", "settingname")
+        head.addWidget(self.log_title)
         head.addStretch(1)
         self.follow = QCheckBox("Follow latest")
         self.follow.setChecked(True)
@@ -75,17 +109,52 @@ class RunView(QFrame):
         lay.addLayout(head)
         self.log = mono_box("", BOX_LINES)
         lay.addWidget(self.log)
-        lay.addWidget(label(LOG_NOTE, "muted"))
+        self.log_note = label(LOG_NOTE, "muted")
+        lay.addWidget(self.log_note)
         self.source: dict | None = None
         self.stage_labels: list = []
+        self.previewing = False
+
+    def _show_parts(self) -> None:
+        """A run shows every part; the preview shows its short row, and the stages, the note
+        and the timeline only when opened (the activity and the log only a run fills)."""
+        run = not self.previewing
+        body = run or self.preview_open
+        self.header.setVisible(run)
+        self.preview_bar.setVisible(not run)
+        for w in (self.activity_title, self.activity, self.log_title, self.follow, self.log,
+                  self.log_note):
+            w.setVisible(run)
+        for w in (*self.stage_labels, self.timeline_title, self.timeline):
+            w.setVisible(body)
+        self.preview_note.setVisible(not run and body)
+
+    def preview(self, stages: list[str], lines: list[str]) -> None:
+        """Before a run (as the classic window's timeline): the route's stages, none started,
+        and the rows the plan starts the timeline with (planview.timeline_preview), ending
+        with "Nothing has run yet", under a short row that opens them. Nothing is read or
+        written."""
+        self.previewing = True
+        self.source = None
+        self.set_stage(stages, None, 0)
+        follow_text(self.timeline, "\n".join(lines), follow=False)
+        self._show_parts()
+        self.show()
+
+    def toggle_preview(self) -> None:
+        self.preview_open = not self.preview_open
+        self.preview_btn.setText(PREVIEW_CLOSE if self.preview_open else PREVIEW_OPEN)
+        self._show_parts()
 
     def begin(self, stages: list[str]) -> None:
+        self.previewing = False
         self.source = None
         self.activity.setPlainText("Waiting for the first look at the run…")
         self.timeline.setPlainText("")
         self.log.setPlainText(LOG_WAIT)
         self.follow.setChecked(True)
         self.set_stage(stages, 0, 0)
+        self._show_parts()
         self.show()
 
     def set_stage(self, stages: list[str], current: int | None, done: int) -> None:
@@ -98,6 +167,7 @@ class RunView(QFrame):
             mark = "✓" if state == "done" else "▸" if state == "current" else " "
             lab = label(f"{mark} 4{chr(ord('a') + i)}  {name}", "runstage", wrap=False)
             restyle(lab, state=state)
+            lab.setVisible(not self.previewing or self.preview_open)
             self.steps.addWidget(lab)
             self.stage_labels.append(lab)
 

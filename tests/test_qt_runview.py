@@ -56,10 +56,16 @@ class Held:
 
 
 class RunViewTests(QtBase):
-    def test_hidden_before_a_run(self):
+    def test_only_the_preview_row_before_a_run(self):
+        """No installer: step 4 is hidden. A plan: only its short preview row (the timeline
+        preview is closed; test_qt_parity_gaps opens it); the activity and log stay hidden."""
+        rv = self.win.runview
+        self.assertFalse(rv.isVisibleTo(self.win))
+        self.assertEqual(rv.timeline.toPlainText(), runview.TL_EMPTY)
         self.win.set_installer(str(self.setup))
-        self.assertFalse(self.win.runview.isVisibleTo(self.win))
-        self.assertEqual(self.win.runview.timeline.toPlainText(), runview.TL_EMPTY)
+        self.assertTrue(rv.preview_bar.isVisibleTo(self.win))
+        for w in (rv.header, rv.activity, rv.timeline, rv.log, rv.follow):
+            self.assertFalse(w.isVisibleTo(self.win))
 
     def test_mid_run_and_after(self):
         held = Held(self.base)

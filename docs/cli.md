@@ -142,7 +142,9 @@ Deletes a prefix in gitfurl's prefixes folder and the menu entries gitfurl wrote
 
 Read-only. `--json` prints the report as one JSON object (see [JSON output](#json-output)). It reports:
 - the platform, memory and CPU threads;
-- the versions of `wine`, `bwrap`, `umu-run`, `innoextract` and `clamscan` (with the ClamAV database date), and whether tkinter works;
+- the versions of `wine`, `bwrap`, `umu-run`, `innoextract` and `clamscan` (with the ClamAV database date);
+- `PySide6: <version> (importable) (the booklet window)`, from the same import check the window makes before it starts; when it fails, the reason and the hint `pip install PySide6-Essentials` (gitfurl installs nothing);
+- `tkinter: available (importable) (the classic window)`, or why not;
 - which stages the native module decodes (`native decoders: cm, rolz, tor, grzip`, or "not installed");
 - whether the memory limit can be used;
 - the games folder in use, with its file system and free space;
@@ -241,7 +243,7 @@ Prints a completion script for that shell to stdout. It writes no file; see [She
 |---|---|
 | `schema` | `"gitfurl.doctor/1"` |
 | `platform`, `machine` | as the text's `platform:` and `machine:` lines |
-| `tools` | each probed program (`wine`, `bwrap`, `umu-run`, `innoextract`, `clamscan`, `xdotool`, `tkinter`): an object with `path`, `version` and `problem` (`null` when it worked) |
+| `tools` | each probed program (`wine`, `bwrap`, `umu-run`, `innoextract`, `clamscan`, `xdotool`, `PySide6`, `tkinter`): an object with `path`, `version` and `problem` (`null` when it worked) |
 | `clamscan` | when clamscan was found: `engine` and `database` (the database lines); else `null` |
 | `native_decoders` | as the `native decoders:` line |
 | `memory_limit` | as the `memory limit:` line |

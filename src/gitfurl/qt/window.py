@@ -31,6 +31,7 @@ from PySide6.QtCore import (
     qInstallMessageHandler,
 )
 from PySide6.QtGui import (
+    QActionGroup,
     QFont,
     QFontDatabase,
     QGuiApplication,
@@ -102,7 +103,7 @@ from gitfurl.qt.planbox import PlanView
 from gitfurl.qt.prompt import SetupAsksDialog
 from gitfurl.qt.runview import RunView
 from gitfurl.qt.support import SupportDialog, WineBanner
-from gitfurl.qt.settings_page import SettingsPage, short_home
+from gitfurl.qt.settings_page import SIZES, SettingsPage, short_home
 from gitfurl.qt.style import S, stylesheet
 from gitfurl.runner import describe_result, logs_root
 from gitfurl.doctor import run_doctor
@@ -302,7 +303,9 @@ class BookletWindow(QMainWindow):
         self.narrow = False
         self.strip_state = (None, 0)  # the strip's current stage and done count
         self.asks: list[SetupAsksDialog] = []  # Setup's message boxes shown during this run
+        self.preview_key = None  # what step 4's timeline preview was made from
         self.setWindowTitle("gitfurl")
+        self.setWindowIcon(app_icon())
         self._build()
         self.entered["build"] = self.refresh_games
         self.refresh_games()
@@ -356,9 +359,23 @@ class BookletWindow(QMainWindow):
         self.menu_actions = {}
         for key, text, seq, slot in (("choose", "Choose installer\u2026", "Ctrl+O",
                                       self.choose_from_menu),
+                                     ("new", "New prefix\u2026", "Ctrl+N", self.new_prefix),
+                                     ("size", "Text size", "", None),
                                      ("keys", "Keys", "F1", self.show_keys),
                                      ("about", "About gitfurl", "", self.show_about),
                                      ("quit", "Quit", "Ctrl+Q", self.close)):
+            if slot is None:  # Text size: the classic window's View menu radios
+                self.size_menu = self.menu.addMenu(text)
+                self.size_actions = {}
+                sizes = QActionGroup(self.size_menu)
+                for size, name in SIZES:
+                    act = self.size_menu.addAction(f"{name} text")
+                    act.setCheckable(True)
+                    sizes.addAction(act)
+                    act.triggered.connect(lambda _on=False, k=size: self.set_text_size(k))
+                    self.size_actions[size] = act
+                self.menu_actions[key] = self.size_menu.menuAction()
+                continue
             act = self.menu.addAction(text)
             if seq:
                 act.setShortcut(QKeySequence(seq))
@@ -366,6 +383,7 @@ class BookletWindow(QMainWindow):
                 self.addAction(act)  # the key works while the menu is closed
             act.triggered.connect(slot)
             self.menu_actions[key] = act
+        self.size_actions[viewprefs.load().text_size].setChecked(True)
         self.menu_btn.setMenu(self.menu)
         mb = QHBoxLayout()
         mb.setContentsMargins(S["lg"], 0, S["lg"], S["sm"])
@@ -412,6 +430,12 @@ class BookletWindow(QMainWindow):
         for seq, key in (("Ctrl+1", "build"), ("Ctrl+2", "library"), ("Ctrl+3", "history"),
                          ("Ctrl+4", "settings"), ("Ctrl+,", "settings")):
             QShortcut(QKeySequence(seq), self, activated=lambda k=key: self.show_page(k))
+        # the text size, as the classic window's keys: one step larger or smaller, or normal
+        for seq, fn in (("Ctrl+=", lambda: self.text_size_step(1)),
+                        ("Ctrl++", lambda: self.text_size_step(1)),
+                        ("Ctrl+-", lambda: self.text_size_step(-1)),
+                        ("Ctrl+0", lambda: self.set_text_size("normal"))):
+            QShortcut(QKeySequence(seq), self, activated=fn)
         self.show_page("build")
 
         # 1 Pick your installer: the needed box, beside the house
@@ -786,14 +810,36 @@ class BookletWindow(QMainWindow):
 
     def apply_settings(self, view, install) -> None:
         """After Settings' Save: the text size now, the detailed-log switch for new runs."""
-        if style.TEXT_SCALE != view.scale:
-            style.TEXT_SCALE = view.scale
-            app = QApplication.instance()
-            if app is not None:
-                app.setStyleSheet(stylesheet())
+        self._apply_text_size(view)
         if not self.busy():
             for key in ("detailed_log", "scan", "show_changes", "find_program"):
                 self.switches[key].setChecked(getattr(install, key))
+
+    def _apply_text_size(self, view) -> None:
+        """The saved text size, now: the stylesheet again, the menu's radio in step."""
+        if style.TEXT_SCALE != view.scale:
+            style.TEXT_SCALE = view.scale
+            apply_stylesheet()
+        self.size_actions[view.text_size].setChecked(True)
+
+    def set_text_size(self, size: str) -> None:
+        """The menu's Text size and Ctrl+= / Ctrl+- / Ctrl+0: applied now and saved in
+        view.json as Settings' Save does (other keys kept); Settings' radio follows."""
+        if size not in viewprefs.TEXT_SIZES:
+            return
+        view = replace(viewprefs.load(), text_size=size)
+        problem = viewprefs.save(view)
+        if problem:
+            self.notice("View settings", problem)
+            self._apply_text_size(viewprefs.load())  # the radio back to the saved size
+            return
+        self._apply_text_size(view)
+        self.settings.show_text_size(size)
+
+    def text_size_step(self, step: int) -> None:
+        order = list(viewprefs.TEXT_SIZES)
+        i = order.index(viewprefs.load().text_size) + step
+        self.set_text_size(order[max(0, min(len(order) - 1, i))])
 
     def closeEvent(self, event):  # noqa: N802 - Qt's name
         """While a run goes on: ask first (Cancel is the default; no keeps it running). Yes
@@ -1079,6 +1125,7 @@ class BookletWindow(QMainWindow):
         if self.run is None and self.last is None:
             self.set_house(model.house_for(page.stages))
             self._fill_strip(page.stages)
+            self._fill_preview(page)
         self.how.setText(page.how)
         self.how.setVisible(bool(page.how) and not self.narrow)
         self._fill_checks(page)
@@ -1105,6 +1152,35 @@ class BookletWindow(QMainWindow):
         self.choose.setEnabled(not busy)
         QTimer.singleShot(0, self._fit_also)  # once the boxes have their new widths
         self._fit_advanced()  # a row of Advanced may have been shown or hidden
+
+    def _fill_preview(self, page) -> None:
+        """Step 4 before a run: the rows the plan starts the timeline with and "Nothing has
+        run yet" (planview.timeline_preview, as the classic window), once the plan is ready,
+        behind one short row so the page still fits; otherwise (also on a narrow window,
+        where that row would not fit) step 4 stays hidden until a run starts."""
+        lines = None
+        if page.ready and page.det is not None and not self.narrow:
+            try:
+                if page.route == "native":
+                    xplan = page.native_plan.extract
+                    prefix, target = xplan.prefix, xplan.target
+                else:
+                    prefix, target = prefixes_root() / page.prefix, None
+                key = (page.installer, page.route, str(prefix), page.create, target,
+                       self.opts.setup_entries, page.summary)
+                if (key == self.preview_key and self.runview.previewing
+                        and not self.runview.isHidden()):
+                    return
+                lines = core.timeline_preview(page.det, page.choice, prefix, page.create,
+                                              target, self.opts.setup_entries).lines()
+            except Exception:  # noqa: BLE001 - the plan box shows the problem; nothing runs
+                lines = None
+        if lines is None:
+            self.preview_key = None
+            self.runview.hide()
+            return
+        self.preview_key = key
+        self.runview.preview(page.stages, lines)
 
     def _fill_options(self, page, busy: bool, scan_ok: bool, scan_reason: str, on_disc: bool):
         """The disc sub-step, the scan callout and the last step's options, from self.opts."""
@@ -1467,7 +1543,15 @@ class BookletWindow(QMainWindow):
                                 f"{short_home(path)}.", cancel="Close",
                                 tabs=[("Timeline", text), ("Run log", log)]))
 
-    # --- the menu: Keys, About, Choose installer ---------------------------------------------
+    # --- the menu: Keys, About, Choose installer, New prefix -------------------------------
+    def new_prefix(self) -> None:
+        """Ctrl+N (as the classic window's): the Library's New prefix, its name field ready.
+        Create now there shows the plan and asks first; nothing is created here."""
+        if self.busy():
+            return
+        self.show_page("library")
+        self.library.focus_new()
+
     def choose_from_menu(self) -> None:
         if self.busy():
             return
@@ -2009,10 +2093,25 @@ def make_qapplication(on_start_failure=None) -> QApplication:
     return app
 
 
+def apply_stylesheet() -> None:
+    """The stylesheet again (after the text size changed). Qt re-polishes every widget."""
+    app = QApplication.instance()
+    if app is not None:
+        app.setStyleSheet(stylesheet())
+
+
+def app_icon() -> QIcon:
+    """gitfurl's icon: the file the classic window and the desktop entry use."""
+    from gitfurl.desktop import PACKAGE_ICON
+
+    return QIcon(str(PACKAGE_ICON)) if PACKAGE_ICON.is_file() else QIcon()
+
+
 def application(on_start_failure=None) -> QApplication:
     app = make_qapplication(on_start_failure)
     app.setApplicationName("gitfurl")
     QGuiApplication.setDesktopFileName("gitfurl")
+    app.setWindowIcon(app_icon())
     load_fonts()
     size = app.font().pointSizeF()
     font = QFont("Open Sans")

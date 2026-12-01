@@ -289,11 +289,13 @@ class SwitchTests(unittest.TestCase):
 
     def test_a_refused_portable_folder_stops_every_window_start_with_a_dialog(self):
         """portable_stop runs before the window is chosen; a window start (no argument,
-        --classic or --qt) also shows the refusal as a dialog, the command line does not."""
+        --classic or --qt) also shows the refusal as a dialog, the command line does not.
+        Here Qt cannot load, so the dialog is Tk's (test_qt_parity_gaps has Qt's)."""
         for argv, dialog in (([], True), (["--classic"], True), (["--qt"], True),
                              (["cli", "doctor"], False)):
             with self.subTest(argv=argv):
                 with mock.patch("gitfurl.paths.refusal", return_value="portable mode: x"), \
+                        mock.patch("gitfurl.qt.load_problem", return_value="no PySide6"), \
                         mock.patch("tkinter.Tk"), \
                         mock.patch("tkinter.messagebox.showerror") as shown, \
                         mock.patch("gitfurl.qt.main") as qt, \

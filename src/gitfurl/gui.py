@@ -76,7 +76,7 @@ from gitfurl.planview import (  # noqa: F401 - the Tk window's names for them
     CreateRefused, delete_end_text, delete_refused_text, delete_result_text, library_rows,
     prefix_create_plan, PORTABLE_NOTE, PORTABLE_TITLE, portable_option_state,
     REPORT_NONE, describe_environment, environment_rows, support_report_view,
-    about_text, key_help_text,
+    about_text, key_help_text, timeline_preview as plan_preview,
 )
 from gitfurl.theme import FG, MUTED, RADIUS, SIDE, SPACE, TYPE  # noqa: F401
 
@@ -1657,16 +1657,13 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             path = prefixes_root() / validate_prefix_name(selected_prefix())
         except Exception:  # noqa: BLE001 - the checklist shows the problem; nothing runs
             return
-        preview = tlmod.Timeline()
         try:
             choice = with_dest(choice)
         except ValueError:  # a destination gitfurl refuses: the plan box says why
             pass
         target = choice.extract.target if choice is not None and choice.extract else None
-        tlmod.plan_entries(preview, det_, choice, path, path.is_dir(), create_var.get(), target,
-                           entries_var.get())
-        preview.add("note", "Nothing has run yet",
-                    "these rows start the run's timeline once you approve the plan")
+        preview = plan_preview(det_, choice, path, create_var.get(), target,
+                               entries_var.get())
         tl_state.update(tl=preview, preview=True, preview_key=key, version=-1)
         timeline_tick()
 

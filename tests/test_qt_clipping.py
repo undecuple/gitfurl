@@ -2,8 +2,8 @@
 button on the Build, Library, History and Settings pages is at least as wide as its text needs
 (sizeHint; minimumSizeHint for a label that wraps), at 1440x900, 1280x800 and the 900x800
 minimum. The Build page is checked with an Inno Setup installer that asks for tasks (step 2b
-shown) and with Advanced open. Offscreen; synthetic installers and prefixes, nothing is run.
-Skipped when PySide6 is not installed."""
+shown), with step 4's timeline preview open and with Advanced open. Offscreen; synthetic
+installers and prefixes, nothing is run. Skipped when PySide6 is not installed."""
 
 import os
 import unittest
@@ -81,6 +81,13 @@ class ClippingTests(QtBase):
         self.assertTrue(self.win.choices_box.isVisible())  # 2b: Setup's tasks
         self.assertTrue(self.win.after_box.isVisible())  # 3a
         self.check("build", "installer chosen")
+        self.win.resize(*SIZES[0])  # step 4's preview row (left out on a narrow window)
+        QTest.qWait(50)
+        self.assertTrue(self.win.runview.preview_bar.isVisible())
+        self.win.runview.toggle_preview()
+        self.assertTrue(self.win.runview.timeline.isVisible())
+        self.check("build", "timeline preview open")
+        self.win.runview.toggle_preview()
         self.win.toggle_advanced()
         self.assertTrue(self.win.advanced.isVisible())
         self.check("build", "Advanced open")

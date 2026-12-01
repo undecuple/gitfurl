@@ -164,6 +164,29 @@ def open_booklet(named: bool) -> int:
     return qt.main(on_start_failure=failed_to_start)
 
 
+def refusal_dialog(text: str) -> None:
+    """A refusal as a dialog: Qt's (a QMessageBox with no main window) when Qt can load and has
+    a display, else Tk's, else none (the line on stderr stays)."""
+    from gitfurl import qt
+
+    if qt.load_problem() is None and qt.start_problem(os.environ) is None:
+        try:
+            qt.show_error("gitfurl", text)
+            return
+        except Exception:  # noqa: BLE001 - the Tk dialog below, or the line on stderr
+            pass
+    try:
+        import tkinter
+        from tkinter import messagebox
+
+        tk_root = tkinter.Tk()
+        tk_root.withdraw()
+        messagebox.showerror("gitfurl", text, parent=tk_root)
+        tk_root.destroy()
+    except Exception:  # noqa: BLE001 - no display or no Tk: the message on stderr stays
+        pass
+
+
 def portable_stop(window: bool = False) -> int | None:
     """Portable mode (gitfurl.paths): when it is asked for but refused (a link, not a folder,
     another user's), say why and return 2, so nothing falls back to the home folder silently;
@@ -173,17 +196,8 @@ def portable_stop(window: bool = False) -> int | None:
     why = paths.refusal()
     if why is not None:
         print(f"gitfurl: {why}. Nothing was run.", file=sys.stderr)
-        if window:
-            try:  # also as a dialog, since a window start may have no terminal
-                import tkinter
-                from tkinter import messagebox
-
-                tk_root = tkinter.Tk()
-                tk_root.withdraw()
-                messagebox.showerror("gitfurl", f"{why}.\n\nNothing was run.", parent=tk_root)
-                tk_root.destroy()
-            except Exception:  # noqa: BLE001 - no display or no Tk: the message above stays
-                pass
+        if window:  # also as a dialog, since a window start may have no terminal
+            refusal_dialog(f"{why}.\n\nNothing was run.")
         return 2
     paths.warn_once()
     return None

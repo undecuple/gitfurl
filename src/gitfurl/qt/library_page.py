@@ -7,7 +7,16 @@ creates, starts or deletes anything."""
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLineEdit, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtWidgets import (
+    QApplication,
+    QFrame,
+    QHBoxLayout,
+    QLineEdit,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
 
 from gitfurl import planview as core
 from gitfurl import theme
@@ -25,11 +34,16 @@ NEW_LEAD = "A new, empty prefix in the games folder, made with the runtime chose
 
 
 class PrefixCard(QFrame):
-    """One prefix: its block, name, folder and state, and its actions."""
+    """One prefix: its block, name, folder and state, and its actions. It takes the keyboard
+    focus (Tab, a click, or Up and Down in the Library); `keys(card, key)` gets the keys it
+    is sent (Enter and Return open it) and says whether it used the key."""
 
-    def __init__(self, name: str, path, state: str, actions):
+    def __init__(self, name: str, path, state: str, actions, keys=None):
         super().__init__(objectName="section")
         self.name, self.state = name, state
+        self.keys = keys
+        self.setProperty("card", "prefix")
+        self.setFocusPolicy(Qt.StrongFocus)
         row = QHBoxLayout(self)
         row.setContentsMargins(S["md"], S["sm"], S["md"], S["sm"])
         row.setSpacing(S["md"])
@@ -49,6 +63,12 @@ class PrefixCard(QFrame):
             b.clicked.connect(lambda _c=False, f=slot, n=name: f(n))
             row.addWidget(b, 0, Qt.AlignVCenter)
             self.buttons[key] = b
+
+    def keyPressEvent(self, event):  # noqa: N802 - Qt's name
+        if self.keys is not None and self.keys(self, event.key()):
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
 
 class LibraryPage:
@@ -103,6 +123,8 @@ class LibraryPage:
         lay.addWidget(self.empty)
         lay.addStretch(1)
         self.cards: dict[str, PrefixCard] = {}
+        for key, delta in ((Qt.Key_Down, 1), (Qt.Key_Up, -1)):
+            QShortcut(QKeySequence(key), self.widget, activated=lambda d=delta: self.move(d))
 
     # --- the list --------------------------------------------------------------------------
     def reload(self) -> None:
@@ -123,7 +145,7 @@ class LibraryPage:
             if last is not None:
                 actions.append(("last", "Last run", lambda n, p=last: self.last_run_fn(n, p)))
             actions.append(("delete", "Delete…", self.delete_fn))
-            card = PrefixCard(name, path, state, actions)
+            card = PrefixCard(name, path, state, actions, self.card_key)
             self.cards_lay.addWidget(card)
             self.cards[name] = card
         self.empty.setVisible(not rows)
@@ -149,6 +171,42 @@ class LibraryPage:
         """Fill the name field (the Build page's prefix that does not exist yet)."""
         if not self.name.text().strip() and name:
             self.name.setText(name)
+
+    # --- the keyboard: Up and Down move between the cards, Enter opens one -----------------
+    def card_key(self, card: PrefixCard, key) -> bool:
+        if key in (Qt.Key_Return, Qt.Key_Enter):
+            self.open(card.name)
+            return True
+        return False
+
+    def move(self, delta: int) -> None:
+        """Up or Down while the Library is shown (as the classic window's): the next or the
+        previous card, kept at the ends; from outside the list, the first card."""
+        cards = list(self.cards.values())
+        if not cards:
+            return
+        focus = QApplication.focusWidget()
+        i = cards.index(focus) + delta if focus in cards else 0
+        card = cards[max(0, min(len(cards) - 1, i))]
+        card.setFocus(Qt.TabFocusReason)
+        self.widget.ensureWidgetVisible(card)  # the page is a scroll area (scroll_page)
+
+    def open(self, name: str) -> None:
+        """Enter on a card: Use in Build for a ready prefix; a name with no prefix yet goes
+        into New prefix for Create now (nothing is created before its approval)."""
+        card = self.cards.get(name)
+        if card is None or self.busy():
+            return
+        if "use" in card.buttons:
+            self.use_fn(name)
+        elif card.state == "not created yet":
+            self.name.setText(name)
+            self.name.setFocus(Qt.TabFocusReason)
+
+    def focus_new(self) -> None:
+        """Ctrl+N: the New prefix name, ready to type."""
+        self.name.setFocus(Qt.ShortcutFocusReason)
+        self.name.selectAll()
 
     # --- actions ---------------------------------------------------------------------------
     def create_clicked(self) -> None:
