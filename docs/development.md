@@ -59,6 +59,13 @@ When an archive you own is not recognised, this prints a short report about its 
 - It prints no paths, names, raw bytes, method text or CRC values. Still read the output before you share it.
 - A matching descriptor CRC says nothing about the blocks, the directory or the files. The normal reader still looks only in the last 4096 bytes and does not accept earlier descriptors.
 
+## CI
+`.github/workflows/ci.yml` runs on pushes to `main` and on pull requests. Actions are pinned by full commit SHA, Python tools by exact version (`pytest==8.3.5`, `ruff==0.11.13`, `PySide6==6.12.0`), Rust by toolchain version, and downloaded binaries by SHA-256.
+
+The `qt` job runs every `tests/test_qt_*.py` with PySide6 installed, on Python 3.11 and 3.12, with `QT_QPA_PLATFORM=offscreen`; no Qt test needs an X server. Those tests skip without PySide6, so the job imports PySide6 first and fails if pytest reports any skipped test. Locally: `nix develop .#qt -c env PYTHONPATH=src python -m pytest -q tests/test_qt_*.py`.
+
+Apt packages are not pinned to exact versions. The hosted Ubuntu images are updated often, and the Ubuntu archive keeps only the newest build of a package in its `-updates` and `-security` pockets, so a pinned version stops installing at the next security update. Instead each `apt-get install` names an explicit package list with `--no-install-recommends`, and the next line prints the installed versions (`dpkg-query -W`) into the job log. The `qt` job runs on `ubuntu-24.04` rather than `ubuntu-latest` because its package names (`libglib2.0-0t64`) belong to that release.
+
 ## Release build dry run
 `.github/workflows/release.yml` builds the single-file program. A pushed `v*` tag builds it and attaches it to a draft release; started by hand, it is a build-only dry run:
 

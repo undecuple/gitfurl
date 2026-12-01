@@ -29,8 +29,13 @@ jobs:
           bad="$(git ls-files | grep -Ei '\.(exe|msi|bin|iso|zip|7z|rar|tar|gz|pem|key|p12|pfx)$' || true)"
           big="$(git ls-files -z | xargs -0 -r du -b | awk '$1 > 1048576 {print $2}')"
           if [ -n "$bad$big" ]; then echo "not allowed in the repository:"; echo "$bad"; echo "$big"; exit 1; fi
+      # Apt packages are not pinned to versions (see docs/development.md, "CI"); the list is
+      # explicit, without recommends, and the installed versions are printed.
       - name: window test needs a virtual display and tkinter
-        run: sudo apt-get update && sudo apt-get install -y xvfb python3-tk shellcheck
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb python3-tk shellcheck
+          dpkg-query -W xvfb python3-tk shellcheck
       - name: install dev tools
         run: python -m pip install pytest==8.3.5 ruff==0.11.13
       - name: shellcheck
@@ -56,7 +61,10 @@ jobs:
           rustup toolchain install 1.99.1 --profile minimal --component clippy,rustfmt
           rustup default 1.99.1
       - name: window test needs a virtual display and tkinter
-        run: sudo apt-get update && sudo apt-get install -y xvfb python3-tk
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb python3-tk
+          dpkg-query -W xvfb python3-tk
       - name: install build and test tools
         run: python -m pip install maturin==1.15.0 pytest==8.3.5
       - name: cargo fmt, clippy and test
@@ -72,6 +80,42 @@ jobs:
         run: |
           PYTHONPATH=src python -c "from gitfurl import farc_codecs as f; assert f.cm_available()"
           PYTHONPATH=src python -m pytest -q
+
+  # The Qt window (gitfurl --qt, the `qt` extra): every tests/test_qt_*.py with PySide6
+  # installed. Those tests skip without PySide6, so the job first imports it and at the end
+  # fails if pytest skipped anything. They run offscreen; none needs an X server.
+  qt:
+    runs-on: ubuntu-24.04  # the apt package names below (libglib2.0-0t64) are this image's
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        python-version: ['3.11', '3.12']
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+      # What the PySide6 Essentials wheel's QtCore, QtGui, QtWidgets and offscreen platform
+      # plugin link against outside the wheel (readelf NEEDED), by package name.
+      - name: system libraries Qt loads offscreen
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libegl1 libgl1 libxkbcommon0 \
+            libfontconfig1 libfreetype6 libx11-6 libglib2.0-0t64
+          dpkg-query -W libegl1 libgl1 libxkbcommon0 libfontconfig1 libfreetype6 libx11-6 libglib2.0-0t64
+      - name: install PySide6 and pytest
+        run: python -m pip install PySide6==6.12.0 pytest==8.3.5
+      - name: PySide6 imports (without it the Qt tests would be skipped)
+        run: |
+          python -c "import PySide6, shiboken6; from PySide6 import QtCore, QtGui, QtSvg, QtTest, QtWidgets; print('PySide6', PySide6.__version__, 'Qt', QtCore.qVersion())"
+          python -c "from PySide6.QtWidgets import QApplication; app = QApplication([]); print('platform:', app.platformName()); assert app.platformName() == 'offscreen'"
+      - name: Qt tests
+        run: |
+          set -o pipefail
+          PYTHONPATH=src python -m pytest -q -rs tests/test_qt_*.py | tee pytest.txt
+          if grep -Eq '[0-9]+ skipped' pytest.txt; then echo "::error::Qt tests were skipped"; exit 1; fi
 
   artwork:
     runs-on: ubuntu-latest
