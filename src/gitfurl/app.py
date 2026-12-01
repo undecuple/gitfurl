@@ -54,6 +54,22 @@ def open_classic() -> int:
     return gui_main()
 
 
+def say_now(line: str) -> None:
+    """One line on stderr, written straight to its file descriptor (os.write), for the
+    paths that end in os.execve or os._exit: no Python buffer to lose. A stderr with no
+    descriptor (a test's StringIO) gets a plain print."""
+    sys.stdout.flush()
+    try:
+        sys.stderr.flush()
+        fd = sys.stderr.fileno()
+    except (AttributeError, OSError, ValueError):  # io.UnsupportedOperation is an OSError
+        print(line, file=sys.stderr)
+        return
+    data = (line + "\n").encode("utf-8", "replace")
+    while data:
+        data = data[os.write(fd, data):]
+
+
 def classic_argv() -> list[str]:
     """This program again, for the classic window: the release program itself, or this
     Python running the gitfurl package (never a PATH lookup, never argv[0]). -P keeps the
@@ -82,22 +98,18 @@ def restart_classic() -> None:
     fresh one that opens the classic window. GITFURL_UI=tk as well as --classic, so it can
     never come back here, and GITFURL_PORTABLE when portable mode is on (portable_env), so
     it keeps the same folder. Never returns."""
-    sys.stdout.flush()
-    sys.stderr.flush()
     argv = classic_argv()
     from gitfurl.paths import PortableRefused
 
     try:
         env = {**os.environ, "GITFURL_UI": TK, **portable_env()}
     except PortableRefused as exc:  # never restart into the home folder instead
-        print(f"gitfurl: {exc}. Nothing was run.", file=sys.stderr)
-        sys.stderr.flush()
+        say_now(f"gitfurl: {exc}. Nothing was run.")
         os._exit(2)
     try:
         os.execve(argv[0], argv, env)
     except OSError as exc:
-        print(f"gitfurl: could not start the classic window ({exc}).", file=sys.stderr)
-        sys.stderr.flush()
+        say_now(f"gitfurl: could not start the classic window ({exc}).")
     os._exit(1)
 
 
@@ -125,10 +137,9 @@ def open_booklet(named: bool) -> int:
         here: the classic window starts in a fresh process (restart_classic)."""
         why = f"start ({one_line(message)})"
         if named:
-            print(f"gitfurl: the booklet window could not {why}.", file=sys.stderr)
-            sys.stderr.flush()
+            say_now(f"gitfurl: the booklet window could not {why}.")
             os._exit(2)
-        print(FALLBACK.format(why=why), file=sys.stderr)
+        say_now(FALLBACK.format(why=why))
         restart_classic()
 
     return qt.main(on_start_failure=failed_to_start)

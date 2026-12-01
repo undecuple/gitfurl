@@ -330,6 +330,18 @@ class SwitchTests(unittest.TestCase):
             self.assertEqual(done.stdout, "planted\n")  # the check above can fail
             self.assertTrue(marker.exists())
 
+    def test_the_line_before_a_restart_is_written_to_the_descriptor(self):
+        """say_now writes to stderr's file descriptor with os.write (nothing left in a Python
+        buffer when execve or _exit follows), after what Python had buffered there."""
+        with tempfile.TemporaryFile("w+", encoding="utf-8") as f:
+            f.write("earlier\n")  # still in the file object's buffer
+            with mock.patch.object(sys, "stderr", f), \
+                    mock.patch("os.write", wraps=os.write) as write:
+                app.say_now("gitfurl: one line")
+            self.assertEqual(write.call_args.args[0], f.fileno())
+            f.seek(0)
+            self.assertEqual(f.read(), "earlier\ngitfurl: one line\n")
+
     def test_the_restart_happens_at_most_once(self):
         """The restarted process (its arguments and environment as execve got them) opens
         the classic window and never touches Qt, so it cannot restart again; even with the
@@ -390,10 +402,10 @@ class SwitchTests(unittest.TestCase):
     @unittest.skipUnless(sys.platform.startswith("linux"), "reads /proc")
     def test_a_real_qt_start_failure_opens_the_real_classic_window(self):
         """Qt and Tk themselves, in a child process on a virtual display: an unknown platform
-        plugin is a fatal Qt message while the application is made. One fallback line, the
-        process restarts as `python -m gitfurl --classic` and that Tk window is still up 3 s
-        later; Qt does
-        not abort (status 134). The child is stopped through its own process group."""
+        plugin is a fatal Qt message while the application is made. One fallback line (stdout
+        and stderr read together), the process restarts as `python -P -m gitfurl --classic`
+        and that Tk window is still up 3 s later; Qt does not abort (status 134). The child
+        is stopped through its own process group."""
         with tempfile.TemporaryDirectory() as tmp:
             env = {k: v for k, v in os.environ.items()
                    if k not in ("GITFURL_UI", "DISPLAY", "WAYLAND_DISPLAY", "QT_QPA_PLATFORM")}
@@ -403,7 +415,9 @@ class SwitchTests(unittest.TestCase):
                        PYTHONPATH=os.pathsep.join(p for p in sys.path if p))
             proc = subprocess.Popen(
                 ["xvfb-run", "-a", sys.executable, "-m", "gitfurl"], env=env,
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                # Ubuntu's xvfb-run (24.04) sends the program's stderr to its stdout
+                # ("$@" 2>&1), other builds leave it on stderr: read both as one stream
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                 start_new_session=True)
             classic = [sys.executable, "-P", "-m", "gitfurl", "--classic"]
             try:
@@ -419,12 +433,12 @@ class SwitchTests(unittest.TestCase):
             finally:
                 if proc.poll() is None:
                     os.killpg(proc.pid, signal.SIGTERM)
-                out, err = proc.communicate(timeout=30)
-        self.assertTrue(alive, f"exited with {proc.returncode}: {err}")
+                output, _ = proc.communicate(timeout=30)
+        self.assertTrue(alive, f"exited with {proc.returncode}: {output}")
         self.assertNotIn(proc.returncode, (134, -signal.SIGABRT))
         self.assertIn(classic, commands, commands)
-        fallback = [line for line in err.splitlines() if line.startswith("gitfurl: ")]
-        self.assertEqual(len(fallback), 1, err)
+        fallback = [line for line in output.splitlines() if line.startswith("gitfurl: ")]
+        self.assertEqual(len(fallback), 1, output)
         self.assertTrue(fallback[0].startswith("gitfurl: the booklet window could not start ("))
         self.assertTrue(fallback[0].endswith("); opening the classic window."))
 
