@@ -2,7 +2,7 @@
 name = "gitfurl-codecs"
 version = "0.1.0"
 edition = "2021"
-description = "gitfurl's native decoders (the cm, rolz, tor and grzip stages) and a CRC-32 with any polynomial, as a Python extension module"
+description = "gitfurl's native decoders (the cm, rolz, tor and grzip stages), a CRC-32 with any polynomial and LZ4 1.8.3 (vendored C, for the precomp stage), as a Python extension module"
 license = "GPL-3.0-or-later"
 publish = false
 
@@ -14,6 +14,10 @@ crate-type = ["cdylib", "rlib"]
 # The Python module; maturin turns it on. `cargo test` and `cargo clippy` without it need no
 # Python.
 python = ["dep:pyo3"]
+
+[build-dependencies]
+# Compiles the vendored LZ4 1.8.3 C sources (vendor/lz4-1.8.3) into the module.
+cc = "1"
 
 [dependencies]
 pyo3 = { version = "0.30", optional = true, features = ["abi3-py311"] }

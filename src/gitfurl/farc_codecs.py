@@ -1,7 +1,13 @@
 """Streaming decoders for FreeArc method chains: storing, lzma, exe, x86, delta, rep, 4x4 (with
 lzma or tor inside), srep, rolz (gitfurl's optional native module when it is built, else the
-pure-Python farc_rolz.py), and the cm, tor and grzip stages (only in the native module,
-gitfurl._codecs).
+pure-Python farc_rolz.py), and the cm, tor, grzip and precomp stages (only with the native
+module, gitfurl._codecs).
+
+The precomp stage is the one place where gitfurl compresses: it rebuilds compressed pieces
+inside the files, which the stream stores decompressed, with the open LZ4 library (1.8.3) in
+the native module, exactly as the stream's own data describes each piece (gitfurl.xtool,
+docs/xtool-design.md), and only to give back the bytes that were there. Nothing else is
+compressed.
 
 A chain is decoded right to left: the last method in the archive's string reads the block's
 stored bytes, and the first method's output is the block's file data. Each stage here is a
@@ -19,7 +25,7 @@ once per piece of output, never per byte; the readers of the archive count what 
 (`taken`). Nothing is locked: another thread only reads these numbers.
 
 Written from the clean-room specifications of these methods (behaviour only); no FreeArc
-code is used.
+code is used. The precomp stage's format comes from an openly licensed source (see xtool.py).
 """
 
 from __future__ import annotations
@@ -32,10 +38,12 @@ import re
 import sys
 import time
 from array import array
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from itertools import accumulate
 
-from gitfurl import farc, farc_rolz
+from gitfurl import farc, farc_rolz, xtool
 
 try:  # the optional native decoder module (native/gitfurl-codecs): the cm stage needs it, the
     # rolz stage uses it when it is there (farc_rolz.py is the fallback and the reference)
@@ -56,6 +64,11 @@ STOP_EVERY = 4096  # steps without output between two Stop checks inside a stage
 I31 = 1 << 31
 X4_STORED = 0xFFFFFFFF  # a 4x4 piece header's size field for a piece kept as it is
 SREP_MEMORY_CAP = 1 << 30  # srep's history, pending matches and buffered input, together
+# srep whose output feeds the precomp stage: that output (the precomp stream) is larger than
+# the files and its size is not known before it is decoded, and its pending matches can need
+# several GiB (about 3.6 GiB on a real block of 10 GB of files). Its cap is the size of the
+# block's files, at least SREP_MEMORY_CAP and at most this; the plan's memory line counts it.
+SREP_PRECOMP_CAP = 16 << 30
 SREP_MIN_BUDGET = 16 << 20  # ... at least this much, however small the block
 SREP_PENDING_COST = 192  # bytes counted for each pending srep match besides its data
 SREP_RECORD_COST = 72  # bytes counted for each match record of one srep block
@@ -72,6 +85,18 @@ NATIVE_MISSING = ("the {} stage needs gitfurl's native decoder module (a build w
                   "which is not installed")
 # tor keeps its window plus this much of finished output before dropping the oldest bytes
 TOR_SLACK_MIN = 1 << 20
+# The precomp stage (PrecompStage): one record's payload is held while its pieces are
+# rebuilt; pieces are rebuilt on up to PRECOMP_THREADS threads with at most PRECOMP_WINDOW
+# bytes of payload copies and rebuilt output in flight; restored pieces that are repeated
+# later are kept until their last copy.
+PRECOMP_THREADS = max(1, min(8, os.cpu_count() or 1))
+PRECOMP_RECORD_CAP = 512 << 20  # payload bytes of one record (the writer's default bound)
+PRECOMP_PIECE_CAP = 64 << 20  # bytes of one piece, payload or output
+PRECOMP_WINDOW = 256 << 20  # payload copies and rebuilt output in flight
+PRECOMP_DUP_CAP = 256 << 20  # restored pieces kept for later copies
+PRECOMP_THREAD_MEMORY = 1 << 20  # LZ4 state and stack per thread (LZ4HC's is about 256 KiB)
+PRECOMP_MISSING = ("the precomp stage needs gitfurl's native decoder module (a build with its "
+                   "LZ4 library), which is not installed")
 # grzip: one block (at most 8 MiB - 512 decoded) with its payload, its transform's work space
 # (four 32-bit words and a few bytes per byte) and the largest LZP hash table allowed
 GRZIP_BLOCK = 8 * 1024 * 1024 - 512
@@ -131,6 +156,7 @@ def stage_plan(method: farc.Method, out_size: int) -> list[StagePlan]:
     """
     out: list[StagePlan] = []
     limit: int | None = out_size  # None once a stage to the left changes sizes
+    precomp = False  # a precomp stage is to the left
     for st in method.stages:
         if st.name == "lzma":
             d = st.lzma["dict_size"]
@@ -173,8 +199,12 @@ def stage_plan(method: farc.Method, out_size: int) -> list[StagePlan]:
             enc = x86_input_cap(st.size)
             out.append(StagePlan(st, b, b + enc + enc // 2 + X86_SLACK, limit))
         elif st.name == "srep":
-            budget = srep_budget(limit)
+            budget = srep_precomp_budget(out_size) if precomp and limit is None \
+                else srep_budget(limit)
             out.append(StagePlan(st, budget, budget + srep_block_memory(st.size), limit))
+        elif st.name == "precomp":  # budget: rebuild threads
+            out.append(StagePlan(st, PRECOMP_THREADS, precomp_memory(PRECOMP_THREADS), limit))
+            precomp = True
         elif st.name == "cm":  # budget: jobs decoded at once
             out.append(StagePlan(st, CM_THREADS, CM_THREADS * CM_JOB_MEMORY, limit))
         elif st.name == "rolz":
@@ -214,6 +244,19 @@ def srep_budget(limit: int | None) -> int:
     if limit is None:
         return SREP_MEMORY_CAP
     return min(SREP_MEMORY_CAP, max(SREP_MIN_BUDGET, 2 * limit))
+
+
+def srep_precomp_budget(out_size: int) -> int:
+    """srep's budget when its output feeds the precomp stage (see SREP_PRECOMP_CAP): the size
+    of the block's files, at least SREP_MEMORY_CAP and at most SREP_PRECOMP_CAP."""
+    return min(SREP_PRECOMP_CAP, max(SREP_MEMORY_CAP, out_size))
+
+
+def precomp_memory(threads: int) -> int:
+    """Bytes the precomp stage may hold: one record's payload, the pieces in flight, the
+    pieces kept for later copies, and each thread's LZ4 state."""
+    return (PRECOMP_RECORD_CAP + PRECOMP_WINDOW + PRECOMP_DUP_CAP
+            + threads * PRECOMP_THREAD_MEMORY)
 
 
 def _srep_list_cap(block_cap: int) -> int:
@@ -2108,6 +2151,8 @@ def native_missing(method: farc.Method) -> str | None:
             return NATIVE_MISSING.format("tor")
         if st.name == "grzip" and not grzip_native():
             return NATIVE_MISSING.format("grzip")
+        if st.name == "precomp" and not xtool.lz4_available():
+            return PRECOMP_MISSING
     return None
 
 
@@ -2186,6 +2231,223 @@ class GrzipStage(_Stage):
         return out
 
 
+# --- the precomp stage ----------------------------------------------------------------------
+
+# gitfurl's refusal for each codec group of the 0.7.9 layout that is not lz4 (never the
+# archive's text; see docs/xtool-design.md)
+_PRECOMP_PLUGIN = "a precomp piece made by a plugin gitfurl does not have"
+_PRECOMP_GROUPS = {"config": _PRECOMP_PLUGIN, "plugin": _PRECOMP_PLUGIN,
+                   "program": _PRECOMP_PLUGIN, "crypto": "an encrypted precomp piece",
+                   "closed": "a precomp piece of a closed codec"}
+_PRECOMP_OTHER = "a precomp piece of a codec gitfurl does not handle"
+
+
+class PrecompStage(_Stage):
+    """The precomp stage (gitfurl.xtool; docs/xtool-design.md): a stream of records, each with
+    piece headers, the pieces' payloads, and the plain data between them. Each piece is a
+    compressed part of the files, stored decompressed; it is rebuilt here by compressing its
+    payload again with LZ4 1.8.3 exactly as its option word says, and must come out at
+    exactly its recorded size. The output is the plain data and the rebuilt pieces, in order;
+    a duplicate gives the restored bytes of the earlier piece it names again.
+
+    Only the 0.7.9 layout is read, and only lz4 and lz4hc pieces of one block: a piece of any
+    other group (plugins, encryption, a closed codec, other codecs), an extended, nested,
+    patched, split or framed piece, a stream compressed again inside or with its own srep
+    pass, and a stream that does not read exactly to its end are refused with gitfurl's own
+    words (never the stream's text). With a `limit` (the block's files), output past it and
+    an end before it are refused.
+
+    Memory: one record's payload (PRECOMP_RECORD_CAP), the pieces in flight on up to
+    `threads` threads (PRECOMP_WINDOW), and restored pieces kept for later copies
+    (PRECOMP_DUP_CAP). The plain data between pieces is passed on a chunk at a time, never
+    held. Stop is checked before each piece of output (in read) and before each record."""
+
+    def __init__(self, src, threads: int, chunk: int, limit: int | None = None, stop=None):
+        super().__init__(stop)
+        if not xtool.lz4_available():
+            raise StartError(PRECOMP_MISSING)
+        self.inp = _Input(src, chunk)
+        self.reader = xtool.Reader(self.inp.some, "0.7.9")
+        self.lz4 = self.reader.layout.groups.index("lz4")
+        self.threads, self.chunk, self.limit = max(1, threads), chunk, limit
+        self.pool: ThreadPoolExecutor | None = None
+        self.phase = "start"  # start, record, before (a gap or the tail is next), piece
+        self.left = 0  # plain bytes still to pass on
+        self.queue: deque = deque()  # this record's pieces still to give: [piece, index, opt, job]
+        self.todo: deque = deque()  # pieces not yet given to a thread: (item, payload offset)
+        self.payload = b""
+        self.inflight = 0  # bytes counted for the pieces given to threads and not yet out
+        self.index = 0  # the next piece's index in the stream
+        self.wanted: dict[int, int] = {}  # listed piece index -> copies not yet read
+        self.listed: set[int] = set()  # listed pieces read so far (a duplicate may name them)
+        self.copies: dict[int, int] = {}  # listed piece index -> copies not yet given out
+        self.saved: dict[int, bytes] = {}  # listed piece index -> its restored bytes
+        # counters for gitfurl.activity
+        self.records = self.pieces_done = 0
+        self.kept = 0  # restored bytes kept for later copies
+
+    # -- helpers ---------------------------------------------------------------------------
+
+    def _fail(self, text: str):
+        self.done = True
+        self.close()
+        raise CodecError(f"precomp stage: {text}")
+
+    def close(self) -> None:
+        """Let the threads go and drop what is held (also after an error)."""
+        if self.pool is not None:
+            self.pool.shutdown(wait=False, cancel_futures=True)
+            self.pool = None
+        self.queue.clear()
+        self.todo.clear()
+        self.payload = b""
+        self.saved.clear()
+
+    def _start(self) -> None:
+        h = self.reader.read_header()
+        if h.dd_memory is not None and h.dd_memory > PRECOMP_DUP_CAP:
+            self._fail("a precomp stream that keeps more repeated pieces than gitfurl allows")
+        self.wanted = dict(h.duplicates)
+        self.copies = dict(h.duplicates)
+        self.pool = ThreadPoolExecutor(self.threads, thread_name_prefix="gitfurl-precomp")
+
+    def _check(self, p: xtool.Piece) -> xtool.Lz4Option | None:
+        """The piece's lz4 settings (None for a duplicate), or a refusal."""
+        if p.kind == xtool.KIND_DUPLICATED:
+            if p.option not in self.listed or self.wanted.get(p.option, 0) <= 0:
+                self._fail("a precomp duplicate of an unknown piece")
+            self.wanted[p.option] -= 1
+            return None
+        if p.kind == xtool.KIND_EXTENDED:
+            self._fail("a precomp piece with extra data, which gitfurl does not rebuild")
+        if p.kind == xtool.KIND_NESTED:
+            self._fail("precomp pieces nested inside other pieces")
+        if p.codec != self.lz4:
+            group = self.reader.layout.groups[p.codec]
+            self._fail(_PRECOMP_GROUPS.get(group, _PRECOMP_OTHER))
+        if max(p.old_size, p.new_size) > PRECOMP_PIECE_CAP:
+            self._fail("a precomp piece larger than gitfurl rebuilds")
+        opt = xtool.lz4_option(p.option, self.reader.layout.lz4_bits)
+        if opt.patched:
+            self._fail("a patched precomp piece")
+        if opt.variant == "lz4f":
+            self._fail("a precomp piece in a framed form gitfurl does not rebuild")
+        if opt.block:
+            self._fail("a precomp piece split into blocks, which gitfurl does not rebuild")
+        return opt
+
+    @staticmethod
+    def _cost(p: xtool.Piece) -> int:
+        """Bytes one piece takes while it is rebuilt: its payload copy, LZ4's output buffer
+        (a little more than the payload) and the rebuilt bytes."""
+        return 3 * p.new_size + p.old_size + 1024
+
+    # -- records ---------------------------------------------------------------------------
+
+    def _record(self) -> bool:
+        """Read the next record's headers and payload, and start its pieces. False at the
+        end of the stream (checked to be exact)."""
+        self.stop()
+        head = self.reader.record_head()
+        if head is None:
+            if not self.inp.at_end():
+                self._fail("a precomp stream gitfurl does not know (data after its end)")
+            if self.limit is not None and self.made != self.limit:
+                self._fail("a precomp stream whose output does not match the size of the "
+                           "block's files")
+            return False
+        pieces, size, _added = head
+        if size > PRECOMP_RECORD_CAP:
+            self._fail("a precomp record larger than gitfurl reads")
+        at = 0
+        for p in pieces:
+            opt = self._check(p)
+            item = [p, self.index, opt, None]
+            self.queue.append(item)
+            if p.kind != xtool.KIND_DUPLICATED:
+                self.todo.append((item, at))
+                at += p.new_size
+                if self.index in self.wanted:
+                    self.listed.add(self.index)
+            self.index += 1
+        self.payload = self.reader.inp.exact(size)
+        self.records += 1
+        self._submit()
+        return True
+
+    def _submit(self) -> None:
+        """Give pieces to the threads, in order, while the window allows (at least one)."""
+        while self.todo:
+            item, at = self.todo[0]
+            p = item[0]
+            cost = self._cost(p)
+            if self.inflight and self.inflight + cost > PRECOMP_WINDOW:
+                return
+            self.todo.popleft()
+            item[3] = self.pool.submit(xtool.lz4_rebuild, self.payload[at:at + p.new_size],
+                                       item[2])
+            self.inflight += cost
+        self.payload = b""  # every piece of the record has its own copy
+
+    def _piece(self, item) -> bytes:
+        p, index, _opt, job = item
+        if p.kind == xtool.KIND_DUPLICATED:
+            out = self.saved[p.option]
+            self.copies[p.option] -= 1
+            if not self.copies[p.option]:  # its last copy: no longer kept
+                del self.saved[p.option]
+                self.kept -= len(out)
+        else:
+            out = job.result()  # an XtoolError from the thread comes back here
+            item[3] = None
+            self.inflight -= self._cost(p)
+            self._submit()
+            if len(out) != p.old_size:
+                self._fail("a precomp piece that does not rebuild to its size")
+            if index in self.listed:
+                self.saved[index] = out
+                self.kept += len(out)
+                if self.kept > PRECOMP_DUP_CAP:
+                    self._fail("a precomp stream that keeps more repeated pieces than gitfurl "
+                               "allows")
+        self.pieces_done += 1
+        return out
+
+    def _emit(self, data: bytes) -> bytes:
+        if self.limit is not None and self.made + len(data) > self.limit:
+            self._fail("a precomp stream that gives more data than the block's files hold")
+        return data
+
+    def _next(self) -> bytes:
+        try:
+            if self.phase == "start":
+                self._start()
+                self.phase = "record"
+            while True:
+                if self.left:  # a gap or the tail, passed on a chunk at a time
+                    n = min(self.left, self.chunk)
+                    self.left -= n
+                    return self._emit(self.reader.inp.exact(n))
+                if self.phase == "record":
+                    if not self._record():
+                        self.done = True
+                        self.close()
+                        return b""
+                    self.phase = "before"
+                elif self.phase == "before":  # the plain bytes before the next piece
+                    self.left = self.reader.inp.u32()
+                    self.phase = "piece" if self.queue else "record"
+                else:  # piece
+                    self.phase = "before"
+                    out = self._piece(self.queue.popleft())
+                    if out:
+                        return self._emit(out)
+        except xtool.XtoolError as exc:
+            self._fail(str(exc))
+        except MemoryError:
+            self._fail("not enough memory")
+
+
 def open_chain(method: farc.Method, fd: int, offset: int, compsize: int, out_size: int,
                chunk: int, stop, parts: list | None = None):
     """The leftmost stage of the block's chain (read(n) gives the file data). Every decoder is
@@ -2227,6 +2489,8 @@ def open_chain(method: farc.Method, fd: int, offset: int, compsize: int, out_siz
             if not isinstance(reader, Source):
                 raise StartError("rolz can only read the stored data (the last method)")
             reader = RolzStage(fd, offset, compsize, p.budget, chunk, p.limit, stop)
+        elif name == "precomp":
+            reader = PrecompStage(reader, p.budget, chunk, p.limit, stop)
         # storing: output equals input, nothing to add
         if parts is not None and name != "storing":
             parts.append((name, reader))

@@ -102,7 +102,7 @@ KEEP_QUOTED = (re.compile(r"(?:My )?Inno Setup(?: Extensions)? Setup Data \(\d+(
                # Inno Setup's own success line, which gitfurl quotes in its run result
                re.compile(r"Installation process succeeded\."))
 STAGES = ("storing", "lzma", "exe", "x86", "delta", "rep", "4x4", "srep", "cm", "rolz", "tor",
-          "grzip")
+          "grzip", "precomp")
 TOOLS = ("wine", "wine64", "umu-run", "bwrap", "systemd-run", "wineserver", "wineboot", "env",
          "clamscan")
 ENV_KEEP_VALUE = frozenset(["WINEDLLOVERRIDES", "WINEDEBUG", "GAMEID", "TMPDIR"])

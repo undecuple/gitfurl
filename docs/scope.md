@@ -33,9 +33,10 @@ Setup is then not run at all. Wine only creates the prefix, if asked. Gitfurl un
 **What the plan preview reads.** Installer headers, the first 4 bytes of a few large files beside the installer, and, for a FreeArc archive, its own index (the list of files). All of it read-only.
 
 ## Decoders
-- Native extraction covers FreeArc data that uses `storing`, `lzma`, `exe`, `x86`, `delta`, `rep`, `4x4` (with `lzma` or `tor` inside), `srep`, `rolz`, `tor` or `grzip`, alone or chained.
-- `cm`, `tor` and `grzip` need the optional native module. The Linux x86-64 release has bundled it since v1.5.0 and uses it for `cm` and `rolz`.
-- The decoders are gitfurl's own (Python's `lzma` for lzma). They were written from behaviour-only specifications: the people who wrote the decoders did not read the original sources. No extraction program is run, and gitfurl never compresses anything.
+- Native extraction covers FreeArc data that uses `storing`, `lzma`, `exe`, `x86`, `delta`, `rep`, `4x4` (with `lzma` or `tor` inside), `srep`, `rolz`, `tor` or `grzip`, alone or chained, and `precomp` as the first method of a chain.
+- `cm`, `tor`, `grzip` and `precomp` need the optional native module. The Linux x86-64 release has bundled it since v1.5.0 and uses it for `cm` and `rolz`.
+- The decoders are gitfurl's own (Python's `lzma` for lzma). Most were written from behaviour-only specifications: the people who wrote those decoders did not read the original sources. The precomp stage's reader was written from an openly licensed source (option 1 below). No extraction program is run, and no plugin or library from an installer is ever loaded.
+- **Exact recompression, for one purpose only.** Some archives store compressed pieces of their files decompressed, together with how each piece was compressed (a precompressed stream). To give back the original files, gitfurl may compress such a piece again, and only then: only to rebuild a precompressed stream that the archive's own data describes, piece by piece, as that data says; only with open codecs (today LZ4 1.8.3, BSD licence, in the native module); never with a closed codec. Each rebuilt piece must come out at exactly its recorded size, and every file is checked as every extracted file is. Nothing else is ever compressed.
 - Encrypted archives and all other methods are refused. A method without a usable source (below) stays "a method gitfurl does not handle", and the route is Wine/Proton.
 
 **Where a decoder may come from**, in this order:
