@@ -31,7 +31,11 @@ is reported in the result. Each file's CRC-32 is checked; a file that does not m
 again and named in the result (as extract-inno does with its checksums), unless the run was
 explicitly asked to keep such files (--keep-bad-file-crc, per run): then it is kept and listed
 with its stored and computed CRC-32. Sizes, the decoders' own checks and "nothing is
-overwritten" apply either way.
+overwritten" apply either way. With --verify-md5-list (per run, Inno Setup installers only),
+the setup's own MD5 list (inno.read_md5_list, read in memory at plan time) checks each file it
+names instead of the CRC-32, by its path below the destination (letter case and slashes
+ignored), with the same policy for a mismatch; a file it does not name is checked by its
+CRC-32 as usual. MD5s are computed with hashlib while writing; nothing else is read.
 File times are set through the open file. Nothing from an archive is run or passed to a
 program. Stop (a cancel flag, or Ctrl-C) ends the extraction between chunks; files already
 written stay, and nothing else is deleted (only files removed for a CRC-32 mismatch). At most _Tree.CACHE folders are held open at a time.
@@ -40,6 +44,7 @@ written stay, and nothing else is deleted (only files removed for a CRC-32 misma
 from __future__ import annotations
 
 import errno
+import hashlib
 import os
 import re
 import stat
@@ -76,6 +81,11 @@ KEEP_BAD_CRC_SUGGESTION = (
     "CRC-32 does not match (gitfurl cannot tell a damaged file from an archive with wrong "
     "checksums; the destination must not exist yet, so delete it or use another prefix).")
 SHOWN_KEPT = 5  # files kept with a CRC-32 mismatch named in the end text (the log has all)
+MD5_NOT_INNO = ("--verify-md5-list: the installer is not an Inno Setup installer gitfurl reads, "
+                "so it has no MD5 list of its own")
+MD5_NONE = ("--verify-md5-list: the setup ships no MD5 list (a file of its own whose name ends "
+            "in .md5)")
+MD5_NAMES_NONE = "--verify-md5-list: the setup's MD5 list names none of the files this run writes"
 PRECOMP_NOTE = (
     "precomp: compressed pieces inside the files are rebuilt with the open LZ4 library "
     "(version 1.8.3, in gitfurl's native decoder module) exactly as the archive's own data "
@@ -295,6 +305,8 @@ class ExtractPlan:
     left_out: tuple[LeftOut, ...] = ()
     selection: str = ""
     selection_notes: tuple[str, ...] = ()
+    # the setup's own MD5 list (an inno.Md5List), used with --verify-md5-list
+    md5_list: object | None = None
 
     @property
     def win_parts(self) -> tuple[str, ...]:
@@ -408,6 +420,20 @@ class ExtractPlan:
                 blocks += -(-entry.size // block)
         return blocks * block
 
+    def md5_line(self) -> str:
+        """The plan's line for --verify-md5-list (empty without it)."""
+        if self.md5_list is None:
+            return ""
+        n = self.md5_list.lines
+        dropped = (" (its paths all start with one folder above the install folder, which "
+                   "is left out)" if self.md5_list.folder_dropped else "")
+        return (f"the setup's own file list ({n:,} MD5 hash{'es' if n != 1 else ''}) will be "
+                f"used to check the files (--verify-md5-list){dropped}: a file it names must "
+                "match its "
+                "MD5 instead of its CRC-32 (one that does not is "
+                + ("KEPT and listed" if self.keep_bad_file_crc else "removed again and listed")
+                + "); a file it does not name is checked by its CRC-32")
+
     def describe(self) -> list[str]:
         lines = [
             ("NATIVE EXTRACTION (FreeArc: storing, lzma, exe, x86, delta, rep, 4x4, srep, "
@@ -446,6 +472,8 @@ class ExtractPlan:
         else:
             lines.append("  each file's CRC-32 is checked; a file that does not match is "
                          "removed again and listed")
+        if self.md5_list is not None:
+            lines.append(f"  {self.md5_line()}")
         lines.extend(f"  warning: {warning}" for warning in self.warnings)
         lines.extend(f"  note: {n}" for n in self.notes)
         return lines
@@ -519,10 +547,11 @@ def plan_extract(installer: Path, prefix_name: str,
                  env: dict[str, str] | None = None, *,
                  accept_bad_index_crc: bool = False,
                  keep_bad_file_crc: bool = False,
-                 dest: str | None = None) -> ExtractPlan:
+                 dest: str | None = None, verify_md5_list: bool = False) -> ExtractPlan:
     """Read every archive's index and check every name. Writes nothing. Raises ExtractRefused,
     or DestinationRefused for a `dest` (a Windows path on drive C:, default
-    C:\\Games\\<prefix>) that parse_destination refuses."""
+    C:\\Games\\<prefix>) that parse_destination refuses. With verify_md5_list, the
+    installer's own MD5 list is read too (in memory; refused when there is none)."""
     validate_prefix_name(prefix_name)
     if dest is not None:
         parse_destination(dest)  # before any archive is read
@@ -609,10 +638,75 @@ def plan_extract(installer: Path, prefix_name: str,
         notes.append(merged)
     memory, budget_notes = _budget(archives)
     notes.extend(budget_notes)
+    md5 = None
+    if verify_md5_list:
+        md5 = _aligned(read_md5_list(installer), archives, folders)
+    elif any(ap.archive.warnings for ap in archives) and md5_list_offered(installer):
+        notes.append("the setup ships its own MD5 list; --verify-md5-list checks each file it "
+                     "names against it instead of the archive's CRC-32 (this run does not)")
     plan = ExtractPlan(installer, prefix_name, prefix,
                        prefix / "drive_c" / DEFAULT_PARENT / prefix_name, archives, total,
-                       count, memory, notes, folders, accept_bad_index_crc, keep_bad_file_crc)
+                       count, memory, notes, folders, accept_bad_index_crc, keep_bad_file_crc,
+                       md5_list=md5)
     return plan.with_destination(dest)
+
+
+def read_md5_list(installer: Path):
+    """The installer's own MD5 list (an inno.Md5List), read in memory. Raises ExtractRefused
+    when the installer is not an Inno Setup installer gitfurl reads, ships no list, or the
+    list cannot be read."""
+    from gitfurl import inno
+
+    try:
+        setup = inno.read_setup(installer)
+    except inno.InnoError as exc:
+        raise ExtractRefused(MD5_NOT_INNO) from exc
+    try:
+        got = inno.read_md5_list(installer, setup)
+    except inno.InnoError as exc:
+        raise ExtractRefused(f"--verify-md5-list: the setup's MD5 list could not be read "
+                             f"({clean(str(exc), 200)})") from exc
+    if got is None:
+        raise ExtractRefused(MD5_NONE)
+    return got
+
+
+def _aligned(md5, archives: list[ArchivePlan], folders: list[tuple[int, str]]):
+    """The list as it lines up with the planned files: as it is, or without the one first
+    folder all of its paths share (a list written from the folder above the install
+    folder), whichever names more of the planned files (as it is when both name as many).
+    Raises ExtractRefused when the chosen list names none of them: "0 of 0 files match"
+    would read as a check that did not happen."""
+    from gitfurl.inno import md5_key
+
+    def parts(folder: int) -> list[str]:
+        out: list[str] = []
+        while folder > 0:
+            folder, name = folders[folder]
+            out.append(name)
+        return out[::-1]
+
+    planned = [md5_key("/".join([*parts(f), n])) for ap in archives for f, n, _e in ap.files]
+    named = sum(k in md5.hashes for k in planned)
+    other = md5.without_first_folder()
+    if other is not None:
+        named_other = sum(k in other.hashes for k in planned)
+        if named_other > named:
+            md5, named = other, named_other
+    if not named:
+        raise ExtractRefused(MD5_NAMES_NONE)
+    return md5
+
+
+def md5_list_offered(installer: Path) -> bool:
+    """True when the installer is an Inno Setup installer whose own files include an MD5
+    list (read from its header only; the list itself is not decoded)."""
+    from gitfurl import inno
+
+    try:
+        return bool(inno.md5_list_entries(inno.read_setup(installer)))
+    except (inno.InnoError, OSError):
+        return False
 
 
 def _budget(archives: list[ArchivePlan]) -> tuple[int, list[str]]:
@@ -688,13 +782,42 @@ class ExtractResult:
     keep_bad_file_crc: bool = False
     not_removed: list[str] = field(default_factory=list)  # failed the CRC, removal failed
     incomplete: str | None = None  # a file that was being written when it ended early
+    # --verify-md5-list: files the setup's MD5 list names that failed it (removed again, or
+    # kept with --keep-bad-file-crc), and the counts
+    md5_used: bool = False
+    md5_errors: list[str] = field(default_factory=list)
+    md5_kept: list[str] = field(default_factory=list)
+    md5_checked: int = 0  # written files the list names
+    md5_matched: int = 0
+    md5_unlisted: int = 0  # written files the list does not name (checked by CRC-32)
+    md5_missing: int = 0  # files the list names that this run did not write
     stopped: bool = False
     error: str | None = None
     left_out: tuple[LeftOut, ...] = ()  # archives the plan left out (never opened or written)
 
     @property
     def ok(self) -> bool:
-        return not (self.stopped or self.error or self.crc_errors)
+        return not (self.stopped or self.error or self.crc_errors or self.md5_errors)
+
+    @property
+    def kept_bad(self) -> int:
+        """Files kept although their check failed (--keep-bad-file-crc): CRC-32 or MD5."""
+        return len(self.crc_kept) + len(self.md5_kept)
+
+    def md5_line(self) -> str:
+        """"N of M files match the setup's own MD5 list", with the other counts."""
+        if not self.md5_used:
+            return ""
+        out = (f"{self.md5_matched:,} of {farc._n(self.md5_checked, 'file', 'files')} "
+               "match the setup's own MD5 list")
+        if self.md5_unlisted:
+            out += (f"; {farc._n(self.md5_unlisted, 'file', 'files')} written that it does "
+                    "not name (checked by CRC-32)")
+        if self.md5_missing:
+            out += (f"; {farc._n(self.md5_missing, 'file', 'files')} it names "
+                    f"{'was' if self.md5_missing == 1 else 'were'} not written, so not "
+                    "verified")
+        return out
 
     def lines(self) -> list[str]:
         head = "stopped" if self.stopped else "ended with an error" if self.error else "finished"
@@ -708,6 +831,18 @@ class ExtractResult:
             out.append(f"error: {self.error}")
         if self.incomplete:
             out.append(f"incomplete file (kept): {self.incomplete}")
+        if self.md5_used:
+            out.append(self.md5_line())
+        if self.md5_errors:
+            out.append(f"{farc._n(len(self.md5_errors), 'file', 'files')} did not match the "
+                       "setup's own MD5 list (removed again): " + ", ".join(self.md5_errors[:5])
+                       + (", ..." if len(self.md5_errors) > 5 else ""))
+        if self.md5_kept:
+            out.append(f"WARNING: {farc._n(len(self.md5_kept), 'file', 'files')} kept although "
+                       "the MD5 does not match the setup's own list (--keep-bad-file-crc): "
+                       + ", ".join(self.md5_kept[:SHOWN_KEPT])
+                       + (f", and {len(self.md5_kept) - SHOWN_KEPT} more"
+                          if len(self.md5_kept) > SHOWN_KEPT else ""))
         if self.crc_errors:
             out.append(f"{farc._n(len(self.crc_errors), 'file', 'files')} failed the CRC-32 "
                        "check (removed again): " + ", ".join(self.crc_errors[:5])
@@ -730,10 +865,27 @@ class ExtractResult:
         if self.crc_errors and not self.keep_bad_file_crc:
             out.append(KEEP_BAD_CRC_SUGGESTION)
         if self.stopped or self.error:
-            out.append("Files already written were kept, except those removed for a CRC-32 "
+            out.append("Files already written were kept, except those removed for a failed "
+                       "CRC-32 or MD5 check (listed above)." if self.md5_errors else
+                       "Files already written were kept, except those removed for a CRC-32 "
                        "mismatch (listed above)." if self.crc_errors else
                        "Files already written were kept; nothing was deleted.")
         return out
+
+
+def _md5_failed(res: ExtractResult, plan, tree, folder: int, name: str, shown: str,
+                size: int) -> None:
+    """A file the setup's MD5 list names did not match it: the policy of a bad CRC-32."""
+    if plan.keep_bad_file_crc:
+        res.md5_kept.append(shown)
+        res.bytes_written += size
+        res.files += 1
+        return
+    res.md5_errors.append(shown)
+    try:  # by name in the folder this run created; no link followed
+        os.unlink(name, dir_fd=tree.fd(folder))
+    except OSError:
+        res.not_removed.append(shown)
 
 
 class _Tree:
@@ -943,6 +1095,12 @@ def _write_all(plan, opened, root, cancel, on_progress, on_event=None,
 
     res = ExtractResult(plan.dest, keep_bad_file_crc=plan.keep_bad_file_crc,
                         left_out=plan.left_out)
+    md5 = plan.md5_list  # an inno.Md5List with --verify-md5-list
+    if md5 is not None:
+        from gitfurl.inno import md5_key
+
+        res.md5_used = True
+    named: set[str] = set()  # list keys of the files this run wrote
     act = act if act is not None else Activity()
     used = [{e.block for _f, _n, e in ap.files} for _fd, ap in opened]
     act.begin_run(sum(b.compsize for (_fd, ap), ks in zip(opened, used)
@@ -987,6 +1145,7 @@ def _write_all(plan, opened, root, cancel, on_progress, on_event=None,
                     current[:] = [shown]
                     act.file_start(shown)
                     crc, left = 0, entry.size
+                    digest = hashlib.md5() if md5 is not None else None
                     next_report = PROGRESS_BYTES
                     try:
                         while left:
@@ -997,6 +1156,8 @@ def _write_all(plan, opened, root, cancel, on_progress, on_event=None,
                             left -= len(piece)
                             crc = (zlib.crc32(piece, crc) if poly == farc.CRC_STANDARD
                                    else farc.crc32(piece, crc, poly, large=True))
+                            if digest is not None:
+                                digest.update(piece)
                             while piece:
                                 piece = piece[os.write(out, piece):]
                             written = entry.size - left
@@ -1014,7 +1175,21 @@ def _write_all(plan, opened, root, cancel, on_progress, on_event=None,
                     act.file_end()
                     done += entry.size
                     count[2] += 1
-                    if crc != entry.crc:
+                    key = md5_key("/".join([*plan.parts(folder), name])) \
+                        if md5 is not None else None
+                    if key is not None and key in md5.hashes:
+                        named.add(key)
+                        res.md5_checked += 1
+                        good = digest.hexdigest() in md5.hashes[key]
+                        res.md5_matched += good
+                        if not good:
+                            count[3] += 1
+                            _md5_failed(res, plan, tree, folder, name, shown, entry.size)
+                        else:
+                            res.bytes_written += entry.size
+                            res.files += 1
+                    elif crc != entry.crc:
+                        res.md5_unlisted += md5 is not None
                         count[3] += 1
                         if plan.keep_bad_file_crc:
                             # Asked for, for this run: the file is kept (its size matched).
@@ -1032,6 +1207,7 @@ def _write_all(plan, opened, root, cancel, on_progress, on_event=None,
                                 what = "could not be removed"
                             res.crc_details.append((shown, entry.crc, crc, what))
                     else:
+                        res.md5_unlisted += md5 is not None
                         res.bytes_written += entry.size
                         res.files += 1
                     if on_progress is not None:
@@ -1060,6 +1236,8 @@ def _write_all(plan, opened, root, cancel, on_progress, on_event=None,
         os.close(root)
     if current:
         res.incomplete = current[0]
+    if md5 is not None:
+        res.md5_missing = sum(1 for key in md5.hashes if key not in named)
     res.all_failed = [(name, files) for name, files, checked, failed in counts
                       if files and checked == files == failed]
     return res

@@ -207,6 +207,13 @@ def build_parser() -> argparse.ArgumentParser:
                                   "the archive instead of removing it; its size must still "
                                   "match, and nothing is overwritten. Only for an installer "
                                   "you trust. This run only. Default: off")
+        command.add_argument("--verify-md5-list", action="store_true",
+                             help="native route, Inno Setup installers: check each written "
+                                  "file the setup's own MD5 list names (a .md5 file among its "
+                                  "own files, read in memory) against it instead of the "
+                                  "archive's CRC-32; a mismatch is handled like a bad CRC-32. "
+                                  "Refused when the setup ships no such list, or its list names none of the files this run writes. This run only. "
+                                  "Default: off")
         command.add_argument("--dest", metavar="WINPATH", default=None,
                              help="the install folder, a new folder on the prefix's drive C:, "
                                   "for example 'C:\\Games\\My Game' (or C:/Games/My Game). It "
@@ -637,7 +644,8 @@ def _command(args) -> int:
         choice = choose_route(installer, args.prefix or DEFAULT_PREFIX, det, args.route,
                               setup_options=_native_unused(args), links=links,
                               accept_bad_index_crc=args.accept_bad_index_crc,
-                              keep_bad_file_crc=args.keep_bad_file_crc, dest=args.dest)
+                              keep_bad_file_crc=args.keep_bad_file_crc, dest=args.dest,
+                              verify_md5_list=args.verify_md5_list)
     except ValueError as exc:
         print(f"error: {exc}. Nothing was run.", file=sys.stderr)
         return 1
@@ -1051,7 +1059,8 @@ def _extract_command(args) -> int:
         installer = validate_installer(args.installer)
         plan = plan_extract(installer, args.prefix,
                             accept_bad_index_crc=args.accept_bad_index_crc,
-                            keep_bad_file_crc=args.keep_bad_file_crc, dest=args.dest)
+                            keep_bad_file_crc=args.keep_bad_file_crc, dest=args.dest,
+                            verify_md5_list=args.verify_md5_list)
     except ValueError as exc:  # ExtractRefused is a ValueError
         print(f"error: {exc}. Nothing was written.", file=sys.stderr)
         return 1
@@ -1077,7 +1086,8 @@ def _extract_command(args) -> int:
         if refused is not None:
             return refused
     try:
-        if plan.warnings or plan.keep_bad_file_crc:  # logged, with a timeline
+        if plan.warnings or plan.keep_bad_file_crc or plan.md5_list is not None:
+            # logged, with a timeline
             from gitfurl.route import NativeInstallPlan, RouteChoice, run_native
             from gitfurl.timeline import Timeline, approval_entry, archive_warning_entries
 
@@ -1088,7 +1098,7 @@ def _extract_command(args) -> int:
             native = NativeInstallPlan(installer, args.prefix, plan.prefix, choice, False)
             try:
                 run = run_native(native, timeline=tl)
-                kept = len(run.result.crc_kept) if run.result is not None else 0
+                kept = run.result.kept_bad if run.result is not None else 0
                 tl.end("Extraction ended",
                        f"complete; {kept} files kept with a CRC-32 mismatch" if kept and
                        run.status == 0 else "complete" if run.status == 0 else
@@ -1636,7 +1646,7 @@ def _native_steps(args, plan, xplan, scan_plan, clean, create, tl) -> int:
     for line in res.lines:
         print(line)
     if args.cleanup != "none":
-        if res.status == 0 and res.result.crc_kept:
+        if res.status == 0 and res.result.kept_bad:
             print("cleanup: skipped, files whose CRC-32 does not match were kept")
             tl.add("cleanup", "Cleanup skipped", "files whose CRC-32 does not match were kept "
                    "(--keep-bad-file-crc), so the installer stays")
