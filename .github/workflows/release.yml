@@ -37,9 +37,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends xvfb xauth python3-tk \
-            libegl1 libgl1 libfontconfig1 libdbus-1-3 libxkbcommon0 libxkbcommon-x11-0 \
-            libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 \
-            libxcb-render-util0 libxcb-shape0 libxcb-xkb1
+            libegl1 libgl1 libfontconfig1 libfreetype6 libpng16-16 libglib2.0-0 libdbus-1-3 \
+            libx11-6 libxkbcommon0 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 \
+            libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-util1 libxcb-xkb1
       # Every Python tool and library the build uses, pinned with PyPI's SHA-256 hashes:
       # pytest, ruff, PyInstaller, maturin, PySide6's Essentials wheel and their dependencies.
       - name: tools (hash-pinned)
