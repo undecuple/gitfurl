@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import queue
 import shutil
+import sys
 import threading
 from dataclasses import replace
 from pathlib import Path
@@ -1078,15 +1079,28 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
 
     disc = {"attached": None}  # the AttachedDisc whose Setup is chosen, if any
 
-    def detach_disc():
+    def detach_disc(window=True):
         attached, disc["attached"] = disc["attached"], None
         if attached is None:
             return
         try:
             attached.detach()
         except media.DiscError as exc:
-            messagebox.showwarning("Disc not detached", f"{exc}.\n\n'udisksctl unmount' and "
-                                   "'udisksctl loop-delete' remove it.", parent=root)
+            text = f"{exc}.\n\n'udisksctl unmount' and 'udisksctl loop-delete' remove it."
+            if window:
+                messagebox.showwarning("Disc not detached", text, parent=root)
+            else:  # the window is gone
+                print(f"gitfurl: disc not detached: {text}", file=sys.stderr)
+
+    def disc_note() -> str:
+        """For the run approval: the installer is the Setup on an attached disc image."""
+        attached = disc["attached"]
+        if attached is None or installer_var.get().strip() != str(attached.setup):
+            return ""
+        return (f"\n\nThe installer is on the disc image {attached.image.path}, attached "
+                f"read-only at {attached.mountpoint} ({attached.device}). gitfurl detaches it "
+                "(unmount, then removes the loop device) when you choose another installer or "
+                "close the window.")
 
     def use_installer(path):
         """An installer, or a disc image: attach that read-only (after approval) and use the
@@ -1100,8 +1114,10 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             detach_disc()
             installer_var.set(path)
             return
-        if not messagebox.askokcancel("Attach the disc image?", "\n".join(image.describe()),
-                                      parent=root):
+        summary = (f"gitfurl attaches {image.path.name} read-only and uses the Setup on it.\n"
+                   "It is detached when you choose another installer or close the window.")
+        if not ask_approval(root, "Attach the disc image?", summary,
+                            "\n".join(image.describe()), "Attach"):
             return
         detach_disc()
         try:
@@ -2569,6 +2585,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         summary = approval.wine_summary(
             Path(installer_var.get().strip()).name, runtime_var.get(), selected_prefix(), missing,
             plan.unattended is not None, scan_plan is not None, cleanup_var.get() != "none")
+        extra += disc_note()
         if not ask_approval(root, "Run this installer?", summary, f"{text}{extra}\n\n{WARNING}",
                             "Run installer"):
             return
@@ -2630,7 +2647,8 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         summary = approval.native_summary(installer.name, xplan.target, xplan.prefix_name,
                                           plan.create_prefix, scan_plan is not None,
                                           cleanup_var.get() != "none")
-        if not ask_approval(root, "Unpack this installer?", summary, text, "Unpack"):
+        if not ask_approval(root, "Unpack this installer?", summary, text + disc_note(),
+                            "Unpack"):
             return
         pending["cleanup"] = clean
         cleanup_var.set("none")  # one run at a time; choose again for the next
@@ -3091,5 +3109,8 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
 
         root.report_callback_exception = driver_error
         root.after(50, drive)
-    root.mainloop()
+    try:
+        root.mainloop()
+    finally:  # also when the window ended another way than on_close
+        detach_disc(window=False)
     return 1 if failed["on"] else 0

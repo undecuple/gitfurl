@@ -39,9 +39,11 @@ class DiscImage:
     def describe(self) -> list[str]:
         return [
             f"disc image: {self.path} ({'UDF' if self.filesystem == 'udf' else 'ISO 9660'})",
-            "  gitfurl attaches it read-only (a UDisks loop device, mounted "
-            f"{','.join(MOUNT_OPTIONS)}), uses the Setup on it, and detaches it when the "
-            "run ends. Nothing is written to the image.",
+            "  attach: a read-only UDisks loop device for the image (udisksctl loop-setup)",
+            f"  mount: read-only ({','.join(MOUNT_OPTIONS)}) by UDisks; the Setup at the "
+            "disc's root is used",
+            "  detach: gitfurl unmounts it and removes the loop device it made when it is "
+            "done with the disc, also after an error. Nothing is written to the image.",
         ]
 
 

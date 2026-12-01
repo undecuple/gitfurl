@@ -5,8 +5,9 @@ Xvfb).
 UDF image, MOUNTPOINT a folder holding setup.exe that the faked udisksctl "mounts", OTHER an
 ordinary installer. Declining the approval attaches nothing; approving it attaches the disc
 and puts its Setup into the installer field; choosing OTHER detaches the disc; choosing the
-disc again and closing the window detaches it too. Only the outside is patched: the message
-boxes, the file dialog and udisksctl/findmnt (tests/test_media.FakeUdisks).
+disc again and closing the window detaches it too, as does a window that ends without
+on_close. Only the outside is patched: the approval dialog, the message boxes, the file
+dialog and udisksctl/findmnt (tests/test_media.FakeUdisks).
 """
 from __future__ import annotations
 
@@ -27,8 +28,8 @@ errors: list[str] = []
 def main() -> int:
     image, mountpoint, other = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
     chosen = {"path": str(image)}
-    messagebox.askokcancel = lambda title, message="", **_k: (asked.append(message),
-                                                              answers.pop(0))[1]
+    gui.ask_approval = lambda _root, title, summary, full, *_a: (
+        asked.append(f"{summary}\n{full}"), answers.pop(0))[1]
     messagebox.showerror = lambda title, msg, **_k: errors.append(f"{title}: {msg}")
     messagebox.showwarning = lambda title, msg, **_k: errors.append(f"{title}: {msg}")
     filedialog.askopenfilename = lambda **_k: chosen["path"]
@@ -40,7 +41,7 @@ def main() -> int:
             root.update()
             answers.append(False)
             browse._click(None)
-            assert asked and "read-only" in asked[-1], asked
+            assert asked and "read-only" in asked[-1] and "detach" in asked[-1], asked
             assert fake.calls == [], fake.calls
             assert ui["installer_var"].get() == "", ui["installer_var"].get()
             answers.append(True)
@@ -58,7 +59,21 @@ def main() -> int:
             result["calls"] = list(fake.calls)
             ui["on_close"]()
 
-        gui.main(start="details", driver=driver)
+        assert gui.main(start="details", driver=driver) == 0
+        assert not (fake.mounted or fake.looped), fake.calls
+        assert result.get("calls"), "scenario did not finish"
+
+        # A window that ends without on_close (here: the driver destroys it) still detaches.
+        result.clear()
+
+        def driver_destroys(root, ui):
+            answers.append(True)
+            button(root, "Browse...")._click(None)
+            assert fake.mounted
+            result["calls"] = list(fake.calls)
+            root.destroy()
+
+        assert gui.main(start="details", driver=driver_destroys) == 0
         assert not (fake.mounted or fake.looped), fake.calls
     assert result.get("calls"), "scenario did not finish"
     assert not errors, errors

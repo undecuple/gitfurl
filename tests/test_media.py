@@ -54,10 +54,11 @@ class Probe(unittest.TestCase):
         (self.dir / "link.iso").symlink_to(real)
         self.assertIsNone(media.probe(self.dir / "link.iso"))
 
-    def test_describe_says_read_only_and_detach(self):
+    def test_describe_names_attach_mount_and_detach(self):
         text = "\n".join(media.probe(image(self.dir / "a.iso", [b"NSR02"])).describe())
         self.assertIn("read-only", text)
-        self.assertIn("detaches", text)
+        for step in ("attach:", "mount:", "detach:", "unmounts", "removes the loop device"):
+            self.assertIn(step, text)
         self.assertIn("UDF", text)
 
 
@@ -220,6 +221,9 @@ def run_cli(*argv):
 class Cli(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())
+        blocked = mock.patch("gitfurl.gamesfolder.blocked", return_value=None)
+        self.blocked = blocked.start()
+        self.addCleanup(blocked.stop)
         self.iso = image(self.dir / "disc.iso", [b"BEA01", b"NSR02"])
         self.mnt = self.dir / "mnt"
         self.mnt.mkdir()
@@ -251,6 +255,42 @@ class Cli(unittest.TestCase):
         with FakeUdisks(self.iso, self.mnt) as fake, mock.patch.object(cli, "_command", boom):
             with self.assertRaises(RuntimeError):
                 run_cli("install", str(self.iso), "--prefix", "p", "--yes")
+        self.assertFalse(fake.mounted or fake.looped)
+
+    def test_games_folder_stop_comes_before_attaching(self):
+        self.blocked.return_value = "The games folder you chose cannot be used now."
+        with FakeUdisks(self.iso, self.mnt) as fake, \
+                mock.patch.object(cli, "_command", return_value=0) as command:
+            code, _, err = run_cli("install", str(self.iso), "--prefix", "p", "--yes")
+        self.assertEqual(code, 1)
+        self.assertIn("games folder", err)
+        self.assertEqual(fake.calls, [])
+        command.assert_not_called()
+
+    def test_detached_before_the_games_folder_for_this_run_is_cleared(self):
+        from gitfurl import gamesfolder
+
+        order = []
+        folder = self.dir / "games"
+        folder.mkdir()
+        with FakeUdisks(self.iso, self.mnt) as fake:
+            real_udisks = media._udisks
+
+            def udisks(args, pass_fds=()):
+                order.append(args[0])
+                return real_udisks(args, pass_fds)
+
+            with mock.patch.object(media, "_udisks", udisks), \
+                    mock.patch.object(gamesfolder, "use_for_this_run"), \
+                    mock.patch.object(gamesfolder, "clear_run",
+                                      lambda: order.append("clear_run")), \
+                    mock.patch.object(cli, "_command",
+                                      lambda args: order.append("command") or 0):
+                code, _, _ = run_cli("--games-folder", str(folder), "install", str(self.iso),
+                                     "--prefix", "p", "--yes")
+        self.assertEqual(code, 0)
+        self.assertEqual(order, ["loop-setup", "mount", "command", "unmount", "loop-delete",
+                                 "clear_run"])
         self.assertFalse(fake.mounted or fake.looped)
 
     def test_an_ordinary_installer_is_not_treated_as_a_disc(self):
