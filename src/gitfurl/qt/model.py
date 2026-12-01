@@ -9,6 +9,7 @@ import re
 import shutil
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from types import SimpleNamespace
 
 from gitfurl import approval
 from gitfurl import planview as core
@@ -23,7 +24,10 @@ class Options:
     """The Advanced section. Defaults are the recommended route."""
 
     existing_prefix: str = ""  # install into this existing prefix; "" = a new, auto-named one
-    destination: str = ""  # native route: a Windows path; "" = C:\Games\<prefix>
+    # the Install folder row, both routes: a Windows path; "" = C:\Games\<prefix> on the
+    # native route, Setup's own choice on the Wine/Proton route (passed to Setup with /DIR=)
+    destination: str = ""
+    unattended: bool = False  # Wine/Proton route, Inno Setup only: Setup without its windows
     memory_limit: bool = True
     setup_instead: bool = False  # use the game's own Setup (the Wine/Proton route)
     runtime: str = "wine"  # wine | proton
@@ -82,6 +86,8 @@ class Booklet:
     stages: list[str] = field(default_factory=list)
     summary: str = ""  # the approval's short text
     native_plan: object = None  # route.NativeInstallPlan for the native route
+    setup_target: str | None = None  # Wine/Proton route: the folder passed to Setup, if any
+    unattended: bool = False  # Wine/Proton route: Setup runs without its windows
     done: bool = False  # this installer was installed into this prefix from this window
 
     @property
@@ -93,6 +99,9 @@ class Booklet:
         """Where the files go, as a short path."""
         if self.route == "native" and self.choice is not None:
             return short_place(self.choice.extract.target)
+        if self.setup_target:
+            return (short_place(self.setup_target) if self.unattended
+                    else f"{short_place(self.setup_target)} (suggested to Setup)")
         return "the folder Setup chooses"
 
     def needed(self) -> list[tuple[str, str, str]]:
@@ -264,8 +273,37 @@ def _native(page: Booklet, opts: Options, which) -> None:
                                            page.prefix, plan.create_prefix)
 
 
+def sentence(text: str) -> str:
+    """A refusal as a sentence: a capital first letter and a full stop."""
+    text = text.strip()
+    return (text[:1].upper() + text[1:]).rstrip(".") + "." if text else text
+
+
+def setup_folder(page: Booklet, opts: Options, now=None):
+    """(UnattendedPlan or None, WizardFolder or None) for the Install folder row and the
+    unattended switch on the Wine/Proton route, as the classic window makes them
+    (planview.setup_plans_for). Raises ValueError with the reason."""
+    unattended, wizard, _choices = core.setup_plans_for(
+        page.installer, page.prefix, opts.unattended, now, None, opts.destination)
+    stop = core.setup_folder_stop(SimpleNamespace(
+        prefix=prefixes_root() / page.prefix, unattended=unattended, wizard_folder=wizard))
+    if stop:
+        raise ValueError(stop)
+    return unattended, wizard
+
+
 def _wine(page: Booklet, opts: Options, which) -> None:
     proton = opts.runtime == "proton"
+    try:
+        unattended, wizard = setup_folder(page, opts)
+    except ValueError as exc:
+        page.problems.append(sentence(core.window_words(str(exc))))
+    else:
+        page.unattended = unattended is not None
+        page.setup_target = (unattended or wizard).target if (unattended or wizard) else None
+        if page.unattended:
+            page.how = (f"Setup runs under {'Proton' if proton else 'Wine'} without its own "
+                        "windows; gitfurl shows you any message box it opens.")
     if not which("umu-run" if proton else "wine"):
         page.problems.append(f"{'umu-run (for Proton)' if proton else 'Wine'} is not "
                              "installed; this installer needs it to run Setup.")
@@ -273,7 +311,7 @@ def _wine(page: Booklet, opts: Options, which) -> None:
     if problem:
         page.problems.append(problem)
     page.summary = approval.wine_summary(page.installer.name, opts.runtime, page.prefix,
-                                         page.create, False)
+                                         page.create, page.unattended)
 
 
 def native_full_text(page: Booklet, opts: Options) -> str:
@@ -299,20 +337,27 @@ def wine_plan(page: Booklet, opts: Options, now):
     from gitfurl.route import setup_unpacked
     from gitfurl.runner import build_plan
 
+    from gitfurl.gamesfolder import plan_lines
+
     proton = opts.proton_path.strip() or None
     text, err = core.describe_plan(str(page.installer), page.prefix, opts.runtime, proton,
-                                   memory_limit=opts.memory_limit, now=now,
-                                   wine_addons=opts.wine_addons, link_names=opts.link_names)
+                                   memory_limit=opts.memory_limit, unattended=opts.unattended,
+                                   now=now, wine_addons=opts.wine_addons,
+                                   link_names=opts.link_names, dest=opts.destination)
     if err:
         raise ValueError(err)
+    # the same folder and switches as in the approved text (same time stamp)
+    unattended, wizard = setup_folder(page, opts, now)
     plan = build_plan(page.installer, page.prefix, runtime=opts.runtime, proton_path=proton,
-                      memory_limit=opts.memory_limit, wine_addons=opts.wine_addons)
+                      memory_limit=opts.memory_limit, unattended=unattended,
+                      wizard_folder=wizard, wine_addons=opts.wine_addons)
     staging, _lines, links = core.window_links(page.installer, page.prefix, opts.link_names,
                                                False, now)
     if staging is not None:
         plan = staged_plan(plan, staging)
     extra = (f"\n\nThe prefix does not exist yet and will be created first:\n{plan.prefix}"
              if not plan.prefix.is_dir() else "")
+    extra += "".join(f"\n{ln}" for ln in plan_lines(plan.prefix))
     extra += "\n\n" + core.window_words(core.describe_detection(page.det, page.choice))
     extra += "\n\nChecks before the run (read-only, advisory):\n" + measure(
         page.installer, plan.prefix,
@@ -320,4 +365,6 @@ def wine_plan(page: Booklet, opts: Options, now):
     if opts.runtime == "proton":
         extra += core.RUNTIME_DOWNLOAD_NOTE
     extra += "\n\n" + core.STALL_PLAN_LINE
+    if plan.unattended is not None:
+        extra += "\n\n" + core.PROMPT_PLAN_LINE
     return plan, staging, f"{text}{extra}\n\n{core.WARNING}"

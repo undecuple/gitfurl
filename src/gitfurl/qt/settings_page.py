@@ -10,6 +10,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
+    QFileDialog,
     QFrame,
     QHBoxLayout,
     QPushButton,
@@ -17,7 +18,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from gitfurl import installprefs, theme, viewprefs
+from gitfurl import gamesfolder, installprefs, theme, viewprefs
 from gitfurl import planview as core
 from gitfurl.prefixes import prefixes_root
 from gitfurl.qt.blocks import KnobBlock
@@ -39,27 +40,55 @@ def short_home(path: Path) -> str:
         return str(path)
 
 
+def choose_folder(parent, start: str) -> str:
+    """The folder dialog for the games folder ("" when cancelled)."""
+    return QFileDialog.getExistingDirectory(parent, "Choose the games folder", start)
+
+
 class SettingsPage:
     """The page (`widget`) and its controls. `apply(view, install)` is called after a good
     Save, so the window can use the new values."""
 
-    def __init__(self, apply=None, open_folder=core.open_folder):
+    def __init__(self, apply=None, open_folder=core.open_folder, tell=None, busy=None,
+                 games_saved=None, choose_dir=choose_folder):
+        """`tell(title, text)` shows a message (the window's dialog); `busy()` is True while a
+        run is in progress (the games folder cannot change then); `games_saved()` is called
+        after the games folder was saved; `choose_dir(parent, start)` is the folder dialog."""
         self.apply = apply
         self.open_folder_fn = open_folder
+        self.tell = tell or (lambda _title, text: self._status(text, "error"))
+        self.busy = busy or (lambda: False)
+        self.games_saved = games_saved
+        self.choose_dir = choose_dir
+        self.games_pending = None  # None: nothing picked; "default"; or a gamesfolder.Check
         self.widget, lay = scroll_page("Settings", LEAD)
         self.loading = False
 
+        # Where games go: the games folder, applied only by its own Save (as in the classic
+        # window), with the same checks and words (gitfurl.gamesfolder, planview.games_*).
         where = self._group(lay, "Where games go", theme.FOREST_SLATE)
+        where.addWidget(label(core.GAMES_TITLE, "settingname"))
+        n = label(core.GAMES_NOTE, "muted")
+        n.setContentsMargins(0, 0, 0, 4)
+        where.addWidget(n)
         row = QHBoxLayout()
-        self.prefix_place = label("", "settingvalue")
-        row.addWidget(self.prefix_place, 1)
+        self.games_btns: dict[str, QPushButton] = {}
+        for text, slot in (("Choose...", self.games_choose),
+                           ("Use the default", self.games_default),
+                           ("Save", self.games_save)):
+            b = QPushButton(text)
+            b.clicked.connect(slot)
+            row.addWidget(b)
+            self.games_btns[text] = b
+        row.addStretch(1)
         self.open_btn = QPushButton("Open folder")
         self.open_btn.clicked.connect(self.open_prefixes)
         row.addWidget(self.open_btn, 0, Qt.AlignTop)
-        where.addWidget(label("Prefixes folder", "settingname"))
         where.addLayout(row)
-        where.addWidget(label("Each game gets its own prefix here. The folder follows "
-                              "XDG_DATA_HOME; gitfurl has no setting to move it.", "muted"))
+        self.games_now = label("", "settingvalue")
+        where.addWidget(self.games_now)
+        self.games_check = label("", "gamescheck")
+        where.addWidget(self.games_check)
 
         setup = self._group(lay, "Running Setup", theme.WORKSHOP_BLUE)
         self.detailed = self._check(setup, "Write a detailed log",
@@ -75,13 +104,12 @@ class SettingsPage:
         self._info(setup, "Limit memory", "On for every run. Turn it off for one installer "
                    "under Advanced on the Build page.")
         self._info(setup, "Install without the installer's windows",
-                   "Chosen for each installer in the classic window (Inno Setup only).")
-        # TODO(setup-prompts): when RunOptions(on_prompt=...) is on main, this switch turns on
-        # the Qt dialog that answers Setup's questions (gui.TkPromptBridge is the model).
-        self.prompts = self._check(setup, "Answer Setup's questions from gitfurl",
-                                   "Not available yet: gitfurl will show Setup's questions in "
-                                   "its own window.")
-        self.prompts.setEnabled(False)
+                   "Chosen for each installer under Advanced on the Build page (Inno Setup "
+                   "only).")
+        self._info(setup, "Setup's own message boxes",
+                   "In a run without Setup's windows, a box Setup opens is shown in a small "
+                   "dialog with its own buttons; your answer is sent to Setup. Nothing is "
+                   "answered without you.")
 
         window = self._group(lay, "Window", theme.WORKSHOP_YELLOW)
         window.addWidget(label("Text size", "settingname"))
@@ -161,7 +189,8 @@ class SettingsPage:
         self.scan.setChecked(inst.scan)
         self.changes.setChecked(inst.show_changes)
         self.find.setChecked(inst.find_program)
-        self.prefix_place.setText(short_home(prefixes_root()))
+        self.games_pending = None
+        self.games_show()
         view_path = viewprefs.prefs_path()
         self.files_note.setText(f"Saved in {short_home(view_path)} and "
                                 f"{installprefs.path_for().name} beside it.")
@@ -198,6 +227,49 @@ class SettingsPage:
     def _status(self, text: str, state: str) -> None:
         self.status.setText(text)
         restyle(self.status, state=state)
+
+    # --- the games folder --------------------------------------------------------------------
+    def games_show(self) -> None:
+        """The "Now:" line, and the folder picked but not saved with its check."""
+        self.games_now.setText(core.games_now_text(short_home))
+        text, can_save, problem = core.games_pending_text(self.games_pending, short_home)
+        self.games_check.setText(text)
+        self.games_check.setVisible(bool(text))
+        restyle(self.games_check, state="error" if problem else "")
+        self.games_btns["Save"].setEnabled(can_save)
+
+    def games_choose(self) -> None:
+        if self.busy():
+            return
+        start = str(gamesfolder.current().root)
+        chosen = self.choose_dir(self.widget, start if Path(start).is_dir() else str(Path.home()))
+        if not chosen:
+            return
+        self.games_pending = gamesfolder.check(chosen)
+        self.games_show()
+
+    def games_default(self) -> None:
+        if self.busy():
+            return
+        self.games_pending = "default"
+        self.games_show()
+
+    def games_save(self) -> None:
+        p = self.games_pending
+        if self.busy() or p is None or (p != "default" and not p.ok):
+            return
+        checked, problem = gamesfolder.save(None if p == "default" else p.path)
+        if problem:
+            self.tell("Games folder", problem)
+            if checked is not None:
+                self.games_pending = checked
+                self.games_show()
+            return
+        self.games_pending = None
+        self.games_show()
+        if self.games_saved is not None:
+            self.games_saved()
+        self.tell("Games folder", core.games_saved_text(short_home))
 
     def open_prefixes(self) -> None:
         root = prefixes_root()

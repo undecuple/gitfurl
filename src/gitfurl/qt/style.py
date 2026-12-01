@@ -62,6 +62,8 @@ QPushButton#navtab[accent="settings"]:checked {{ border-left-color: {t.WORKSHOP_
 #savestatus[state="saved"] {{ color: {t.PAPER_OK}; font-weight: bold; }}
 #savestatus[state="pending"] {{ color: {t.PAPER_WARNING}; }}
 #savestatus[state="error"] {{ color: {t.PAPER_ERROR}; font-weight: bold; }}
+#gamescheck {{ color: {t.PAPER_MUTED}; font-size: {z['small']}px; }}
+#gamescheck[state="error"] {{ color: {t.PAPER_ERROR}; }}
 QPushButton#runcard {{ background: {t.PAPER_INPUT}; border: 1px solid {t.PAPER_BORDER};
                        border-left: 5px solid {t.PAPER_BORDER}; border-radius: 3px;
                        text-align: left; padding: 0; }}

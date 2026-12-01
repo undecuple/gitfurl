@@ -283,14 +283,13 @@ class SettingsTests(QtBase):
 
     def test_groups_and_defaults(self):
         texts_on_page = texts(self.page.widget)
-        for word in ("Where games go", "Running Setup", "Window", "Prefixes folder",
-                     "Use the classic window", "Answer Setup's questions from gitfurl"):
+        for word in ("Where games go", "Running Setup", "Window", "Games folder",
+                     "Use the classic window", "Setup's own message boxes"):
             self.assertTrue(any(word in t for t in texts_on_page + [
                 b.text() for b in self.page.widget.findChildren(qw.QCheckBox)]), word)
         self.assertTrue(self.page.size_radio["normal"].isChecked())
         self.assertTrue(self.page.classic.isChecked())  # plain gitfurl opens the classic one
-        self.assertFalse(self.page.prompts.isEnabled())  # until the setup prompts land
-        self.assertIn("gitfurl/prefixes", self.page.prefix_place.text())
+        self.assertIn("gitfurl/prefixes (the default)", self.page.games_now.text())
 
     def test_nothing_is_written_or_applied_before_save(self):
         self.page.size_radio["larger"].setChecked(True)

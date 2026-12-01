@@ -66,7 +66,8 @@ from gitfurl.qt.common import (  # noqa: F401 - mono_box and BOX_LINES for tests
 from gitfurl.qt.history_page import HistoryPage
 from gitfurl.qt.house import HouseView
 from gitfurl.qt.planbox import PlanView
-from gitfurl.qt.settings_page import SettingsPage
+from gitfurl.qt.prompt import SetupAsksDialog
+from gitfurl.qt.settings_page import SettingsPage, short_home
 from gitfurl.qt.style import S, stylesheet
 from gitfurl.runner import describe_result, logs_root
 
@@ -196,8 +197,11 @@ class BookletWindow(QMainWindow):
         self.house_state = model.house_for([])
         self.narrow = False
         self.strip_state = (None, 0)  # the strip's current stage and done count
+        self.asks: list[SetupAsksDialog] = []  # Setup's message boxes shown during this run
         self.setWindowTitle("gitfurl")
         self._build()
+        self.entered["build"] = self.refresh_games
+        self.refresh_games()
         self.refresh()
 
     # --- building ------------------------------------------------------------------------
@@ -255,6 +259,9 @@ class BookletWindow(QMainWindow):
         self.body = lay = QVBoxLayout(column)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(S["lg"])
+        self.games_note = label("", "warn")  # the games folder: a lost drive, old prefixes
+        self.games_note.hide()
+        lay.addWidget(self.games_note)
         self.scroll.setWidget(body)
         pl.addWidget(self.scroll, 1)
         self.pages = {"build": page, "history": self._history_page(),
@@ -425,8 +432,26 @@ class BookletWindow(QMainWindow):
         return self.history.widget
 
     def _settings_page(self) -> QWidget:
-        self.settings = SettingsPage(apply=self.apply_settings)
+        self.settings = SettingsPage(apply=self.apply_settings,
+                                     tell=lambda title, text: self.notice(title, text),
+                                     busy=lambda: self.run is not None,
+                                     games_saved=self.games_changed)
         return self.settings.widget
+
+    def refresh_games(self) -> None:
+        """The Build page's games folder note (as the classic window's Library shows it)."""
+        note = core.games_folder_note(short_home)
+        self.games_note.setText(note)
+        self.games_note.setVisible(bool(note))
+
+    def games_changed(self) -> None:
+        """After Settings saved another games folder: new prefixes go there."""
+        self.refresh_games()
+        self._fill_prefixes()
+        if self.opts.existing_prefix and self.prefix_pick.currentData() != \
+                self.opts.existing_prefix:
+            self.opts.existing_prefix = ""  # not in the games folder now in use
+        self.refresh()
 
     def apply_settings(self, view, install) -> None:
         """After Settings' Save: the text size now, the detailed-log switch for new runs."""
@@ -469,15 +494,22 @@ class BookletWindow(QMainWindow):
         self.prefix_pick = QComboBox()
         self.prefix_pick.currentIndexChanged.connect(self._prefix_picked)
         self._row(lay, self.prefix_pick, "")
-        lay.addWidget(label("Destination (when gitfurl unpacks the files)"))
+        lay.addWidget(label(core.DEST_TITLE))
         self.dest = QLineEdit()
         self.dest.setPlaceholderText("C:\\Games\\<prefix>")
         self.dest.editingFinished.connect(lambda: self._set(destination=self.dest.text()))
-        self._row(lay, self.dest, "A new folder on the prefix's drive C:.")
+        self._row(lay, self.dest, core.DEST_NOTE)
+        self.dest_wine = label(core.DEST_WINE, "muted")  # shown on the Wine/Proton route
+        self.dest_wine.setContentsMargins(28, 0, 0, S["xs"])
+        lay.addWidget(self.dest_wine)
         self._switch(lay, "Limit memory", "Slows, then stops, a run that uses too much memory.",
                      "memory_limit")
         self._switch(lay, "Use the game's own Setup instead",
                      "Setup runs under Wine and does all of its own steps.", "setup_instead")
+        self._switch(lay, "Install without Setup's windows (Inno Setup only)",
+                     "Setup runs without its own windows and takes its default answers. If it "
+                     "opens a message box, gitfurl shows it to you; nothing is answered "
+                     "without you.", "unattended")
         lay.addWidget(label("Runtime for Setup"))
         group = QButtonGroup(inner)
         rt = QHBoxLayout()
@@ -589,6 +621,7 @@ class BookletWindow(QMainWindow):
         self._fill_checks(page)
         self.crc_lead.setVisible(page.crc_offer or self.opts.accept_bad_index_crc)
         self.crc_box.setVisible(page.crc_offer or self.opts.accept_bad_index_crc)
+        self.dest_wine.setVisible(page.route == "wine")
         self.summary.setText(build_text(page.summary) or ("Pick an installer first; the plan shows here."
                                               if page.installer is None else ""))
         busy = self.run is not None
@@ -690,6 +723,10 @@ class BookletWindow(QMainWindow):
     def install_clicked(self):
         if self.run is not None:
             return
+        stop = core.games_blocked_text("Nothing was run.")
+        if stop:  # the games folder chosen in Settings cannot be used now (as in the classic)
+            self.notice("Games folder", stop)
+            return
         self.refresh()  # decide from the files as they are now
         page, opts = self.page, self.opts
         if not page.ready:
@@ -725,9 +762,10 @@ class BookletWindow(QMainWindow):
         tlmod.approval_entry(tl, "window")
         return tl
 
-    def _begin(self, kind, control, tl, fn):
+    def _begin(self, kind, control, tl, fn, plan=None):
         self.run = {"kind": kind, "control": control, "timeline": tl, "notes": [],
-                    "stage": 0, "page": self.page, "stopping": False}
+                    "stage": 0, "page": self.page, "stopping": False, "plan": plan}
+        self.asks = []
         self.last = None
         self.what.hide()
         self._fit()
@@ -768,13 +806,16 @@ class BookletWindow(QMainWindow):
         create = not plan.prefix.is_dir()
 
         def work(emit):
+            # Setup's own message boxes (unattended runs): the bridge hands each box to this
+            # window's thread through the worker's signal and waits for the dialog's answer.
             options = RunOptions(on_progress=emit, progress_interval=3.0,
                                  detailed_log=opts.detailed_log, control=control, on_note=emit,
-                                 stall_after_s=core.WINDOW_STALL_S, timeline=tl)
+                                 stall_after_s=core.WINDOW_STALL_S, timeline=tl,
+                                 on_prompt=core.PromptBridge(emit))
             return run_staged(staging, lambda: run_tracked(plan, tool, create, False,
                                                            options=options), on_line=emit)
 
-        self._begin("wine", control, tl, work)
+        self._begin("wine", control, tl, work, plan)
 
     def _show_stage(self, index: int):
         run = self.run
@@ -790,6 +831,9 @@ class BookletWindow(QMainWindow):
         run = self.run
         if run is None:
             return
+        if isinstance(smp, core.PromptRequest):  # Setup's own message box: ask the user
+            self.ask_setup(smp)
+            return
         if isinstance(smp, str):
             run["notes"].append(smp)
             return
@@ -799,6 +843,14 @@ class BookletWindow(QMainWindow):
             self._show_stage(work)
         if isinstance(smp, core.NativeSample):
             self.bar.setValue(int(smp.percent))
+
+    def ask_setup(self, req) -> SetupAsksDialog:
+        """Show one of Setup's message boxes; the answer (or None) goes back to the run."""
+        self.stage_line.setText(f"Setup asks: {req.prompt.one_line}")
+        dialog = SetupAsksDialog(self, req.prompt, req.reply.put)
+        self.asks.append(dialog)
+        dialog.show()
+        return dialog
 
     def stop_clicked(self):
         run = self.run
@@ -836,8 +888,13 @@ class BookletWindow(QMainWindow):
             log = res.log_path if res else None
         else:
             prefix = prefixes_root() / page.prefix
-            what = whatmod.wine(value, page.prefix, run["control"].cancelled, None,
-                                prefix / "drive_c", None, tl.entries())
+            plan = run["plan"]
+            told = plan.unattended.target if plan is not None and plan.unattended else None
+            report = getattr(value, "unattended", None)
+            folder = (report.folder if report is not None and report.folder_exists
+                      else prefix / "drive_c")
+            what = whatmod.wine(value, page.prefix, run["control"].cancelled, told, folder,
+                                None, tl.entries())
             facts = describe_result(value)
             result = (f"Installer exited with status {value.status}\n{facts or ''}\n"
                       f"Local log: {value.log_path}")

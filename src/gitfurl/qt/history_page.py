@@ -93,6 +93,9 @@ class HistoryPage:
         self.selected: runhistory.PastRun | None = None
         self.widget, lay = scroll_page("History", LEAD)
         self.lead = lay.itemAt(1).widget()
+        self.games_note = label("", "warn")  # the games folder: a lost drive, old prefixes
+        self.games_note.hide()
+        lay.addWidget(self.games_note)
 
         self.list_box = QWidget()
         self.cards = QVBoxLayout(self.list_box)
@@ -158,6 +161,9 @@ class HistoryPage:
         """Read the log folder again (names, then each timeline, capped) and show the list."""
         from gitfurl.runner import logs_root
 
+        note = core.games_folder_note(short_home)
+        self.games_note.setText(note)
+        self.games_note.setVisible(bool(note))
         log_dir = Path(self.log_dir) if self.log_dir is not None else logs_root()
         self.runs = runhistory.past_runs(log_dir)
         clear(self.cards)
