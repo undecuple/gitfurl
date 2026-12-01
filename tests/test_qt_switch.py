@@ -47,7 +47,7 @@ class SwitchTests(unittest.TestCase):
         self.view = Path(tmp.name) / "gitfurl" / "view.json"
         # a fresh settings folder, a display, and no GITFURL_UI from the test's environment
         self.env = {"XDG_CONFIG_HOME": tmp.name, "GITFURL_UI": "", "DISPLAY": ":99",
-                    "QT_QPA_PLATFORM": ""}
+                    "QT_QPA_PLATFORM": "", "GITFURL_PORTABLE": ""}
 
     def save_window(self, window):
         from gitfurl import viewprefs
@@ -150,10 +150,11 @@ class SwitchTests(unittest.TestCase):
         self.assertEqual(code, 2)
         gui.assert_not_called()
 
-    def fail_in_qt(self, argv, *, execve=None, frozen=None):
+    def fail_in_qt(self, argv, *, execve=None, frozen=None, argv0=None, env=()):
         """Run app.main(argv) with Qt's main sending a fatal start message; os.execve and
-        os._exit are replaced (_exit raises SystemExit). (stderr, execve mock, _exit mock,
-        Tk's main mock)."""
+        os._exit are replaced (_exit raises SystemExit). argv0: sys.argv[0] (the started
+        command, where portable mode looks for gitfurl-data). (stderr, execve mock, _exit
+        mock, Tk's main mock)."""
         def fatal(on_start_failure):
             on_start_failure("no Qt platform plugin could be initialized.\n\nAvailable: xcb")
             raise AssertionError("on_start_failure returned")
@@ -161,9 +162,11 @@ class SwitchTests(unittest.TestCase):
         err = io.StringIO()
         frozen_patch = (mock.patch.object(sys, "frozen", frozen, create=True)
                         if frozen is not None else contextlib.nullcontext())
+        argv0_patch = (mock.patch.object(sys, "argv", [argv0])
+                       if argv0 is not None else contextlib.nullcontext())
         with mock.patch("os.execve", side_effect=execve) as exec_, \
                 mock.patch("os._exit", side_effect=SystemExit) as exit_, \
-                mock.patch.dict("os.environ", self.env), \
+                mock.patch.dict("os.environ", {**self.env, **dict(env)}), argv0_patch, \
                 mock.patch("gitfurl.qt.load_problem", return_value=None), \
                 mock.patch("gitfurl.qt.start_problem", return_value=None), \
                 mock.patch("gitfurl.qt.main", side_effect=fatal), \
@@ -217,6 +220,85 @@ class SwitchTests(unittest.TestCase):
         self.assertTrue(lines[0].endswith("; opening the classic window."))
         self.assertEqual(lines[1], "gitfurl: could not start the classic window "
                                    "([Errno 2] No such file or directory).")
+
+    def portable_beside_a_command(self):
+        """A `gitfurl` command from source with a private gitfurl-data folder beside it:
+        (the command's path, the folder)."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        bin_dir = Path(tmp.name) / "bin"
+        bin_dir.mkdir(mode=0o700)
+        command = bin_dir / "gitfurl"
+        command.write_text("#!/bin/sh\n")
+        data = bin_dir / "gitfurl-data"
+        data.mkdir(mode=0o700)
+        return str(command), Path(os.path.realpath(data))
+
+    def test_the_restart_keeps_portable_mode(self):
+        """From source, a gitfurl-data beside the `gitfurl` command is found through
+        argv[0]; the restarted `python -m gitfurl` has no such argv[0] and would quietly use
+        the home folder. So the restart names the folder in GITFURL_PORTABLE."""
+        from gitfurl import paths
+
+        command, data = self.portable_beside_a_command()
+        with mock.patch.object(sys, "argv", [command]), \
+                mock.patch.dict("os.environ", {paths.ENV: ""}):
+            self.assertEqual(paths.portable_root(), data)
+        with mock.patch.object(sys, "argv", [str(Path(app.__file__).with_name("__main__.py"))]), \
+                mock.patch.dict("os.environ", {paths.ENV: ""}):
+            self.assertIsNone(paths.portable_root())  # what the child would see without it
+        _, exec_, _, gui = self.fail_in_qt([], argv0=command)
+        gui.assert_not_called()
+        env = exec_.call_args.args[2]
+        self.assertEqual(env[paths.ENV], str(data))
+        with mock.patch.object(sys, "argv", exec_.call_args.args[1][1:]), \
+                mock.patch.dict("os.environ", env, clear=True):
+            self.assertEqual(paths.portable_root(), data)  # the child finds the same folder
+
+    def test_the_restart_keeps_portable_mode_off(self):
+        """Portable mode off: the restart does not turn it on (GITFURL_PORTABLE stays as it
+        was, empty here)."""
+        _, exec_, _, _ = self.fail_in_qt([])
+        self.assertEqual(exec_.call_args.args[2]["GITFURL_PORTABLE"], "")
+
+    def test_the_restart_keeps_an_inherited_gitfurl_portable(self):
+        from gitfurl import paths
+
+        _, data = self.portable_beside_a_command()
+        _, exec_, _, _ = self.fail_in_qt([], env={paths.ENV: str(data)})
+        self.assertEqual(exec_.call_args.args[2][paths.ENV], str(data))
+
+    def test_the_restart_refuses_a_portable_folder_that_became_unusable(self):
+        """The folder checked at start went bad before the restart: the refusal, status 2,
+        and no restart into the home folder."""
+        from gitfurl import paths
+
+        refused = paths.PortableRefused("portable mode: /x/gitfurl-data is a symbolic link")
+        with mock.patch("gitfurl.app.portable_env", side_effect=refused):
+            err, exec_, exit_, gui = self.fail_in_qt([])
+        exec_.assert_not_called()
+        gui.assert_not_called()
+        exit_.assert_called_once_with(2)
+        self.assertEqual(err.splitlines()[-1], "gitfurl: portable mode: /x/gitfurl-data is a "
+                                               "symbolic link. Nothing was run.")
+
+    def test_a_refused_portable_folder_stops_every_window_start_with_a_dialog(self):
+        """portable_stop runs before the window is chosen; a window start (no argument,
+        --classic or --qt) also shows the refusal as a dialog, the command line does not."""
+        for argv, dialog in (([], True), (["--classic"], True), (["--qt"], True),
+                             (["cli", "doctor"], False)):
+            with self.subTest(argv=argv):
+                with mock.patch("gitfurl.paths.refusal", return_value="portable mode: x"), \
+                        mock.patch("tkinter.Tk"), \
+                        mock.patch("tkinter.messagebox.showerror") as shown, \
+                        mock.patch("gitfurl.qt.main") as qt, \
+                        mock.patch("gitfurl.gui.main") as gui, \
+                        contextlib.redirect_stderr(io.StringIO()) as err:
+                    self.assertEqual(app.main(argv), 2)
+                self.assertEqual(shown.called, dialog)
+                qt.assert_not_called()
+                gui.assert_not_called()
+                self.assertEqual(err.getvalue(), "gitfurl: portable mode: x. Nothing was run.\n")
 
     def test_the_restart_happens_at_most_once(self):
         """The restarted process (its arguments and environment as execve got them) opens

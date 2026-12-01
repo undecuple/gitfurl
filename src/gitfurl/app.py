@@ -64,14 +64,34 @@ def classic_argv() -> list[str]:
     return [sys.executable, "-m", "gitfurl", "--classic"]
 
 
+def portable_env() -> dict[str, str]:
+    """GITFURL_PORTABLE=<the portable folder> when portable mode is on, else nothing. The
+    restarted process must find the same folder: from source, a `gitfurl-data` beside the
+    `gitfurl` command is found through argv[0], which `python -m gitfurl` does not have, so
+    without this the restart would quietly use the home folder. Raises PortableRefused
+    when the folder became unusable after portable_stop checked it."""
+    from gitfurl import paths
+
+    root = paths.portable_root()
+    return {} if root is None else {paths.ENV: str(root)}
+
+
 def restart_classic() -> None:
     """Replace this process (Qt failed while starting, inside its message handler) with a
     fresh one that opens the classic window. GITFURL_UI=tk as well as --classic, so it can
-    never come back here. Never returns."""
+    never come back here, and GITFURL_PORTABLE when portable mode is on (portable_env), so
+    it keeps the same folder. Never returns."""
     sys.stdout.flush()
     sys.stderr.flush()
     argv = classic_argv()
-    env = {**os.environ, "GITFURL_UI": TK}
+    from gitfurl.paths import PortableRefused
+
+    try:
+        env = {**os.environ, "GITFURL_UI": TK, **portable_env()}
+    except PortableRefused as exc:  # never restart into the home folder instead
+        print(f"gitfurl: {exc}. Nothing was run.", file=sys.stderr)
+        sys.stderr.flush()
+        os._exit(2)
     try:
         os.execve(argv[0], argv, env)
     except OSError as exc:
@@ -141,7 +161,7 @@ def portable_stop(window: bool = False) -> int | None:
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if not (argv and argv[0] in ("-h", "--help")):
-        stop = portable_stop(window=not argv)
+        stop = portable_stop(window=argv in ([], ["--classic"], ["--qt"]))
         if stop is not None:
             return stop
     if argv and argv[0] == "cli":
