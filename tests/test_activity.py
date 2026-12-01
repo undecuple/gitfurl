@@ -261,7 +261,8 @@ class TimelineRows(unittest.TestCase):
         tl = SimpleNamespace(add=lambda kind, what, why="", fold=None: rows.append((kind, what)),
                              attach=lambda path: None, log_path=None)
         xplan = SimpleNamespace(archives=[1], target="C:\\Games\\p1", dest=Path("/x"),
-                                dest_chosen=False, file_count=2, total_size=10)
+                                dest_chosen=False, file_count=2, total_size=10, left_out=(),
+                                selection="")
         on_event = route._tl_unpack_start(tl, xplan, Path("/x/stem"), Path("/x/log"))
         ap = SimpleNamespace(path=Path("a.arc"), archive=SimpleNamespace(blocks=[1, 2]), files=[])
         del rows[:]

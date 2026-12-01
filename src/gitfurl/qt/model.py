@@ -269,6 +269,7 @@ def prepare(installer_text: str, opts: Options, title: str | None = None,
         native = choice is not None and choice.route == "native"
         choices.follow(str(installer), window_mode(native, opts.setup_entries, opts.unattended))
         page.picked = choices.picked()
+        choices.language_text = ""  # set again below when the native plan is made
     if choice is None:
         page.route = "unsupported"
         page.problems.append(core.window_words(error or "No route could be chosen."))
@@ -291,6 +292,8 @@ def prepare(installer_text: str, opts: Options, title: str | None = None,
     page.stages = stages_for(page.route, page.create, opts.setup_entries, opts.scan)
     if page.route == "native":
         _native(page, opts, which)
+        if choices is not None and page.native_plan is not None:
+            choices.language_text = page.native_plan.extract.selection
     else:
         _wine(page, opts, which)
     return page

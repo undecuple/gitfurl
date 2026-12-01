@@ -248,6 +248,21 @@ class ArchivePlan:
     dirs: list[int]  # folder ids of the archive's folder entries
 
 
+@dataclass(frozen=True)
+class LeftOut:
+    """An archive the plan leaves out: it is not opened during the unpack and nothing of it
+    is written (ExtractPlan.leaving_out)."""
+
+    name: str  # the archive's file name
+    files: int
+    size: int  # bytes its files would have taken
+    why: str  # as the plan shows it, e.g. "marked for Russian by the installer"
+
+    def text(self) -> str:
+        return (f"{clean(self.name, 80)} ({farc._n(self.files, 'file', 'files')}, "
+                f"{farc._size(self.size)}): {self.why}")
+
+
 @dataclass
 class ExtractPlan:
     installer: Path
@@ -267,6 +282,11 @@ class ExtractPlan:
     # the destination's parts below C:\ (empty: C:\Games\<prefix>); dest is drive_c/<parts>
     dest_parts: tuple[str, ...] = ()
     dest_chosen: bool = False  # another folder than the default was chosen (--dest)
+    # archives left out (gitfurl.route.native_language: the chosen language), and the plan's
+    # one-line account of that choice with its notes; empty when nothing was decided
+    left_out: tuple[LeftOut, ...] = ()
+    selection: str = ""
+    selection_notes: tuple[str, ...] = ()
 
     @property
     def win_parts(self) -> tuple[str, ...]:
@@ -279,6 +299,26 @@ class ExtractPlan:
         parts = default if text is None else parse_destination(text)
         return replace(self, dest=self.prefix.joinpath("drive_c", *parts), dest_parts=parts,
                        dest_chosen=parts != default)
+
+    def leaving_out(self, why: dict[str, str], selection: str = "",
+                    notes: tuple[str, ...] = ()) -> ExtractPlan:
+        """This plan without the archives named in `why` (case-folded file name -> the reason
+        the plan shows). They are not opened during the unpack and nothing of them is
+        written, not even a folder; the totals, the memory line and the decoder notes count
+        only the archives that stay. `selection` and `notes` are the plan's account of the
+        choice (shown even when nothing is left out). Reads nothing."""
+        keep = [ap for ap in self.archives if ap.path.name.casefold() not in why]
+        gone = tuple(LeftOut(ap.path.name, len(ap.files), sum(e.size for _f, _n, e in ap.files),
+                             why[ap.path.name.casefold()])
+                     for ap in self.archives if ap.path.name.casefold() in why)
+        _mem, old = _budget(self.archives)
+        memory, budget_notes = _budget(keep)
+        return replace(self, archives=keep,
+                       total_size=sum(e.size for ap in keep for _f, _n, e in ap.files),
+                       file_count=sum(len(ap.files) for ap in keep), memory=memory,
+                       notes=[n for n in self.notes if n not in old] + budget_notes,
+                       left_out=self.left_out + gone, selection=selection,
+                       selection_notes=tuple(notes))
 
     def archive_warnings(self, ap: ArchivePlan) -> list[str]:
         """The archive's index warnings, worded for this run's file CRC choice."""
@@ -381,6 +421,8 @@ class ExtractPlan:
                          f", {farc._n(len(ap.files), 'file', 'files')})")
             if ap.archive.crc_note:
                 lines.append(f"    {ap.archive.crc_note}")
+        for gone in self.left_out:
+            lines.append(f"  left out, not opened or written: archive {gone.text()}")
         lines.append(f"  in total: {farc._n(self.file_count, 'file', 'files')}, "
                      f"{farc._size(self.total_size)} to write")
         if self.memory:
@@ -488,7 +530,7 @@ def plan_extract(installer: Path, prefix_name: str,
     # the work and memory are linear in the names' length, however deep the paths are.
     names: dict[tuple[int, str], int] = {}
     merged: str | None = None
-    total = count = memory = srep = cm = 0
+    total = count = 0
     for path in paths:
         name = clean(path.name, 80)
         try:
@@ -554,16 +596,28 @@ def plan_extract(installer: Path, prefix_name: str,
                 ap.files.append((cur, parts[-1], entry))
                 total += entry.size
                 count += 1
-        for blk in arc.blocks:
-            memory = max(memory, farc_codecs.chain_memory(blk.method, blk.origsize, CHUNK))
-            srep = max([srep] + [p.budget for p in farc_codecs.stage_plan(blk.method,
-                                                                          blk.origsize)
-                                 if p.stage.name == "srep"])
-            cm = max([cm] + [p.budget for p in farc_codecs.stage_plan(blk.method, blk.origsize)
-                             if p.stage.name == "cm"])
         archives.append(ap)
     if merged:
         notes.append(merged)
+    memory, budget_notes = _budget(archives)
+    notes.extend(budget_notes)
+    plan = ExtractPlan(installer, prefix_name, prefix,
+                       prefix / "drive_c" / DEFAULT_PARENT / prefix_name, archives, total,
+                       count, memory, notes, folders, accept_bad_index_crc, keep_bad_file_crc)
+    return plan.with_destination(dest)
+
+
+def _budget(archives: list[ArchivePlan]) -> tuple[int, list[str]]:
+    """(the most bytes one data block's decoders may hold at once, the srep and cm notes)
+    for these archives."""
+    memory = srep = cm = 0
+    for ap in archives:
+        for blk in ap.archive.blocks:
+            memory = max(memory, farc_codecs.chain_memory(blk.method, blk.origsize, CHUNK))
+            stages = farc_codecs.stage_plan(blk.method, blk.origsize)
+            srep = max([srep] + [p.budget for p in stages if p.stage.name == "srep"])
+            cm = max([cm] + [p.budget for p in stages if p.stage.name == "cm"])
+    notes = []
     if srep:
         notes.append(f"srep keeps up to {farc._size(srep)} of earlier output, pending matches "
                      "or its input between its blocks (counted in the memory line); data that "
@@ -572,10 +626,7 @@ def plan_extract(installer: Path, prefix_name: str,
         notes.append(f"the cm stage decodes {cm} job{'s' if cm > 1 else ''} at a time, each "
                      f"up to {farc._size(farc_codecs.CM_JOB_MEMORY)} (counted in the memory "
                      "line), with gitfurl's native decoder module")
-    plan = ExtractPlan(installer, prefix_name, prefix,
-                       prefix / "drive_c" / DEFAULT_PARENT / prefix_name, archives, total,
-                       count, memory, notes, folders, accept_bad_index_crc, keep_bad_file_crc)
-    return plan.with_destination(dest)
+    return memory, notes
 
 
 def _windows_problem(part: str) -> bool:
@@ -618,6 +669,7 @@ class ExtractResult:
     incomplete: str | None = None  # a file that was being written when it ended early
     stopped: bool = False
     error: str | None = None
+    left_out: tuple[LeftOut, ...] = ()  # archives the plan left out (never opened or written)
 
     @property
     def ok(self) -> bool:
@@ -628,6 +680,9 @@ class ExtractResult:
         out = [(f"Extraction {head}: {farc._n(self.files, 'file', 'files')} "
                f"({farc._size(self.bytes_written)}) written to {self.dest}. "
                "Files extracted; nothing was installed.")]
+        for gone in self.left_out:
+            out.append(f"left out, as the plan said (not written, not counted above): archive "
+                       f"{gone.text()}")
         if self.error:
             out.append(f"error: {self.error}")
         if self.incomplete:
@@ -865,7 +920,8 @@ def _write_all(plan, opened, root, cancel, on_progress, on_event=None,
                act=None) -> ExtractResult:
     from gitfurl.activity import Activity
 
-    res = ExtractResult(plan.dest, keep_bad_file_crc=plan.keep_bad_file_crc)
+    res = ExtractResult(plan.dest, keep_bad_file_crc=plan.keep_bad_file_crc,
+                        left_out=plan.left_out)
     act = act if act is not None else Activity()
     used = [{e.block for _f, _n, e in ap.files} for _fd, ap in opened]
     act.begin_run(sum(b.compsize for (_fd, ap), ks in zip(opened, used)

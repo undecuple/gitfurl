@@ -1,0 +1,235 @@
+"""The chosen language on the native route (gitfurl.setup_choices.language_cut,
+gitfurl.route.native_language): FreeArc archives that the setup's own entries tie to other
+languages are left out, and the plan, the result and the timeline say so. Synthetic Inno Setup
+installers (tests/inno_writer.py) and FreeArc archives (tests/farc_writer.py) only, built in a
+temporary folder; nothing runs, and the unpack writes into a temporary prefix."""
+
+import io
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest import mock
+
+try:
+    import inno_writer as w
+    from farc_writer import F, make_archive
+except ImportError:  # python -m unittest tests.test_native_language
+    from tests import inno_writer as w
+    from tests.farc_writer import F, make_archive
+
+from gitfurl import cli
+from gitfurl import setup_choices as sc
+from gitfurl.detect import detect
+from gitfurl.route import NativeInstallPlan, choose_route, native_language, run_native
+from gitfurl.timeline import Timeline
+
+LANGS = [("en", 0x0409), ("russian", 0x0419)]
+UNARC = "{tmp}\\unarc.exe"
+
+
+def unpack(archive: str, languages: str = "", components: str = "") -> w.WRun:
+    """A [Run] entry that unpacks `archive` beside the installer, as a script would."""
+    return w.WRun(UNARC, parameters=f'x -y "{{src}}\\{archive}" -dp"{{app}}"',
+                  languages=languages, components=components, flags=("skip if silent",))
+
+
+def run_cli(*argv):
+    out, err = io.StringIO(), io.StringIO()
+    with redirect_stdout(out), redirect_stderr(err):
+        code = cli.main(list(argv))
+    return code, out.getvalue(), err.getvalue()
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.base = Path(self._tmp.name)
+        self.src = self.base / "src"
+        self.src.mkdir()
+        self.setup = self.src / "setup.exe"
+        self.data = self.base / "data"
+        self.env = {"XDG_DATA_HOME": str(self.data), "XDG_STATE_HOME": str(self.base / "state"),
+                    "HOME": str(self.base)}
+        patcher = mock.patch.dict("os.environ", self.env)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.prefix = self.data / "gitfurl" / "prefixes" / "p1"
+
+    def make(self, run=(), files=(), components=(), code=(), languages=LANGS):
+        """setup.exe and three archives sharing its name: setup-01.bin (the game files),
+        setup-02.bin (English speech) and setup-03.bin (Russian speech)."""
+        data, _ = w.build(w.Spec(languages=list(languages), files=list(files), run=list(run),
+                                 components=list(components),
+                                 code=w.code_blob(list(code)) if code else b""))
+        self.setup.write_bytes(data)
+        for name, content in (("setup-01.bin", [F("Game.exe", b"MZ" + bytes(300)),
+                                                F("base.dat", b"b" * 100)]),
+                              ("setup-02.bin", [F("speech_en.dat", b"e" * 70)]),
+                              ("setup-03.bin", [F("speech_ru.dat", b"r" * 90),
+                                                F("fonts_ru.dat", b"f" * 10)])):
+            (self.src / name).write_bytes(make_archive([("storing", content)], ("",)))
+        choice = choose_route(self.setup, "p1", detect(self.setup), "native", self.env)
+        self.assertEqual(choice.route, "native", choice.line())
+        return choice
+
+    def cut(self, choice, language=None):
+        picked = sc.pick(self.setup, sc.MODE_NATIVE,
+                         answers={"language": language} if language else None)
+        return picked, native_language(choice, picked)
+
+    def tied(self):
+        return self.make(run=[unpack("setup-01.bin"), unpack("setup-02.bin", "en"),
+                              unpack("setup-03.bin", "russian")])
+
+
+class CutTests(Base):
+    def test_english_leaves_out_the_archive_marked_russian(self):
+        _picked, choice = self.cut(self.tied())
+        x = choice.extract
+        self.assertEqual([ap.path.name for ap in x.archives], ["setup-01.bin", "setup-02.bin"])
+        self.assertEqual([g.name for g in x.left_out], ["setup-03.bin"])
+        self.assertEqual(x.selection, "Language: En. Leaving out 2 files (archive setup-03.bin) "
+                                      "marked for Russian by the installer.")
+        self.assertEqual((x.file_count, x.total_size), (3, 302 + 100 + 70))
+
+    def test_russian_is_the_mirror(self):
+        _picked, choice = self.cut(self.tied(), "russian")
+        x = choice.extract
+        self.assertEqual([g.name for g in x.left_out], ["setup-02.bin"])
+        self.assertEqual(x.selection, "Language: Russian. Leaving out 1 file (archive "
+                                      "setup-02.bin) marked for En by the installer.")
+        self.assertEqual(x.file_count, 4)
+
+    def test_an_entry_for_both_languages_keeps_the_archive(self):
+        choice = self.make(run=[unpack("setup-02.bin", "en"), unpack("setup-03.bin", "russian"),
+                                unpack("setup-03.bin", "en russian")])
+        _picked, choice = self.cut(choice)
+        self.assertEqual(choice.extract.left_out, ())
+        self.assertIn("No archive is marked only for other languages",
+                      choice.extract.selection)
+
+    def test_an_external_files_entry_ties_an_archive(self):
+        choice = self.make(files=[w.WFile("{tmp}\\setup-03.bin", kind="external",
+                                          source="{src}\\setup-03.bin", languages="russian")])
+        _picked, choice = self.cut(choice)
+        self.assertEqual([g.name for g in choice.extract.left_out], ["setup-03.bin"])
+
+    def test_a_condition_that_is_not_understood_keeps_the_archive(self):
+        choice = self.make(run=[unpack("setup-03.bin", "russian and (")])
+        _picked, choice = self.cut(choice)
+        x = choice.extract
+        self.assertEqual(x.left_out, ())
+        self.assertEqual(len(x.archives), 3)
+        self.assertEqual(x.selection_notes, ("setup-03.bin is kept: an entry that names it has "
+                                             "a Languages condition gitfurl does not "
+                                             "understand",))
+
+    def test_code_that_also_names_the_archive_keeps_it(self):
+        choice = self.make(run=[unpack("setup-03.bin", "russian")],
+                           code=["{src}\\setup-03.bin"])
+        _picked, choice = self.cut(choice)
+        self.assertEqual(choice.extract.left_out, ())
+        self.assertIn("the script's [Code] also names it", choice.extract.selection_notes[0])
+
+    def test_no_markings_gives_the_note(self):
+        choice = self.make(run=[unpack("setup-02.bin"), unpack("setup-03.bin")])
+        _picked, choice = self.cut(choice)
+        self.assertEqual(choice.extract.left_out, ())
+        self.assertEqual(choice.extract.selection,
+                         "This installer offers En and Russian. gitfurl can't tell which "
+                         "files belong to which language (the choice is made in Setup's own "
+                         "code), so it unpacks all of them.")
+
+    def test_a_component_for_one_language_ties_its_archive(self):
+        comps = [("main", "", 1, "Game files"),
+                 ("voices_ru", "", 0, "Russian speech", "russian")]
+        choice = self.make(components=comps,
+                           run=[unpack("setup-03.bin", components="voices_ru")])
+        _picked, en = self.cut(choice)
+        self.assertEqual([g.name for g in en.extract.left_out], ["setup-03.bin"])
+        _picked, ru = self.cut(choice, "russian")
+        self.assertEqual(ru.extract.left_out, ())
+
+    def test_one_language_changes_nothing(self):
+        choice = self.make(run=[unpack("setup-03.bin", "en")], languages=[("en", 0x0409)])
+        picked, after = self.cut(choice)
+        self.assertIs(after, choice)
+
+    def test_every_archive_marked_away_keeps_them_all(self):
+        choice = self.make(run=[unpack(n, "russian") for n in
+                                ("setup-01.bin", "setup-02.bin", "setup-03.bin")])
+        _picked, choice = self.cut(choice)
+        self.assertEqual(choice.extract.left_out, ())
+        self.assertIn("leaves out none of them", choice.extract.selection_notes[-1])
+
+
+class PlanAndRunTests(Base):
+    def test_cli_dry_run_says_what_is_left_out(self):
+        self.tied()
+        code, out, err = run_cli("install", str(self.setup), "--prefix", "p1", "--dry-run",
+                                 "--route", "native")
+        self.assertEqual(code, 0, err)
+        self.assertIn("on this route only the language is used: archives that Setup's own "
+                      "entries mark for another language are left out", out)
+        self.assertIn("  language used: En (the script's first language; choose another in "
+                      "Setup's choices or with --language)", out)
+        self.assertIn("  Language: En. Leaving out 2 files (archive setup-03.bin) marked for "
+                      "Russian by the installer.", out)
+        self.assertIn("left out, not opened or written: archive setup-03.bin (2 files, 100 bytes): "
+                      "marked for Russian by the installer", out)
+        self.assertIn("in total: 3 files", out)
+        code, out, err = run_cli("install", str(self.setup), "--prefix", "p1", "--dry-run",
+                                 "--route", "native", "--language", "russian")
+        self.assertEqual(code, 0, err)
+        self.assertIn("language used: Russian (your answer)", out)
+        self.assertIn("Leaving out 1 file (archive setup-02.bin) marked for En", out)
+
+    def test_cli_note_without_markings(self):
+        self.make()
+        code, out, err = run_cli("install", str(self.setup), "--prefix", "p1", "--dry-run",
+                                 "--route", "native")
+        self.assertEqual(code, 0, err)
+        self.assertIn("This installer offers En and Russian. gitfurl can't tell", out)
+
+    def test_unpack_writes_only_the_chosen_language_and_counts_it(self):
+        picked, choice = self.cut(self.tied(), "russian")
+        (self.prefix / "drive_c").mkdir(parents=True)
+        tl = Timeline()
+        plan = NativeInstallPlan(self.setup, "p1", self.prefix, choice, False, choices=picked)
+        res = run_native(plan, env=self.env, timeline=tl)
+        self.assertEqual(res.status, 0, res.lines)
+        dest = choice.extract.dest
+        self.assertEqual(sorted(p.name for p in dest.rglob("*")),
+                         ["Game.exe", "base.dat", "fonts_ru.dat", "speech_ru.dat"])
+        self.assertEqual((res.result.files, res.result.bytes_written), (4, 302 + 100 + 90 + 10))
+        self.assertIn("left out, as the plan said (not written, not counted above): archive "
+                      "setup-02.bin (1 file, 70 bytes): marked for En by the installer", res.lines)
+        log = res.log_path.read_text()
+        self.assertIn("language: Language: Russian. Leaving out 1 file", log)
+        self.assertNotIn("archive: " + str(self.src / "setup-02.bin"), log)
+        rows = [(e.kind, e.what) for e in tl.entries()]
+        self.assertIn(("skip", "Language: Russian. Leaving out 1 file (archive setup-02.bin) "
+                       "marked for En by the installer."), rows)
+        tl.close()
+
+
+class CardTests(Base):
+    def test_native_card_answers_only_the_language(self):
+        from gitfurl.planview import ChoicesState
+
+        self.tied()
+        state = ChoicesState()
+        state.follow(str(self.setup), sc.MODE_NATIVE)
+        self.assertTrue(state.live)
+        rows = {r.key: r for r in state.rows()}
+        self.assertTrue(rows["language"].enabled)
+        state.set_values({"language": "russian"})
+        picked = state.picked()
+        self.assertEqual(picked.choice.language, "russian")
+        self.assertEqual(picked.language_source(), "your answer")
+
+
+if __name__ == "__main__":
+    unittest.main()
