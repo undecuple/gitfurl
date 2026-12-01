@@ -48,6 +48,13 @@ Download all four files from the [v1.6.0 release](https://github.com/undecuple/g
 
 Go on only if the check reports all three files as OK. `SHA256SUMS` comes from the same release as the files, so the check finds a damaged or incomplete download. It does not find a release that was changed on purpose: whoever changed the files could change `SHA256SUMS` too.
 
+Releases after v1.6.0 also carry a signed build provenance attestation for each file, made by the release workflow. With the [GitHub CLI](https://cli.github.com/) you can check that the program was built by that workflow from the release's tagged source:
+
+    gh attestation verify gitfurl-vX.Y.Z-linux-x86_64 --repo undecuple/gitfurl \
+      --signer-workflow undecuple/gitfurl/.github/workflows/release.yml
+
+This needs a network connection to GitHub. v1.6.0 and earlier releases have no attestation.
+
 Run the program from that folder, or put it on your PATH as `gitfurl` (the name used below).
 
 The [install script](docs/user-guide.md#install-script) can also download and check the program for you, without sudo. It checks against the same release's `SHA256SUMS`, so it has the same limit. To read the script first:
