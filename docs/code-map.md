@@ -274,6 +274,10 @@ flowchart LR
       n2["tools/build_codecs.sh (maturin==1.15.0)"]
       n3["cm_available() check, then pytest with gitfurl._codecs"]
     end
+    subgraph qtj["qt job (Python 3.11 and 3.12, ubuntu-24.04)"]
+      q1["PySide6_Essentials==6.12.0 import check (offscreen platform)"]
+      q2["PYTHONPATH=src pytest tests/test_qt_*.py offscreen; fails on any skip"]
+    end
     c5["secrets job: gitleaks over the whole history"]
     c6["artwork job: make_manual_assets.py --check, two --social-png renders with pinned resvg 0.50.0, compared with the tracked PNG"]
   end
