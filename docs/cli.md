@@ -1,6 +1,6 @@
 # Command line
 
-`gitfurl` with no arguments opens the window. The command line is opt-in, behind `gitfurl cli`. It uses the same code, the same plan and the same approval. This page lists every command and option, then recipes for common tasks. What happens inside a run is in [pipeline.md](pipeline.md); the longer explanations are in the [user guide](user-guide.md).
+`gitfurl` with no arguments opens the window: the booklet window, or the classic one with `gitfurl --classic` (also `GITFURL_UI=tk`, or Window: Classic saved in Settings; `--qt` and `GITFURL_UI=qt` ask for the booklet window by name). When the booklet window cannot load or start, plain `gitfurl` prints one line on stderr and opens the classic window; see [Start the app](user-guide.md#start-the-app). The command line is opt-in, behind `gitfurl cli`. It uses the same code, the same plan and the same approval. This page lists every command and option, then recipes for common tasks. What happens inside a run is in [pipeline.md](pipeline.md); the longer explanations are in the [user guide](user-guide.md).
 
 In a source checkout, write `PYTHONPATH=src python3 -m gitfurl` where this page says `gitfurl`. Downloads and the install script are in the [README](../README.md#get-it); the script's `--run` option previews a plan without installing gitfurl.
 
@@ -8,8 +8,9 @@ In a source checkout, write `PYTHONPATH=src python3 -m gitfurl` where this page 
 
 ```mermaid
 flowchart LR
-  g["gitfurl"] --> w["(no arguments)<br/>the window"]
-  g --> h["-h, --help<br/>three-line usage"]
+  g["gitfurl"] --> w["(no arguments)<br/>the booklet window"]
+  g --> classic["--classic<br/>the classic window"]
+  g --> h["-h, --help<br/>short usage"]
   g --> t["tui FILE<br/>terminal plan preview"]
   g --> c["cli"]
   c --> v["--version"]

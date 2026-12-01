@@ -1,8 +1,8 @@
 # PyInstaller spec for the release program (.github/workflows/release.yml):
 #   pyinstaller --noconfirm packaging/gitfurl.spec
-# One Linux file with the Tk window (the default), the Qt window when PySide6 is installed in
-# the build environment (packaging/release-requirements.txt), the native decoder module when
-# it was built (tools/build_codecs.sh), the fonts, the icon and the house pictures.
+# One Linux file with the Qt window (the default; PySide6 must be installed in the build
+# environment, packaging/release-requirements.txt), the classic Tk window, the native decoder
+# module when it was built (tools/build_codecs.sh), the fonts, the icon and the house pictures.
 #
 # Of Qt it keeps what gitfurl.qt imports (QtCore, QtGui, QtWidgets, QtSvg), the xcb platform
 # plugin (and offscreen, for the release build's check), the plugins those need for input,

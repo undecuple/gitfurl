@@ -18,7 +18,10 @@ classifiers = [
   "Operating System :: POSIX :: Linux",
   "Programming Language :: Python :: 3",
 ]
-dependencies = []
+# The booklet window (the default): only the Essentials part of PySide6 (QtCore, QtGui,
+# QtWidgets, QtSvg; shiboken6 comes with it). The PySide6 package itself would also pull
+# Addons, WebEngine and Pdf. Without it gitfurl opens the classic Tk window.
+dependencies = ["PySide6-Essentials>=6.6"]
 
 [project.urls]
 Homepage = "https://github.com/undecuple/gitfurl"
@@ -26,7 +29,6 @@ Issues = "https://github.com/undecuple/gitfurl/issues"
 
 [project.optional-dependencies]
 dev = ["pytest", "ruff"]
-qt = ["PySide6>=6.6"]
 
 [project.scripts]
 gitfurl = "gitfurl.app:main"

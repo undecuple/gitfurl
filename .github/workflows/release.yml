@@ -82,19 +82,21 @@ jobs:
           # The Qt window, built offscreen: gitfurl --qt-selftest exits 1 when the house
           # pictures, Open Sans or the xcb platform plugin are missing from the program.
           QT_QPA_PLATFORM=offscreen ./dist/gitfurl --qt-selftest
-          # The window should stay open until timeout stops it (exit status 124). The status
+          # The classic window should stay open until timeout stops it (exit status 124). The status
           # is taken inside xvfb-run: its own exit status can also report a failed clean-up
           # of its temporary folder (status 5), which says nothing about the program.
           set +e
-          xvfb-run -a sh -c 'timeout 6 ./dist/gitfurl; echo $? > window-status.txt'
+          xvfb-run -a sh -c 'timeout 6 ./dist/gitfurl --classic; echo $? > window-status.txt'
           echo "xvfb-run exit status: $?"
           status=$(cat window-status.txt 2>/dev/null)
           test "$status" = 124 || { echo "window did not stay open (status ${status:-none})"; exit 1; }
-          # The same for the Qt window on the xcb platform plugin (the default window stays Tk).
-          xvfb-run -a sh -c 'GITFURL_UI=qt timeout 6 ./dist/gitfurl; echo $? > qt-window-status.txt'
+          # The same for the default, the Qt window, on the xcb platform plugin. A fallback to
+          # the classic window would also stay open: its stderr line fails the step.
+          xvfb-run -a sh -c 'timeout 6 ./dist/gitfurl 2> qt-window-stderr.txt; echo $? > qt-window-status.txt'
           echo "xvfb-run exit status: $?"
           status=$(cat qt-window-status.txt 2>/dev/null)
           test "$status" = 124 || { echo "Qt window did not stay open (status ${status:-none})"; exit 1; }
+          if grep -q "opening the classic window" qt-window-stderr.txt; then cat qt-window-stderr.txt; echo "the default opened the classic window"; exit 1; fi
       # What PyInstaller put into the program, read back from the built file, with the
       # versions of the runner's libraries that CPython reports. THIRD_PARTY.md names the
       # components; this list records what this build actually contains.

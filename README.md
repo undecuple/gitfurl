@@ -36,9 +36,9 @@ Gitfurl is a Linux app with a window and a command line. You give it a Windows i
 
 > **Current release: [v1.6.0](https://github.com/undecuple/gitfurl/releases/tag/v1.6.0).** The Linux x86-64 program includes the native cm and rolz decoders. The release build checked that the program reports both decoders and that its window stays open for 6 seconds on a virtual display. Whether any particular installer works is not known. See [tested setups and known issues](docs/status.md).
 
-![The Library page: three Wine prefixes, each with its folder, a Delete button and the word ready](docs/screenshot.png)
+![The booklet window's Build page with a synthetic installer chosen: step 1 lists the parts (setup.exe, one archive, the prefix "default") beside the house outline, step 2 says gitfurl unpacks the files itself and shows Setup's tasks, step 3 has the Build it button](docs/screenshot.png)
 
-*The Library page on 2026-11-30, with three demo prefixes (empty folders) in a demo home folder, on a virtual display. No installer or Wine was run. The footer's "Wine: ok" and "umu-run: missing" were set by the screenshot script. More pictures are in the [user guide](docs/user-guide.md).*
+*The booklet window's Build page on 2026-12-01, from the code after 1.6.0, on a virtual display in a demo home folder (`/home/demo`). The installer is a synthetic Inno Setup file with one small archive of made-up data, built by the test helpers; nothing was run. The screenshot script chose the existing demo prefix "default" and set the tool checks (Wine found, umu-run missing). More pictures are in the [user guide](docs/user-guide.md).*
 
 <p align="center"><img src="docs/assets/divider-parts.svg" width="660" alt=""></p>
 
@@ -78,21 +78,21 @@ With `--run` you can preview a plan without installing gitfurl:
 
 ### Nix (source checkout)
 
-In the repository folder: `nix run .` starts the app, `nix build .` builds it, and `nix profile install .` installs it into your profile. The package includes tkinter, the native cm, rolz, tor and grzip decoders, the icons and a menu entry. Wine, umu-run and optional tools such as bubblewrap are not included; put the ones you need on PATH. `nix run . -- cli doctor` shows whether the decoders are there.
+In the repository folder: `nix run .` starts the app, `nix build .` builds it, and `nix profile install .` installs it into your profile. The package includes PySide6 (for the booklet window; nixpkgs' PySide6 is the whole of Qt for Python, a large download), tkinter, the native cm, rolz, tor and grzip decoders, the icons and a menu entry. Wine, umu-run and optional tools such as bubblewrap are not included; put the ones you need on PATH. `nix run . -- cli doctor` shows whether the decoders are there.
 
 ### Use it
 
 1. Run `gitfurl cli doctor`. It checks what is installed and changes nothing. You need Wine to run Setup or to create a prefix. Proton has its own needs; see the [user guide](docs/user-guide.md).
-2. Start `gitfurl` with no arguments. It opens on the Library.
-3. In the Library, create or open a prefix, then choose the installer.
-4. Read the plan, press **Run installer**, and confirm.
-5. Look at the result, the timeline and the log.
+2. Start `gitfurl` with no arguments. It opens the booklet window on its **Build** page. (`gitfurl --classic` opens the classic window, the only window up to v1.6.0; see the [user guide](docs/user-guide.md#the-classic-window).)
+3. **Pick your installer.** gitfurl names a new prefix after the game, or you choose an existing one under Advanced.
+4. **Check the plan**, press **Build it**, read the approval and confirm.
+5. Watch it build, then look at the result, the timeline and the log.
 
 To see the same plan in a terminal without running anything: `gitfurl cli install /path/to/setup.exe --dry-run`.
 
-**From a source checkout:** use Python 3.11 or newer, with tkinter for the window. In the repository folder, write `PYTHONPATH=src python -m gitfurl` where this page says `gitfurl`. The native module is optional there; see the [development guide](docs/development.md).
+**From a source checkout:** use Python 3.11 or newer, with PySide6 for the booklet window (`pip install PySide6-Essentials`, or `pip install .`, which installs it) or tkinter for the classic window. Without PySide6, gitfurl says so in one line and opens the classic window. In the repository folder, write `PYTHONPATH=src python -m gitfurl` where this page says `gitfurl`. The native module is optional there; see the [development guide](docs/development.md).
 
-Text size, reduced motion and the window size are under **View** and in **Settings**. Adding gitfurl to your desktop menu and deleting a prefix both show a plan and ask first.
+Text size, the window size and which window opens (**Window: Booklet (Qt) / Classic**) are in **Settings**. Adding gitfurl to your desktop menu and deleting a prefix both show a plan and ask first.
 
 <p align="center"><img src="docs/assets/divider-step.svg" width="660" alt=""></p>
 

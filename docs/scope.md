@@ -67,5 +67,5 @@ Searching for or downloading installers or games, bundled installers or assets, 
 
 ## Limitations and open questions
 - Wine was not available when M1 was written, so `doctor` was first tested with mocks only.
-- Interfaces: the window (tkinter), the command line (`gitfurl cli`), and a [terminal plan preview](cli.md#terminal-plan-preview-from-source) (`gitfurl tui`).
+- Interfaces: the window (the booklet window, PySide6; the classic window, tkinter), the command line (`gitfurl cli`), and a [terminal plan preview](cli.md#terminal-plan-preview-from-source) (`gitfurl tui`).
 - Licence: GPL-3.0-or-later.

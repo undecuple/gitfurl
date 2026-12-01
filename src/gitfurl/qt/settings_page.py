@@ -162,9 +162,21 @@ class SettingsPage:
         self.motion = self._check(window, "Reduce motion",
                                   "The classic window's page glide. This window has no motion "
                                   "to reduce.")
-        self.classic = self._check(window, "Use the classic window",
-                                   "When on, gitfurl opens the classic window at start. "
-                                   "gitfurl --qt still opens this one.")
+        # Which window plain gitfurl opens: the same words as the classic window's row
+        window.addWidget(label(viewprefs.WINDOW_TITLE, "settingname"))
+        win_row = QHBoxLayout()
+        self.window_group = QButtonGroup(self.widget)
+        self.window_radio: dict[str, QRadioButton] = {}
+        for key, text in (("booklet", viewprefs.WINDOW_BOOKLET),
+                          ("classic", viewprefs.WINDOW_CLASSIC)):
+            radio = QRadioButton(text)
+            radio.toggled.connect(self.changed)
+            self.window_group.addButton(radio)
+            win_row.addWidget(radio)
+            self.window_radio[key] = radio
+        win_row.addStretch(1)
+        window.addLayout(win_row)
+        window.addWidget(label(viewprefs.WINDOW_NOTE, "muted"))
 
         save_row = QHBoxLayout()
         self.save_btn = QPushButton("Save", objectName="primary")
@@ -221,7 +233,7 @@ class SettingsPage:
         self.lang_note.setText(tr(view.language, "language_note"))
         self.remember.setChecked(view.remember_size)
         self.motion.setChecked(view.reduced_motion)
-        self.classic.setChecked(view.window == "classic")
+        self.window_radio[view.window].setChecked(True)
         self.detailed.setChecked(inst.detailed_log)
         self.scan.setChecked(inst.scan)
         self.changes.setChecked(inst.show_changes)
@@ -240,7 +252,8 @@ class SettingsPage:
         lang = next((k for k, r in self.lang_radio.items() if r.isChecked()), "en")
         view = replace(viewprefs.load(), text_size=size, remember_size=self.remember.isChecked(),
                        reduced_motion=self.motion.isChecked(),
-                       window="classic" if self.classic.isChecked() else "booklet",
+                       window="classic" if self.window_radio["classic"].isChecked()
+                       else "booklet",
                        language=lang)
         inst = replace(installprefs.load(), detailed_log=self.detailed.isChecked(),
                        scan=self.scan.isChecked(), show_changes=self.changes.isChecked(),

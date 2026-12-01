@@ -21,7 +21,15 @@ from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import (
+    QSize,
+    Qt,
+    QThread,
+    QtMsgType,
+    QTimer,
+    Signal,
+    qInstallMessageHandler,
+)
 from PySide6.QtGui import (
     QFont,
     QFontDatabase,
@@ -49,6 +57,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QRadioButton,
     QScrollArea,
+    QSizePolicy,
     QStackedWidget,
     QTabWidget,
     QToolButton,
@@ -134,6 +143,7 @@ NEEDED_COLOURS = {"installer": theme.WORKSHOP_BLUE, "archives": theme.WORKSHOP_L
 CLEANUP_WORDS = {"none": "Keep the installer", "installer": "Delete the installer",
                  "folder": "Delete the installer's whole folder"}
 CHANGES_SHORT = "What the installer changed"
+ADVANCED_MAX = 900  # Advanced's box grows to its rows up to this height, then scrolls
 FIND_SHORT = "The installed program (a guess)"
 DISC_LEAD = ("gitfurl detaches it when you choose another installer, press Detach or close the "
              "window.")
@@ -493,8 +503,11 @@ class BookletWindow(QMainWindow):
         self.silent_btn.clicked.connect(lambda: self.choose_setup_mode(True))
         self.wizard_btn = QPushButton("Use installer wizard")
         self.wizard_btn.clicked.connect(lambda: self.choose_setup_mode(False))
-        chead.addWidget(self.silent_btn)
-        chead.addWidget(self.wizard_btn)
+        mode_row = QHBoxLayout()  # their own row under the title: the column can be narrow
+        mode_row.addWidget(self.silent_btn)
+        mode_row.addWidget(self.wizard_btn)
+        mode_row.addStretch(1)
+        chl.addLayout(mode_row)
         self.choices_note = label("", "muted")
         chl.addWidget(self.choices_note)
         self.choices_scroll = QScrollArea(objectName="advanced")
@@ -533,9 +546,11 @@ class BookletWindow(QMainWindow):
         self.delete_image_box.toggled.connect(lambda on: self._set(delete_image=on))
         self.delete_image_box.hide()
         xl.addWidget(self.delete_image_box)
-        also = QHBoxLayout()
+        # one line when the column has room, else one switch per line (_fit_also): never cut
+        self.also = also = QBoxLayout(QBoxLayout.LeftToRight)
         also.setSpacing(S["md"])
-        also.addWidget(label("Also show:", "muted", wrap=False))
+        self.also_label = label("Also show:", "muted", wrap=False)
+        also.addWidget(self.also_label)
         self.changes_check = QCheckBox(CHANGES_SHORT)
         self.changes_check.setToolTip(core.CHANGES_NOTE + " Setup route only: on, gitfurl "
                                       "runs Setup.")
@@ -546,7 +561,13 @@ class BookletWindow(QMainWindow):
         also.addWidget(self.changes_check)
         also.addWidget(self.find_check)
         also.addStretch(1)
-        xl.addLayout(also)
+        # the row never widens the column (that would make it fit itself): _fit_also picks one
+        # line only when the box already has room for all of it
+        self.also_box = QWidget()
+        also.setContentsMargins(0, 0, 0, 0)
+        self.also_box.setLayout(also)
+        self.also_box.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        xl.addWidget(self.also_box)
         self.after_box.hide()
         al.addWidget(self.after_box)
         self.switches["show_changes"] = self.changes_check
@@ -563,7 +584,7 @@ class BookletWindow(QMainWindow):
         al.addLayout(row)
         self.advanced = QScrollArea(objectName="advanced")
         self.advanced.setWidgetResizable(True)
-        self.advanced.setFixedHeight(200)
+        self.advanced.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.advanced.setWidget(self._advanced_rows())
         self.advanced.hide()
         al.addWidget(self.advanced)
@@ -1082,6 +1103,8 @@ class BookletWindow(QMainWindow):
                "Build it is off until the checks pass.")
         self.reason.setText(why)
         self.choose.setEnabled(not busy)
+        QTimer.singleShot(0, self._fit_also)  # once the boxes have their new widths
+        self._fit_advanced()  # a row of Advanced may have been shown or hidden
 
     def _fill_options(self, page, busy: bool, scan_ok: bool, scan_reason: str, on_disc: bool):
         """The disc sub-step, the scan callout and the last step's options, from self.opts."""
@@ -1260,6 +1283,32 @@ class BookletWindow(QMainWindow):
         self.adv_toggle.setText("Advanced \u25be" if show else "Advanced \u25b8")
         if show:
             self._fill_prefixes()
+            self._fit_advanced()
+
+    def _fit_also(self):
+        """3a's "Also show" switches on one line when the box is wide enough for all of
+        their text, else one per line."""
+        if self.after_box.isHidden():
+            return
+        parts = (self.also_label, self.changes_check, self.find_check)
+        need = sum(w.sizeHint().width() for w in parts) + 2 * S["md"]
+        wide = need <= self.also_box.width()
+        self.also.setDirection(QBoxLayout.LeftToRight if wide else QBoxLayout.TopToBottom)
+        self.also.setSpacing(S["md"] if wide else S["xs"])
+
+    def _fit_advanced(self):
+        """Advanced, when open, is as tall as its rows (the page scrolls instead), at most
+        ADVANCED_MAX; it scrolls on its own only past that."""
+        if self.advanced.isHidden():
+            return
+        inner = self.advanced.widget()
+        lay = inner.layout()
+        lay.activate()
+        width = max(self.advanced.viewport().width(), inner.minimumSizeHint().width())
+        height = (lay.totalHeightForWidth(width) if lay.hasHeightForWidth()
+                  else inner.sizeHint().height())
+        frame = 2 * self.advanced.frameWidth()
+        self.advanced.setFixedHeight(min(ADVANCED_MAX, height + frame))
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -1271,6 +1320,8 @@ class BookletWindow(QMainWindow):
             self._fit()
             self.refresh()
         self.sections.setDirection(QBoxLayout.LeftToRight if wide else QBoxLayout.TopToBottom)
+        QTimer.singleShot(0, self._fit_also)
+        QTimer.singleShot(0, self._fit_advanced)  # its width, and so its height, changed
         self.house.set_side(HOUSE_WIDE if wide else HOUSE_NARROW)
         self.body.setSpacing(S["lg"] if wide else S["md"])
 
@@ -1933,8 +1984,33 @@ def load_fonts() -> None:
         QFontDatabase.addApplicationFont(str(folder / "OpenSans.ttf"))
 
 
-def application() -> QApplication:
-    app = QApplication.instance() or QApplication(sys.argv[:1])
+def make_qapplication(on_start_failure=None) -> QApplication:
+    """The QApplication. With on_start_failure, a fatal Qt message while it is made (no
+    platform plugin, no display, a missing library) goes to on_start_failure(message), which
+    must not return (Qt aborts after it); other messages from that moment are kept and
+    printed once Qt has started. Afterwards Qt's own message handling is back."""
+    app = QApplication.instance()
+    if app is not None or on_start_failure is None:
+        return app or QApplication(sys.argv[:1])
+    kept: list[str] = []
+
+    def during_start(kind, _context, message):
+        if kind == QtMsgType.QtFatalMsg:
+            on_start_failure(message)
+        kept.append(message)
+
+    qInstallMessageHandler(during_start)
+    try:
+        app = QApplication(sys.argv[:1])
+    finally:
+        qInstallMessageHandler(None)
+    for message in kept:
+        print(message, file=sys.stderr)
+    return app
+
+
+def application(on_start_failure=None) -> QApplication:
+    app = make_qapplication(on_start_failure)
     app.setApplicationName("gitfurl")
     QGuiApplication.setDesktopFileName("gitfurl")
     load_fonts()
@@ -1947,10 +2023,10 @@ def application() -> QApplication:
     return app
 
 
-def run() -> int:
+def run(on_start_failure=None) -> int:
     prefs = viewprefs.load()
     style.TEXT_SCALE = prefs.scale  # the saved text size, before the stylesheet is made
-    app = application()
+    app = application(on_start_failure)
     win = BookletWindow()
     install_excepthook(win)
     width, height = (1440, 900)
