@@ -80,7 +80,7 @@
         } ''
           export HOME="$TMPDIR"
           gitfurl cli doctor > report
-          grep -Fx 'native decoders: cm, rolz' report
+          grep -Fx 'native decoders: cm, rolz, tor, grzip' report
           test -f ${self.packages.${pkgs.stdenv.hostPlatform.system}.gitfurl}/share/applications/gitfurl.desktop
           test -f ${self.packages.${pkgs.stdenv.hostPlatform.system}.gitfurl}/share/icons/hicolor/256x256/apps/gitfurl.png
           touch "$out"

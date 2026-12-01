@@ -25,7 +25,7 @@ class SwitchTests(unittest.TestCase):
         return code, err.getvalue()
 
     def test_qt_without_pyside6_is_one_line_and_exit_2(self):
-        for argv, env in ((["--qt"], {}), ([], {"GITFURL_UI": "qt"})):
+        for argv, env in ((["--qt"], {}), ([], {"GITFURL_UI": "qt"}), (["--qt-selftest"], {})):
             code, err = self.run_app(argv, env)
             self.assertEqual(code, 2)
             self.assertEqual(err.strip(), MISSING)

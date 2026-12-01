@@ -479,5 +479,39 @@ class RunTests(QtBase):
         self.assertTrue(self.win.install.isEnabled())  # a stopped run can be built again
 
 
+class SelftestTests(unittest.TestCase):
+    """`gitfurl --qt-selftest`, the release build's check of the bundled Qt window."""
+
+    def run_check(self, art_dir=None):
+        import contextlib
+        import io
+        import tempfile
+
+        from gitfurl import app
+        from gitfurl.qt import art
+
+        out, err = io.StringIO(), io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.dict("os.environ", {"XDG_CONFIG_HOME": tmp}), \
+                mock.patch.object(art, "ART", Path(art_dir or art.ART)), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = app.main(["--qt-selftest"])
+            self.assertEqual(os.listdir(tmp), [])  # nothing saved
+        return code, out.getvalue(), err.getvalue()
+
+    def test_passes_with_the_art(self):
+        code, out, err = self.run_check()
+        self.assertEqual((code, err), (0, ""))
+        self.assertTrue(out.startswith("Qt window check: ok (PySide6 "))
+
+    def test_missing_art_fails(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as empty:
+            code, out, err = self.run_check(empty)
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("house picture house-1-plain.svg did not load", err)
+
+
 if __name__ == "__main__":
     unittest.main()

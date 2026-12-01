@@ -30,42 +30,58 @@ jobs:
           want="${GITHUB_REF_NAME#v}"
           have="$(python -c "import tomllib;print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")"
           test "$want" = "$have" || { echo "tag $want does not match pyproject version $have"; exit 1; }
-      - name: system packages for the window test
+      # Xvfb and Tk for the window tests; the rest are the libraries Qt's xcb platform plugin
+      # links, and EGL/GL, which the program takes from the user's system. PyInstaller copies
+      # the ones it finds into the program; BUNDLED.txt records their package versions.
+      - name: system packages for the window tests and the Qt window
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb python3-tk
-          dpkg-query -W xvfb python3-tk
-      - name: tools
-        run: python -m pip install pytest==8.3.5 ruff==0.11.13 pyinstaller==6.11.1
-      - name: lint and test
+          sudo apt-get install -y --no-install-recommends xvfb xauth python3-tk \
+            libegl1 libgl1 libfontconfig1 libfreetype6 libpng16-16 libglib2.0-0 libdbus-1-3 \
+            libx11-6 libxkbcommon0 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 \
+            libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-util1 libxcb-xkb1
+      # Every Python tool and library the build uses, pinned with PyPI's SHA-256 hashes:
+      # pytest, ruff, PyInstaller, maturin, PySide6's Essentials wheel and their dependencies.
+      - name: tools (hash-pinned)
+        run: |
+          python -m pip install --require-hashes --only-binary :all: --no-deps \
+            -r packaging/release-requirements.txt
+          python -m pip check
+      - name: lint and test (the Qt window's tests run offscreen)
         run: |
           ruff check .
-          PYTHONPATH=src python -m pytest -q
-      # The native decoder module (gitfurl._codecs: the cm and rolz stages), built the way the
+          QT_QPA_PLATFORM=offscreen PYTHONPATH=src python -m pytest -q
+      # The native decoder module (gitfurl._codecs: the cm, rolz, tor and grzip stages), built the way the
       # native job in ci.yml builds it, so the program can decode the cm stage.
       - name: Rust toolchain (pinned; rustup is on the runner)
         run: |
           rustup toolchain install 1.99.1 --profile minimal --component clippy,rustfmt
           rustup default 1.99.1
-      - name: install the module's build tool
-        run: python -m pip install maturin==1.15.0 pytest==8.3.5
       - name: cargo test
         working-directory: native/gitfurl-codecs
         run: cargo test --locked
+      # Fixed inputs for the build steps below: file times from the commit, not the clock,
+      # and a fixed hash seed for PyInstaller's Python. See docs/development.md for what
+      # is and is not reproducible.
+      - name: reproducible build settings
+        run: |
+          echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
+          echo "PYTHONHASHSEED=0" >> "$GITHUB_ENV"
       - name: build the native module with maturin
         run: sh tools/build_codecs.sh  # writes src/gitfurl/_codecs.abi3.so
+      # packaging/gitfurl.spec: one file with the Tk window, the Qt window (QtCore, QtGui,
+      # QtWidgets, QtSvg and the xcb platform plugin only), the native module, the fonts, the
+      # icon and the house pictures (src/gitfurl/art).
       - name: build the program
-        run: |
-          pyinstaller --onefile --noconfirm --name gitfurl --paths src \
-            --hidden-import tkinter --hidden-import gitfurl._codecs \
-            --add-data "src/gitfurl/icon.png:gitfurl" \
-            --add-data "src/gitfurl/fonts:gitfurl/fonts" \
-            src/gitfurl/__main__.py
+        run: pyinstaller --noconfirm packaging/gitfurl.spec
       - name: smoke test the built program
         run: |
           ./dist/gitfurl cli --version
           ./dist/gitfurl cli doctor | tee doctor.txt
-          grep -qx "native decoders: cm, rolz" doctor.txt || { echo "the native module is not in the program"; exit 1; }
+          grep -qx "native decoders: cm, rolz, tor, grzip" doctor.txt || { echo "the native module is not in the program"; exit 1; }
+          # The Qt window, built offscreen: gitfurl --qt-selftest exits 1 when the house
+          # pictures, Open Sans or the xcb platform plugin are missing from the program.
+          QT_QPA_PLATFORM=offscreen ./dist/gitfurl --qt-selftest
           # The window should stay open until timeout stops it (exit status 124). The status
           # is taken inside xvfb-run: its own exit status can also report a failed clean-up
           # of its temporary folder (status 5), which says nothing about the program.
@@ -74,6 +90,11 @@ jobs:
           echo "xvfb-run exit status: $?"
           status=$(cat window-status.txt 2>/dev/null)
           test "$status" = 124 || { echo "window did not stay open (status ${status:-none})"; exit 1; }
+          # The same for the Qt window on the xcb platform plugin (the default window stays Tk).
+          xvfb-run -a sh -c 'GITFURL_UI=qt timeout 6 ./dist/gitfurl; echo $? > qt-window-status.txt'
+          echo "xvfb-run exit status: $?"
+          status=$(cat qt-window-status.txt 2>/dev/null)
+          test "$status" = 124 || { echo "Qt window did not stay open (status ${status:-none})"; exit 1; }
       # What PyInstaller put into the program, read back from the built file, with the
       # versions of the runner's libraries that CPython reports. THIRD_PARTY.md names the
       # components; this list records what this build actually contains.
@@ -82,6 +103,13 @@ jobs:
           {
             echo "# What PyInstaller bundled into the program: pyi-archive_viewer -l -r -b dist/gitfurl"
             echo "# runner image: ${ImageOS:-unknown} ${ImageVersion:-unknown}; PyInstaller $(pyinstaller --version)"
+            echo "# commit $GITHUB_SHA; SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH PYTHONHASHSEED=$PYTHONHASHSEED"
+            python -c "import PySide6, PySide6.QtCore as c; print('# PySide6', PySide6.__version__, '/ Qt', c.qVersion())"
+            echo "# Debian packages of the libraries Qt's xcb plugin links (in the program when listed below):"
+            dpkg-query -W -f='#   ${Package} ${Version}\n' libfontconfig1 libfreetype6 libdbus-1-3 \
+              libxkbcommon0 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
+              libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xkb1 libxcb-util1 libx11-6 \
+              libglib2.0-0 libpng16-16
             python -c "import platform,ssl,sqlite3,zlib,pyexpat,tkinter; print('# CPython', platform.python_version()); print('#', ssl.OPENSSL_VERSION); print('# SQLite', sqlite3.sqlite_version); print('# zlib', zlib.ZLIB_RUNTIME_VERSION); print('#', pyexpat.EXPAT_VERSION); print('# Tcl', tkinter.Tcl().eval('info patchlevel'), '/ Tk', tkinter.TkVersion)"
             pyi-archive_viewer -l -r -b dist/gitfurl
           } > bundled.txt
@@ -89,6 +117,18 @@ jobs:
           for font in Exo2.ttf OpenSans.ttf PressStart2P.ttf Exo2-OFL.txt OpenSans-OFL.txt PressStart2P-OFL.txt; do
             grep -Fq "gitfurl/fonts/$font" bundled.txt || { echo "missing $font"; exit 1; }
           done
+          for stage in 1 2 3; do
+            for art in "house-$stage.svg" "house-$stage-plain.svg"; do
+              grep -Fq "gitfurl/art/$art" bundled.txt || { echo "missing $art"; exit 1; }
+            done
+          done
+          for qt in PySide6/QtWidgets PySide6/QtSvg PySide6/Qt/plugins/platforms/libqxcb.so; do
+            grep -Fq "$qt" bundled.txt || { echo "missing $qt"; exit 1; }
+          done
+          # Qt modules and plugins the program must not carry.
+          if grep -E "Qt6?(WebEngine|Qml|Quick|3D|Multimedia|Network|Pdf)|libqwayland|libqeglfs|libqvnc" bundled.txt; then
+            echo "unwanted Qt parts in the program"; exit 1
+          fi
       - name: name the files and write checksums
         run: |
           ref="${GITHUB_REF_NAME:-dev}"
@@ -104,8 +144,28 @@ jobs:
           path: out/
           if-no-files-found: error
 
-  draft-release:
+  # Signed build provenance (SLSA, through Sigstore) for each released file, stored with the
+  # repository: `gh attestation verify FILE --repo undecuple/gitfurl` shows that the file
+  # was built by this workflow from the tagged commit. Only for a pushed version tag, like
+  # the draft.
+  attest:
     needs: build
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-22.04
+    permissions:
+      id-token: write  # the short-lived token the signing certificate is issued for
+      attestations: write  # store the attestation with the repository
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: gitfurl-linux-x86_64
+          path: out/
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: out/*
+
+  draft-release:
+    needs: [build, attest]
     # Only a pushed version tag makes a draft; a run started by hand never does, even on a tag.
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-22.04

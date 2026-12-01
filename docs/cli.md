@@ -138,7 +138,7 @@ Deletes a prefix in gitfurl's prefixes folder and the menu entries gitfurl wrote
 No options. Read-only. It reports:
 - the platform, memory and CPU threads;
 - the versions of `wine`, `bwrap`, `umu-run`, `innoextract` and `clamscan` (with the ClamAV database date), and whether tkinter works;
-- which stages the native module decodes (`native decoders: cm, rolz`, or "not installed");
+- which stages the native module decodes (`native decoders: cm, rolz, tor, grzip`, or "not installed");
 - whether the memory limit can be used;
 - the games folder in use, with its file system and free space.
 

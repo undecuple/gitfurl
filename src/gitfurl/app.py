@@ -31,6 +31,10 @@ def main(argv: list[str] | None = None) -> int:
               "       gitfurl cli ...    use the command line (gitfurl cli --help)\n"
               "       gitfurl tui FILE   preview a plan in the terminal")
         return 0
+    if argv == ["--qt-selftest"]:  # the release build's check of the Qt window; not in --help
+        from gitfurl.qt.selftest import main as qt_selftest
+
+        return qt_selftest()
     if argv == ["--qt"] or (not argv and os.environ.get("GITFURL_UI") == "qt"):
         from gitfurl.qt import main as qt_main
 
