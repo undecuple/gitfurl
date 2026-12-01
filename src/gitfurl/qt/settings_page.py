@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from gitfurl import gamesfolder, installprefs, theme, viewprefs
+from gitfurl.i18n import LANGUAGES, tr
 from gitfurl import planview as core
 from gitfurl.prefixes import prefixes_root
 from gitfurl.qt.blocks import KnobBlock
@@ -28,6 +29,8 @@ LEAD = "Changes apply only when you press Save."
 SCAN_NOTE = (f"{core.SCAN_NOTE} New runs start with this switch set (step 2 on the Build "
              "page).")
 LAST_STEP = " New runs start with this switch set (step 3 on the Build page)."
+ENV_NOT_YET = ("Checked when you open this page: each tool's version, read with a short "
+               "time limit.")
 SIZES = (("smaller", "Smaller"), ("normal", "Normal"), ("larger", "Larger"))
 
 
@@ -50,10 +53,12 @@ class SettingsPage:
     Save, so the window can use the new values."""
 
     def __init__(self, apply=None, open_folder=core.open_folder, tell=None, busy=None,
-                 games_saved=None, choose_dir=choose_folder):
+                 games_saved=None, choose_dir=choose_folder, check_env=None):
         """`tell(title, text)` shows a message (the window's dialog); `busy()` is True while a
         run is in progress (the games folder cannot change then); `games_saved()` is called
-        after the games folder was saved; `choose_dir(parent, start)` is the folder dialog."""
+        after the games folder was saved; `choose_dir(parent, start)` is the folder dialog;
+        `check_env()` asks the window to run the environment check (doctor's version
+        probes) again."""
         self.apply = apply
         self.open_folder_fn = open_folder
         self.tell = tell or (lambda _title, text: self._status(text, "error"))
@@ -107,6 +112,21 @@ class SettingsPage:
                    "dialog with its own buttons; your answer is sent to Setup. Nothing is "
                    "answered without you.")
 
+        env = self._group(lay, "Environment", theme.WORKSHOP_LIME)
+        self.env_rows = QVBoxLayout()
+        self.env_rows.setSpacing(2)
+        env.addLayout(self.env_rows)
+        self.env_previews = label("", "muted")
+        self.env_previews.hide()
+        env.addWidget(self.env_previews)
+        env_row = QHBoxLayout()
+        self.env_btn = QPushButton("Check again")
+        self.env_btn.clicked.connect(lambda: check_env and check_env())
+        env_row.addWidget(self.env_btn)
+        self.env_status = label(ENV_NOT_YET, "muted")
+        env_row.addWidget(self.env_status, 1)
+        env.addLayout(env_row)
+
         window = self._group(lay, "Window", theme.WORKSHOP_YELLOW)
         window.addWidget(label("Text size", "settingname"))
         size_row = QHBoxLayout()
@@ -121,6 +141,21 @@ class SettingsPage:
         size_row.addStretch(1)
         window.addLayout(size_row)
         window.addWidget(label("Body text stays at least 14 px.", "muted"))
+        # Language: as the classic window's row; only its own note is translated for now
+        window.addWidget(label(tr("en", "language"), "settingname"))
+        lang_row = QHBoxLayout()
+        self.lang_group = QButtonGroup(self.widget)
+        self.lang_radio: dict[str, QRadioButton] = {}
+        for code, name in LANGUAGES.items():
+            radio = QRadioButton(name)
+            radio.toggled.connect(lambda on, c=code: on and self.language_picked(c))
+            self.lang_group.addButton(radio)
+            lang_row.addWidget(radio)
+            self.lang_radio[code] = radio
+        lang_row.addStretch(1)
+        window.addLayout(lang_row)
+        self.lang_note = label("", "muted")
+        window.addWidget(self.lang_note)
         self.remember = self._check(window, "Remember window size",
                                     "gitfurl starts with the size it had when you closed it. "
                                     "Where it opens is up to your desktop.")
@@ -178,6 +213,8 @@ class SettingsPage:
         self.loading = True
         view, inst = viewprefs.load(), installprefs.load()
         self.size_radio[view.text_size].setChecked(True)
+        self.lang_radio.get(view.language, self.lang_radio["en"]).setChecked(True)
+        self.lang_note.setText(tr(view.language, "language_note"))
         self.remember.setChecked(view.remember_size)
         self.motion.setChecked(view.reduced_motion)
         self.classic.setChecked(view.window == "classic")
@@ -196,13 +233,19 @@ class SettingsPage:
     def chosen(self) -> tuple[viewprefs.ViewPrefs, installprefs.InstallPrefs]:
         """The settings the controls show, over what the files hold (other keys are kept)."""
         size = next(k for k, r in self.size_radio.items() if r.isChecked())
+        lang = next((k for k, r in self.lang_radio.items() if r.isChecked()), "en")
         view = replace(viewprefs.load(), text_size=size, remember_size=self.remember.isChecked(),
                        reduced_motion=self.motion.isChecked(),
-                       window="classic" if self.classic.isChecked() else "booklet")
+                       window="classic" if self.classic.isChecked() else "booklet",
+                       language=lang)
         inst = replace(installprefs.load(), detailed_log=self.detailed.isChecked(),
                        scan=self.scan.isChecked(), show_changes=self.changes.isChecked(),
                        find_program=self.find.isChecked())
         return view, inst
+
+    def language_picked(self, code: str) -> None:
+        self.lang_note.setText(tr(code, "language_note"))
+        self.changed()
 
     def changed(self, *_a) -> None:
         if not self.loading:
@@ -223,6 +266,32 @@ class SettingsPage:
     def _status(self, text: str, state: str) -> None:
         self.status.setText(text)
         restyle(self.status, state=state)
+
+    # --- the environment -------------------------------------------------------------------
+    def show_environment(self, report: dict | None, checking: bool = False) -> None:
+        """The Environment group from doctor.run_doctor() (None: not checked yet)."""
+        from gitfurl.qt.common import clear
+
+        self.env_btn.setEnabled(not checking)
+        if checking:
+            self.env_status.setText("Checking\u2026")
+            return
+        if report is None:
+            self.env_status.setText(ENV_NOT_YET)
+            return
+        clear(self.env_rows)
+        for name, text, ok in core.environment_rows(report):
+            row = QHBoxLayout()
+            row.addWidget(label(name, "settingname", wrap=False))
+            value = label(text, "ok" if ok else "muted" if ok is None else "fail")
+            value.setAlignment(Qt.AlignRight)
+            row.addWidget(value, 1)
+            self.env_rows.addLayout(row)
+        previews = core.package_preview_lines(report)
+        self.env_previews.setText("\n".join(previews))
+        self.env_previews.setVisible(bool(previews))
+        self.env_status.setText("Checked. gitfurl installs nothing; the previews are commands "
+                                "for your terminal." if previews else "Checked.")
 
     # --- the games folder --------------------------------------------------------------------
     def games_show(self) -> None:

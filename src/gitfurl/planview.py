@@ -1022,3 +1022,340 @@ class DiscSlot:
         if cleared:
             self.attached = None
         return outcome, cleared
+
+
+# --- the Library: the prefix list, Create now and Delete (both windows) --------------------
+LIBRARY_LEAD = ("Each prefix is a separate, dedicated Wine environment. Your own ~/.wine is "
+                "never used.")
+CREATE_TITLE = "Create the prefix if it does not exist"
+CREATE_NOTE = "On by default. The prefix is created first, then the installer runs."
+PREFIX_MISSING = ("Prefix does not exist: press Create now, or turn on "
+                  "'Create the prefix if it does not exist'")
+PREFIX_INCOMPLETE = ("Prefix was not completely created (its creation stopped, timed out or "
+                     "failed): use a new name, or delete the folder")
+WINE_MISSING = ("Wine was not found. Install it with your package manager (for example the "
+                "'wine' package), then press Check again.")
+
+
+def prefix_state(path: Path) -> str:
+    """A library row's state: "incomplete", "ready" or "not created yet". Reads names only."""
+    from gitfurl.prefixes import incomplete_marker
+
+    if not path.is_dir():
+        return "not created yet"
+    return "incomplete" if incomplete_marker(path) is not None else "ready"
+
+
+def library_rows(extra=()) -> list[tuple[str, Path, str]]:
+    """The library's prefixes as (name, path, state), sorted: the folders in the games folder
+    and the `extra` names typed but not created yet."""
+    from gitfurl.prefixes import list_prefixes, prefixes_root
+
+    here = prefixes_root()
+    return [(n, here / n, prefix_state(here / n))
+            for n in sorted(set(list_prefixes()) | set(extra))]
+
+
+class CreateRefused(Exception):
+    """Why Create now does nothing: a dialog title and its text. Nothing was changed."""
+
+    def __init__(self, title: str, text: str):
+        super().__init__(text)
+        self.title = title
+
+
+def prefix_create_plan(name: str, runtime: str, tool: str | None, proton_dir: str | None,
+                       addons: bool) -> tuple[dict, dict, str]:
+    """(prefixes.plan_create's plan, the extra environment, the approval text) for Create now,
+    with the checks in the classic window's order after the busy, root and games-folder
+    guards. Raises CreateRefused. Reads nothing but names; starts nothing."""
+    from gitfurl.prefixes import plan_create, validate_prefix_name, wineboot_env
+    from gitfurl.runner import runtime_env
+
+    try:
+        validate_prefix_name(name)
+    except ValueError as exc:
+        raise CreateRefused("Prefix name", str(exc)) from None
+    if not tool:
+        raise CreateRefused("Runtime not found",
+                            f"{'umu-run' if runtime == 'proton' else 'Wine'} is not on PATH. "
+                            "Nothing was changed.")
+    try:
+        extra_env = runtime_env(runtime, proton_dir)
+    except ValueError as exc:
+        raise CreateRefused("Proton", str(exc)) from None
+    extra_env = {**extra_env, **wineboot_env(runtime, addons)}
+    plan = plan_create(name, tool, extra_env=extra_env)
+    boot = boot_line(runtime, addons)
+    text = (f"Create a new dedicated prefix at:\n{plan['path']}\n"
+            + "".join(f"{ln}\n" for ln in plan_lines(plan["path"]))
+            + f"\nCommand: {' '.join(plan['argv'])}\nRuntime: {runtime}\n\n"
+            + (f"{boot}\n\n" if boot else "") + f"{MENU_LINE}.\n\n"
+            "Your ~/.wine is not used or changed."
+            + (RUNTIME_DOWNLOAD_NOTE if runtime == "proton" else ""))
+    return plan, extra_env, text
+
+
+def create_end_text(state: str, value) -> tuple[str, str]:
+    """(text, tone) after Create now: tone "ok", "warn" (stopped) or "fail"."""
+    from gitfurl.prefixes import PrefixStopped
+
+    if state == "error" and isinstance(value, PrefixStopped):
+        return f"Stopped: {value}", "warn"
+    if state == "error":
+        return f"Failed: {value}", "fail"
+    return (f"The prefix tool exited with status {value}."
+            + ("" if value == 0 else " Check that Wine works; run doctor."),
+            "ok" if value == 0 else "fail")
+
+
+def delete_result_text(plan, res) -> str:
+    """The status after a prefix was deleted: the headline, then what was removed and left."""
+    lines = res.lines(plan)
+    if res.log_path is not None:
+        lines.append(f"Local log: {res.log_path}")
+    return "\n".join([res.headline(plan), *lines])
+
+
+def delete_end_text(state: str, value, plan) -> tuple[str, bool]:
+    """(text, all gone) after Delete prefix ran."""
+    from gitfurl.prefix_delete import DeleteRefused
+
+    if state == "error":
+        return (f"Not deleted: {value}. Nothing was deleted." if isinstance(value, DeleteRefused)
+                else f"Failed: {value}"), False
+    return delete_result_text(plan, value), value.folder_gone and not value.left
+
+
+def delete_refused_text(exc) -> str:
+    return f"{exc}.\n\nNothing was deleted."
+
+
+# --- Setup's choices card (both windows) ---------------------------------------------------
+NO_QUESTIONS = ("No questions to show: the installer is not an Inno Setup installer gitfurl "
+                "can read, or its setup asks for no language, setup type, component or task. "
+                "Use the installer wizard for custom questions.")
+
+
+class ChoicesState:
+    """The card's state without a toolkit (setup_choices.window_rows and window_choice): the
+    questions of the chosen installer, read-only, starting at the script's defaults and again
+    at the defaults when another installer is chosen, and how the route uses the answers.
+    `version` changes whenever the rows must be drawn again."""
+
+    def __init__(self):
+        from gitfurl import setup_choices as sc
+
+        self.key = None
+        self.mode = sc.MODE_WIZARD
+        self.loaded = None  # (Setup, Choices) or None
+        self.values: dict = {}
+        self.version = 0
+
+    def follow(self, installer: str, mode: str) -> bool:
+        """Follow the chosen installer and the route's mode; True when the rows changed."""
+        from gitfurl import setup_choices as sc
+
+        try:
+            st = os.stat(installer) if installer else None
+            key = (installer, st.st_mtime_ns, st.st_size) if st else None
+        except (OSError, ValueError):
+            key = None
+        changed = key != self.key or mode != self.mode
+        self.mode = mode
+        if key != self.key:
+            self.key = key
+            got = sc.load(Path(installer)) if key else None
+            self.loaded = got if got is not None and got[1].asks else None
+            self.values = {}
+        if changed:
+            self.version += 1
+        return changed
+
+    def set_values(self, values: dict) -> None:
+        self.values = dict(values)
+        self.version += 1
+
+    @property
+    def applied(self) -> bool:
+        from gitfurl import setup_choices as sc
+
+        return self.mode in sc.APPLIED
+
+    @property
+    def silent_ok(self) -> bool:
+        """"Choose tasks here (silent)" can be pressed."""
+        from gitfurl import setup_choices as sc
+
+        return self.loaded is not None and self.mode != sc.MODE_SWITCHES
+
+    @property
+    def wizard_ok(self) -> bool:
+        """"Use installer wizard" can be pressed."""
+        from gitfurl import setup_choices as sc
+
+        return self.key is not None and self.mode != sc.MODE_WIZARD
+
+    def note_text(self) -> str:
+        from gitfurl import setup_choices as sc
+
+        text = sc.MODE_TEXT[self.mode]
+        return text[:1].upper() + text[1:] + "." if self.loaded else NO_QUESTIONS
+
+    def choice(self):
+        """The answered gitfurl.inno.Choice, or None when there is nothing to answer."""
+        from gitfurl import setup_choices as sc
+
+        if self.loaded is None:
+            return None
+        ch = self.loaded[1]
+        return sc.window_choice(ch, self.values) if self.values else ch.answer()
+
+    def picked(self):
+        """A setup_choices.Picked for the plan, or None."""
+        from gitfurl import setup_choices as sc
+
+        if self.loaded is None:
+            return None
+        setup, ch = self.loaded
+        if self.applied:
+            return sc.Picked(ch, self.choice(), self.mode, "chosen in the window", setup)
+        return sc.Picked(ch, ch.defaults(), self.mode, "shown", setup)
+
+    def rows(self):
+        """setup_choices.window_rows for the answers in use (the defaults when shown only)."""
+        from gitfurl import setup_choices as sc
+
+        if self.loaded is None:
+            return []
+        ch = self.loaded[1]
+        return sc.window_rows(ch, self.choice() if self.applied else ch.defaults())
+
+
+# --- portable runs: Setup in bwrap (both windows) ------------------------------------------
+PORTABLE_TITLE = "Offline Setup (portable install)"
+PORTABLE_NOTE = (
+    "Runs Setup in bwrap with the network off and reduced access to your files. "
+    "Downloads may fail rather than be skipped. Prefix creation runs outside bwrap. "
+    "Not a security boundary.")
+
+
+def portable_option_state(runtime: str, bwrap_path: str | None) -> tuple[bool, str]:
+    """(available, reason) for the portable toggle. The reason is shown next to it."""
+    if runtime != "wine":
+        return False, "Not available with the proton runtime (untested under bwrap)."
+    if not bwrap_path:
+        return False, "Not available: bwrap (bubblewrap) was not found on PATH."
+    return True, PORTABLE_NOTE
+
+
+# --- the environment, the support report (both windows) ------------------------------------
+def describe_environment(report: dict) -> str:
+    lines = [f"platform: {report['platform']}"]
+    for key in ("wine", "bwrap"):
+        t = report[key]
+        lines.append(f"{t.name}: " + (f"unavailable ({t.problem})" if t.problem else t.version))
+    return "\n".join(lines)
+
+
+def environment_rows(report: dict) -> list[tuple[str, str, bool | None]]:
+    """The Environment card's rows from doctor.run_doctor(): (name, text, found); found is
+    None for the platform row."""
+    rows: list[tuple[str, str, bool | None]] = []
+    for name, key in (("Wine", "wine"), ("Bubblewrap", "bwrap"), ("umu-run (optional)", "umu")):
+        t = report[key]
+        rows.append((name, t.version if not t.problem else f"unavailable ({t.problem})",
+                     not t.problem))
+    rows.append(("Platform", report["platform"], None))
+    return rows
+
+
+def package_preview_lines(report: dict, only=None) -> list[str]:
+    """doctor.dependency_previews as lines: commands for your terminal (gitfurl runs none)."""
+    from gitfurl.doctor import dependency_previews
+
+    previews = dependency_previews(report, only=only)
+    if not previews:
+        return []
+    return ["Package previews (commands for your terminal):",
+            *(f"{purpose}:\n  {command}" for purpose, command in previews)]
+
+
+def wine_missing_report(wine_path: str | None) -> dict:
+    """A doctor-shaped report for Wine from a PATH lookup only (no version probe), so the
+    Wine package preview can be shown without running anything."""
+    from gitfurl.doctor import ToolReport
+
+    return {"wine": ToolReport("wine", wine_path, None,
+                               None if wine_path else "not found on PATH")}
+
+
+REPORT_NONE = ("There is no saved run to report yet: a run's files are written once you "
+               "approve its plan and it starts.")
+
+
+def support_report_view(source, names=(), wine_version=None, umu=None, **kw):
+    """The window's support report as (notice, text, shareable): the same text
+    `gitfurl cli report` prints for the same run (gitfurl.report.build_report). When no report
+    can be made, the reason, and shareable is False (no Copy or Save is offered then)."""
+    from gitfurl import report
+
+    if source is None:
+        return "No support report was made.", REPORT_NONE, False
+    try:
+        rep = report.build_report(source, names=names, wine_version=wine_version, umu=umu, **kw)
+    except (report.ReportRefused, ValueError, OSError) as exc:
+        return "No support report was made.", f"{exc}", False
+    return report.WINDOW_NOTICE, rep.text, True
+
+
+# --- Help: the keys and About (both windows) ------------------------------------------------
+CLASSIC_KEYS = [
+    "In gitfurl",
+    "  Tab / Shift+Tab   move between controls",
+    "  Enter or Space    press the focused button or switch",
+    "  Up / Down         move in the library",
+    "  Esc               back to the library",
+    "  Ctrl+O            choose an installer",
+    "  Ctrl+N            new prefix",
+    "  Ctrl+,            settings",
+    "  Ctrl+= / Ctrl+-   larger / smaller text; Ctrl+0 normal text",
+    "  Ctrl+Q            quit (asks first while something runs)",
+    "",
+]
+BOOKLET_KEYS = [
+    "In gitfurl",
+    "  Tab / Shift+Tab   move between controls",
+    "  Enter or Space    press the focused button or switch",
+    "  Ctrl+O            choose an installer",
+    "  Ctrl+1 ... Ctrl+4 Build, Library, History, Settings",
+    "  Ctrl+,            settings",
+    "  F1                these keys",
+    "  Ctrl+Q            quit (asks first while something runs)",
+    "",
+]
+
+
+def key_help_text(desktop: str = "", keys=None) -> str:
+    """The Help > Keys text (`keys`: the window's own list; the classic window's by default).
+    On niri the window has no maximize or minimize of its own (niri does not act on those
+    requests from X11 programs), so niri's own keys are listed."""
+    lines = list(CLASSIC_KEYS if keys is None else keys)
+    if "niri" in desktop.lower():
+        lines += [
+            "The window itself (niri; these are niri's default keys, yours may differ)",
+            "  Mod+F             maximize the column",
+            "  Mod+Shift+F       full screen",
+            "  Mod+Q             close the window",
+            "  niri has no minimize: move the window to another workspace instead",
+        ]
+    else:
+        lines += ["The window itself: use your desktop's title bar or its keys."]
+    return "\n".join(lines)
+
+
+def about_text(version: str) -> str:
+    return (f"gitfurl {version}\n\nRuns a Windows installer you already have, in a dedicated "
+            "Wine or Proton prefix, after showing you the plan.\n\nLicence: GPL-3.0-or-later. "
+            "Not affiliated with Wine or any publisher.\n"
+            "Source: https://github.com/undecuple/gitfurl")

@@ -45,6 +45,12 @@ QMainWindow, #page {{ background: {t.PAPER}; }}
 #wordmark {{ font-size: {z['wordmark']}px; font-weight: bold; }}
 #version {{ font-size: {z['small']}px; }}
 #side #version {{ color: {t.PAPER_BORDER}; }}
+QToolButton#menubtn {{ color: {t.CREAM}; background: transparent;
+                       border: 1px solid {t.FOREST_SLATE}; border-radius: 3px;
+                       padding: 2px {S['sm']}px; }}
+QToolButton#menubtn:hover {{ background: {t.FOREST_SLATE}; }}
+QToolButton#menubtn:focus {{ border: {t.FOCUS_WIDTH}px solid {t.CREAM}; }}
+QToolButton#menubtn::menu-indicator {{ image: none; }}
 QPushButton#navtab {{ color: {t.CREAM}; background: transparent; border: none;
                       border-left: 5px solid transparent; text-align: left;
                       font-size: {z['nav']}px; padding: {S['sm']}px {S['md']}px;
@@ -54,6 +60,7 @@ QPushButton#navtab:focus {{ outline: none; border-right: {t.FOCUS_WIDTH}px solid
 QPushButton#navtab:checked {{ background: {t.FOREST_SLATE}; }}
 QPushButton#navtab[selected="true"] {{ font-weight: bold; }}
 QPushButton#navtab[accent="build"]:checked {{ border-left-color: {t.WORKSHOP_BLUE}; }}
+QPushButton#navtab[accent="library"]:checked {{ border-left-color: {t.WORKSHOP_ORANGE}; }}
 QPushButton#navtab[accent="history"]:checked {{ border-left-color: {t.WORKSHOP_LIME}; }}
 QPushButton#navtab[accent="settings"]:checked {{ border-left-color: {t.WORKSHOP_YELLOW}; }}
 #grouptitle {{ font-size: {z['heading']}px; font-weight: bold; color: {t.CHARCOAL}; }}
@@ -78,6 +85,11 @@ QPushButton#runcard:focus {{ border: {t.FOCUS_WIDTH}px solid {t.PAPER_FOCUS_RING
 #cardstate[state="stopped"], #cardstate[state="ended"] {{ color: {t.PAPER_WARNING}; }}
 #cardstate[state="failed"] {{ color: {t.PAPER_ERROR}; }}
 #cardstate[state="unfinished"] {{ color: {t.PAPER_MUTED}; }}
+#cardstate[state="ready"] {{ color: {t.PAPER_OK}; }}
+#cardstate[state="incomplete"] {{ color: {t.PAPER_WARNING}; }}
+#lead[tone="ok"] {{ color: {t.PAPER_OK}; }}
+#lead[tone="warn"] {{ color: {t.PAPER_WARNING}; }}
+#lead[tone="fail"] {{ color: {t.PAPER_ERROR}; }}
 QPlainTextEdit#steps {{ font-family: "Open Sans"; font-size: {z['body']}px;
                         color: {t.CHARCOAL}; }}
 #pagetitle {{ font-size: {z['title']}px; font-weight: bold; color: {t.CHARCOAL}; }}
@@ -95,6 +107,9 @@ QPlainTextEdit#steps {{ font-family: "Open Sans"; font-size: {z['body']}px;
 #needed QLabel#chip {{ border: 1px solid {t.CHARCOAL}; border-radius: 3px; font-weight: bold;
                        min-width: 30px; padding: 1px 4px; background: {t.PAPER}; }}
 #needed QLabel#dest {{ color: {t.PAPER_MUTED}; }}
+#banner {{ background: {t.PAPER_INPUT}; border: 2px solid {t.PAPER_WARNING};
+            border-radius: 3px; }}
+#banner QLabel {{ background: transparent; border: none; }}
 #inset {{ background: {t.PAPER}; border: 1px solid {t.PAPER_BORDER}; border-radius: 3px; }}
 #inset QLabel {{ background: transparent; border: none; }}
 #subnum {{ font-weight: bold; color: {t.PAPER_MUTED}; }}
@@ -104,6 +119,10 @@ QPlainTextEdit#steps {{ font-family: "Open Sans"; font-size: {z['body']}px;
 #stagenum[state="current"], #stagename[state="current"] {{ color: {t.FOREST_SLATE};
     font-weight: bold; }}
 #stagenum[state="done"] {{ color: {t.PAPER_OK}; font-weight: bold; }}
+#runstage {{ color: {t.PAPER_MUTED}; padding: 1px 4px; }}
+#runstage[state="current"] {{ color: {t.CHARCOAL}; font-weight: bold;
+    background: {t.CREAM}; border-left: 3px solid {t.WORKSHOP_BLUE}; }}
+#runstage[state="done"] {{ color: {t.PAPER_OK}; }}
 #arrow {{ color: {t.PAPER_MUTED}; font-size: {z['heading']}px; }}
 #ok {{ color: {t.PAPER_OK}; }}
 #warn {{ color: {t.PAPER_WARNING}; }}

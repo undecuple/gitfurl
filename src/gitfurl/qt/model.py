@@ -24,6 +24,7 @@ class Options:
     """The Advanced section. Defaults are the recommended route."""
 
     existing_prefix: str = ""  # install into this existing prefix; "" = a new, auto-named one
+    create_prefix: bool = True  # create the prefix first when it does not exist (as classic)
     # the Install folder row, both routes: a Windows path; "" = C:\Games\<prefix> on the
     # native route, Setup's own choice on the Wine/Proton route (passed to Setup with /DIR=)
     destination: str = ""
@@ -35,6 +36,7 @@ class Options:
     wine_addons: bool = False
     link_names: bool = False
     setup_entries: bool = False  # native route: add the setup's registry entries and shortcuts
+    portable: bool = False  # Wine route: Setup in bwrap with the network off (Offline Setup)
     detailed_log: bool = False
     # offered inline only when this installer needs them; never remembered
     accept_bad_index_crc: bool = False
@@ -96,6 +98,7 @@ class Booklet:
     unattended: bool = False  # Wine/Proton route: Setup runs without its windows
     done: bool = False  # this installer was installed into this prefix from this window
     disc: str = ""  # the disc image the installer is on (gitfurl attached it), as plain text
+    picked: object = None  # setup_choices.Picked from step 2's card, or None
 
     @property
     def create(self) -> bool:
@@ -142,6 +145,10 @@ class Booklet:
     @property
     def ready(self) -> bool:
         return self.route in ("native", "wine") and not self.problems and not self.done
+
+
+PREFIX_MISSING = ("The prefix does not exist: create it in Library (Create now), or turn on "
+                  f"'{core.CREATE_TITLE}' under Advanced.")
 
 
 ROUTE_HOW = {
@@ -222,8 +229,10 @@ def _archive_count(installer: Path, choice) -> int:
 
 
 def prepare(installer_text: str, opts: Options, title: str | None = None,
-            which=shutil.which, root: Path | None = None) -> Booklet:
-    """The booklet for an installer and the Advanced options. Starts nothing."""
+            which=shutil.which, root: Path | None = None, choices=None) -> Booklet:
+    """The booklet for an installer and the Advanced options. Starts nothing. `choices` (a
+    planview.ChoicesState, step 2's card) follows the installer and the route, and its
+    answers go into the plan as the classic window's card does."""
     page = Booklet()
     if not installer_text.strip():
         return page
@@ -244,14 +253,22 @@ def prepare(installer_text: str, opts: Options, title: str | None = None,
     page.prefix_exists = path.is_dir()
     if page.prefix_exists and incomplete_marker(path) is not None:
         page.problems.append("This prefix was not completely created; choose another one.")
+    if not page.prefix_exists and not opts.create_prefix:
+        page.problems.append(PREFIX_MISSING)
     if running_as_root():
         page.problems.append(ROOT_MESSAGE)
-    options = core.window_setup_options(False, False, opts.runtime, opts.show_changes)
+    options = core.window_setup_options(opts.portable, False, opts.runtime, opts.show_changes)
     det, choice, error = core.window_route(
         installer, page.prefix, setup_instead=opts.setup_instead, setup_options=options,
         link_names=opts.link_names, accept_bad_index_crc=opts.accept_bad_index_crc,
         keep_bad_file_crc=opts.keep_bad_file_crc)
     page.det = det
+    if choices is not None:
+        from gitfurl.setup_choices import window_mode
+
+        native = choice is not None and choice.route == "native"
+        choices.follow(str(installer), window_mode(native, opts.setup_entries, opts.unattended))
+        page.picked = choices.picked()
     if choice is None:
         page.route = "unsupported"
         page.problems.append(core.window_words(error or "No route could be chosen."))
@@ -282,13 +299,15 @@ def prepare(installer_text: str, opts: Options, title: str | None = None,
 def _native(page: Booklet, opts: Options, which) -> None:
     try:
         plan, stops, _mem = core.native_plan_for(
-            page.installer, page.choice, create_ok=True, memory_on=opts.memory_limit,
-            wine=which("wine"), setup_entries=opts.setup_entries)
+            page.installer, page.choice, create_ok=opts.create_prefix,
+            memory_on=opts.memory_limit, wine=which("wine"), setup_entries=opts.setup_entries,
+            choices=page.picked)
     except Exception as exc:  # noqa: BLE001 - shown; nothing runs
         page.problems.append(f"The plan could not be made: {exc}")
         return
     page.native_plan = plan
-    page.problems += [core.native_stop_text(s) for s in stops]
+    page.problems += [core.native_stop_text(s) for s in stops
+                      if s.kind != "no_prefix"]  # PREFIX_MISSING says it with the Library
     xplan = page.choice.extract
     page.summary = approval.native_summary(page.installer.name, short_place(xplan.target),
                                            page.prefix, plan.create_prefix, opts.scan,
@@ -306,7 +325,7 @@ def setup_folder(page: Booklet, opts: Options, now=None):
     unattended switch on the Wine/Proton route, as the classic window makes them
     (planview.setup_plans_for). Raises ValueError with the reason."""
     unattended, wizard, _choices = core.setup_plans_for(
-        page.installer, page.prefix, opts.unattended, now, None, opts.destination)
+        page.installer, page.prefix, opts.unattended, now, page.picked, opts.destination)
     stop = core.setup_folder_stop(SimpleNamespace(
         prefix=prefixes_root() / page.prefix, unattended=unattended, wizard_folder=wizard))
     if stop:
@@ -334,7 +353,7 @@ def _wine(page: Booklet, opts: Options, which) -> None:
         page.problems.append(problem)
     page.summary = approval.wine_summary(page.installer.name, opts.runtime, page.prefix,
                                          page.create, page.unattended, opts.scan,
-                                         opts.cleanup != "none", choices=False)
+                                         opts.cleanup != "none")
 
 
 def native_full_text(page: Booklet, opts: Options, scan_plan=None, db_info=None,
@@ -345,9 +364,10 @@ def native_full_text(page: Booklet, opts: Options, scan_plan=None, db_info=None,
 
     xplan = page.choice.extract
     plan, _stops, mem = core.native_plan_for(
-        page.installer, page.choice, create_ok=True, memory_on=opts.memory_limit,
-        wine=page.native_plan.wine, scan_plan=scan_plan, db_info=db_info,
-        cleanup_text=cleanup_text, setup_entries=opts.setup_entries)
+        page.installer, page.choice, create_ok=opts.create_prefix,
+        memory_on=opts.memory_limit, wine=page.native_plan.wine, scan_plan=scan_plan,
+        db_info=db_info,
+        cleanup_text=cleanup_text, setup_entries=opts.setup_entries, choices=page.picked)
     page.native_plan = plan
     return core.native_plan_text(plan, page.det, memory_lines=mem,
                                  preflight=measure(page.installer, xplan.prefix).describe(),
@@ -371,19 +391,21 @@ def wine_plan(page: Booklet, opts: Options, now, scan_plan=None,
 
     proton = opts.proton_path.strip() or None
     text, err = core.describe_plan(str(page.installer), page.prefix, opts.runtime, proton,
-                                   scan=scan_plan is not None,
+                                   portable=opts.portable, scan=scan_plan is not None,
                                    memory_limit=opts.memory_limit, unattended=opts.unattended,
                                    now=now, wine_addons=opts.wine_addons,
-                                   link_names=opts.link_names, dest=opts.destination)
+                                   link_names=opts.link_names, choices=page.picked,
+                                   dest=opts.destination)
     if err:
         raise ValueError(err)
     # the same folder and switches as in the approved text (same time stamp)
     unattended, wizard = setup_folder(page, opts, now)
     plan = build_plan(page.installer, page.prefix, runtime=opts.runtime, proton_path=proton,
-                      scan=scan_plan, memory_limit=opts.memory_limit, unattended=unattended,
+                      portable=opts.portable, scan=scan_plan,
+                      memory_limit=opts.memory_limit, unattended=unattended,
                       wizard_folder=wizard, wine_addons=opts.wine_addons)
     staging, _lines, links = core.window_links(page.installer, page.prefix, opts.link_names,
-                                               False, now)
+                                               opts.portable, now)
     if staging is not None:
         plan = staged_plan(plan, staging)
     extra = (f"\n\nThe prefix does not exist yet and will be created first:\n{plan.prefix}"
@@ -402,6 +424,8 @@ def wine_plan(page: Booklet, opts: Options, now, scan_plan=None,
         extra += "\n\n" + core.PROMPT_PLAN_LINE
     if opts.show_changes:
         extra += "\n\n" + core.CHANGES_PLAN_LINE
+        if plan.portable:
+            extra += " (checked places only)"
     if opts.find_program:
         extra += "\n\n" + core.FIND_PLAN_LINE
     if scan_plan is not None:  # a bounded version probe for the database date, as doctor

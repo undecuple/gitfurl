@@ -1,0 +1,104 @@
+"""The Qt booklet window's Setup's choices card (step 2b): Inno Setup's languages, setup types,
+components and tasks from a synthetic installer (tests/inno_writer.py), shown with the
+script's defaults, answered only when the route uses the answers, and passed to the plan as
+the classic card does (planview.ChoicesState). Offscreen (or under xvfb-run -a); no Wine runs.
+Skipped when PySide6 is not installed."""
+
+import os
+import unittest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+try:
+    from PySide6.QtWidgets import QCheckBox, QRadioButton
+except ImportError as exc:  # PySide6 is optional
+    raise unittest.SkipTest(f"PySide6 is not installed: {exc}") from exc
+
+try:
+    import inno_writer as w
+    from test_qt_parity import ParityBase
+    from test_setup_choices import spec
+except ImportError:  # python -m unittest tests.test_qt_choices
+    from tests import inno_writer as w
+    from tests.test_qt_parity import ParityBase
+    from tests.test_setup_choices import spec
+
+from gitfurl import planview
+from gitfurl import setup_choices as sc
+from gitfurl.qt import window as qw
+
+
+def setUpModule():
+    qw.application()
+
+
+class ChoicesCardTests(ParityBase):
+    def setUp(self):
+        super().setUp()
+        folder = self.base / "asks"
+        folder.mkdir()
+        self.asks = folder / "setup.exe"
+        data, _ = w.build(spec())
+        self.asks.write_bytes(data)
+
+    def controls(self):
+        inner = self.win.choices_scroll.widget()
+        return [c for kind in (QCheckBox, QRadioButton) for c in inner.findChildren(kind)
+                if not c.isHidden()]
+
+    def test_no_questions_for_an_installer_without_them(self):
+        self.win.set_installer(str(self.setup))
+        self.assertFalse(self.win.choices_box.isVisibleTo(self.win))  # nothing to ask
+        self.assertEqual(self.win.choices_note.text(), planview.NO_QUESTIONS)
+        self.assertFalse(self.win.silent_btn.isEnabled())
+
+    def test_shown_only_with_the_wizard(self):
+        self.win.set_installer(str(self.asks))
+        self.assertTrue(self.win.choices_box.isVisibleTo(self.win))
+        self.assertEqual(self.win.page.route, "wine")
+        self.assertEqual(self.win.choices.mode, sc.MODE_WIZARD)
+        texts = [c.text() for c in self.controls()]
+        self.assertIn("Create a desktop icon (desktopicon)", texts)
+        self.assertTrue(all(not c.isEnabled() for c in self.controls()))
+        self.assertTrue(self.win.silent_btn.isEnabled())
+        self.assertFalse(self.win.wizard_btn.isEnabled())
+        self.assertFalse(self.win.page.picked.applied)
+
+    def test_choose_tasks_here_answers_them_and_the_plan_has_them(self):
+        self.win.set_installer(str(self.asks))
+        self.win.silent_btn.click()
+        self.assertTrue(self.win.opts.setup_instead and self.win.opts.unattended)
+        self.assertTrue(self.win.switches["unattended"].isChecked())
+        self.assertEqual(self.win.choices.mode, sc.MODE_SWITCHES)
+        quick = next(c for c in self.controls() if c.text().startswith("Create a Quick"))
+        self.assertTrue(quick.isEnabled())
+        self.assertFalse(quick.isChecked())
+        quick.setChecked(True)
+        self.assertIn("t:quicklaunch", self.win.choices.values)
+        self.win.refresh()
+        self.assertIn("quicklaunch", self.win.page.picked.choice.tasks)
+        self.win.install_clicked()
+        full = self.full(self.dialog("Install this game?"))
+        self.assertIn("quicklaunch", full)
+        self.assertIsNone(self.win.run)
+
+    def test_another_installer_starts_again(self):
+        self.win.set_installer(str(self.asks))
+        self.win.silent_btn.click()
+        self.win.set_installer(str(self.setup))
+        self.assertFalse(self.win.opts.setup_instead or self.win.opts.unattended)
+        self.assertEqual(self.win.page.route, "native")
+        self.win.set_installer(str(self.asks))
+        self.assertEqual(self.win.choices.values, {})
+
+    def test_wizard_button_goes_back_to_setups_windows(self):
+        self.win.set_installer(str(self.asks))
+        self.win.silent_btn.click()
+        self.win.wizard_btn.click()
+        self.assertTrue(self.win.opts.setup_instead)
+        self.assertFalse(self.win.opts.unattended)
+        self.assertEqual(self.win.choices.mode, sc.MODE_WIZARD)
+
+    def test_the_card_scrolls_in_a_fixed_box(self):
+        self.win.set_installer(str(self.asks))
+        self.assertEqual(self.win.choices_scroll.height(), qw.CHOICES_HEIGHT)
