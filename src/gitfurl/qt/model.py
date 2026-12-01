@@ -39,6 +39,12 @@ class Options:
     # offered inline only when this installer needs them; never remembered
     accept_bad_index_crc: bool = False
     keep_bad_file_crc: bool = False
+    # the check step's callout and the last step's options (the classic window's switches)
+    scan: bool = False  # ClamAV scans the installer and its folder first
+    cleanup: str = "none"  # cleanup.MODES; back to "none" after each approval
+    delete_image: bool = False  # the attached disc's image; back to off after each approval
+    show_changes: bool = False  # Setup route: list what the installer changed
+    find_program: bool = False  # Setup route: guess the installed program
 
 
 def slug(name: str) -> str:
@@ -89,6 +95,7 @@ class Booklet:
     setup_target: str | None = None  # Wine/Proton route: the folder passed to Setup, if any
     unattended: bool = False  # Wine/Proton route: Setup runs without its windows
     done: bool = False  # this installer was installed into this prefix from this window
+    disc: str = ""  # the disc image the installer is on (gitfurl attached it), as plain text
 
     @property
     def create(self) -> bool:
@@ -110,6 +117,8 @@ class Booklet:
         if self.installer is None:
             return []
         rows = [("1x", self.installer.name, "installer")]
+        if self.disc:
+            rows.insert(0, ("1x", f"disc image {self.disc}", "disc"))
         if self.archives:
             rows.append((f"{self.archives}x", "archive" if self.archives == 1 else "archives",
                          "archives"))
@@ -142,11 +151,18 @@ ROUTE_HOW = {
 }
 
 
-def stages_for(route: str | None, create: bool, entries: bool = False) -> list[str]:
+SCAN_STAGE = "Scan the installer"
+WORK_STAGES = ("Unpack the archives", "Run Setup")
+
+
+def stages_for(route: str | None, create: bool, entries: bool = False,
+               scan: bool = False) -> list[str]:
     """Only the stages this route has, in order."""
     if route not in ("native", "wine"):
         return []
-    out = ["Create the prefix"] if create else []
+    out = [SCAN_STAGE] if scan else []
+    if create:
+        out.append("Create the prefix")
     if route == "native":
         out.append("Unpack the archives")
         if entries:
@@ -157,8 +173,13 @@ def stages_for(route: str | None, create: bool, entries: bool = False) -> list[s
 
 
 # Which of the three house pictures each route stage builds.
-HOUSE_OF_STAGE = {"Create the prefix": 1, "Unpack the archives": 2, "Add the setup's entries": 2,
+HOUSE_OF_STAGE = {SCAN_STAGE: 1, "Create the prefix": 1, "Unpack the archives": 2, "Add the setup's entries": 2,
                   "Run Setup": 2, "Ready": 3}
+
+
+def work_stage(stages: list[str]) -> int:
+    """The index of the stage that unpacks or runs Setup."""
+    return next((i for i, name in enumerate(stages) if name in WORK_STAGES), 0)
 
 
 @dataclass(frozen=True)
@@ -225,7 +246,7 @@ def prepare(installer_text: str, opts: Options, title: str | None = None,
         page.problems.append("This prefix was not completely created; choose another one.")
     if running_as_root():
         page.problems.append(ROOT_MESSAGE)
-    options = core.window_setup_options(False, False, opts.runtime, False)
+    options = core.window_setup_options(False, False, opts.runtime, opts.show_changes)
     det, choice, error = core.window_route(
         installer, page.prefix, setup_instead=opts.setup_instead, setup_options=options,
         link_names=opts.link_names, accept_bad_index_crc=opts.accept_bad_index_crc,
@@ -250,7 +271,7 @@ def prepare(installer_text: str, opts: Options, title: str | None = None,
         return page
     page.how = ROUTE_HOW["proton" if page.route == "wine" and opts.runtime == "proton"
                          else page.route]
-    page.stages = stages_for(page.route, page.create, opts.setup_entries)
+    page.stages = stages_for(page.route, page.create, opts.setup_entries, opts.scan)
     if page.route == "native":
         _native(page, opts, which)
     else:
@@ -270,7 +291,8 @@ def _native(page: Booklet, opts: Options, which) -> None:
     page.problems += [core.native_stop_text(s) for s in stops]
     xplan = page.choice.extract
     page.summary = approval.native_summary(page.installer.name, short_place(xplan.target),
-                                           page.prefix, plan.create_prefix)
+                                           page.prefix, plan.create_prefix, opts.scan,
+                                           opts.cleanup != "none")
 
 
 def sentence(text: str) -> str:
@@ -311,26 +333,34 @@ def _wine(page: Booklet, opts: Options, which) -> None:
     if problem:
         page.problems.append(problem)
     page.summary = approval.wine_summary(page.installer.name, opts.runtime, page.prefix,
-                                         page.create, page.unattended, choices=False)
+                                         page.create, page.unattended, opts.scan,
+                                         opts.cleanup != "none", choices=False)
 
 
-def native_full_text(page: Booklet, opts: Options) -> str:
-    """The native approval's full text: the same text the Tk window shows."""
+def native_full_text(page: Booklet, opts: Options, scan_plan=None, db_info=None,
+                     cleanup_text: str | None = None) -> str:
+    """The native approval's full text: the same text the Tk window shows, with the scan
+    (scan_plan and its database lines) and the cleanup (cleanup_text) when chosen."""
     from gitfurl.preflight import measure
 
     xplan = page.choice.extract
     plan, _stops, mem = core.native_plan_for(
         page.installer, page.choice, create_ok=True, memory_on=opts.memory_limit,
-        wine=page.native_plan.wine, setup_entries=opts.setup_entries)
+        wine=page.native_plan.wine, scan_plan=scan_plan, db_info=db_info,
+        cleanup_text=cleanup_text, setup_entries=opts.setup_entries)
     page.native_plan = plan
     return core.native_plan_text(plan, page.det, memory_lines=mem,
                                  preflight=measure(page.installer, xplan.prefix).describe(),
                                  wine_addons=opts.wine_addons)
 
 
-def wine_plan(page: Booklet, opts: Options, now):
-    """(InstallPlan, staging or None, full approval text) for the Wine/Proton route. Raises
-    ValueError with the reason when it cannot be made."""
+def wine_plan(page: Booklet, opts: Options, now, scan_plan=None,
+              cleanup_text: str | None = None, tail: str = ""):
+    """(InstallPlan, staging or None, full approval text) for the Wine/Proton route, in the
+    classic window's order: with the ClamAV scan (scan_plan, from scan.build_scan_plan) and the
+    cleanup (cleanup_text, CleanupPlan.describe()) when chosen, and `tail` (the disc image's
+    lines) before the closing warning. Raises ValueError with the reason when it cannot be
+    made."""
     from gitfurl.detect import detect
     from gitfurl.namelinks import staged_plan
     from gitfurl.preflight import measure
@@ -341,6 +371,7 @@ def wine_plan(page: Booklet, opts: Options, now):
 
     proton = opts.proton_path.strip() or None
     text, err = core.describe_plan(str(page.installer), page.prefix, opts.runtime, proton,
+                                   scan=scan_plan is not None,
                                    memory_limit=opts.memory_limit, unattended=opts.unattended,
                                    now=now, wine_addons=opts.wine_addons,
                                    link_names=opts.link_names, dest=opts.destination)
@@ -349,7 +380,7 @@ def wine_plan(page: Booklet, opts: Options, now):
     # the same folder and switches as in the approved text (same time stamp)
     unattended, wizard = setup_folder(page, opts, now)
     plan = build_plan(page.installer, page.prefix, runtime=opts.runtime, proton_path=proton,
-                      memory_limit=opts.memory_limit, unattended=unattended,
+                      scan=scan_plan, memory_limit=opts.memory_limit, unattended=unattended,
                       wizard_folder=wizard, wine_addons=opts.wine_addons)
     staging, _lines, links = core.window_links(page.installer, page.prefix, opts.link_names,
                                                False, now)
@@ -358,6 +389,8 @@ def wine_plan(page: Booklet, opts: Options, now):
     extra = (f"\n\nThe prefix does not exist yet and will be created first:\n{plan.prefix}"
              if not plan.prefix.is_dir() else "")
     extra += "".join(f"\n{ln}" for ln in plan_lines(plan.prefix))
+    if cleanup_text is not None:
+        extra += "\n\nIf the installer exits with status 0, " + cleanup_text
     extra += "\n\n" + core.window_words(core.describe_detection(page.det, page.choice))
     extra += "\n\nChecks before the run (read-only, advisory):\n" + measure(
         page.installer, plan.prefix,
@@ -367,4 +400,11 @@ def wine_plan(page: Booklet, opts: Options, now):
     extra += "\n\n" + core.STALL_PLAN_LINE
     if plan.unattended is not None:
         extra += "\n\n" + core.PROMPT_PLAN_LINE
-    return plan, staging, f"{text}{extra}\n\n{core.WARNING}"
+    if opts.show_changes:
+        extra += "\n\n" + core.CHANGES_PLAN_LINE
+    if opts.find_program:
+        extra += "\n\n" + core.FIND_PLAN_LINE
+    if scan_plan is not None:  # a bounded version probe for the database date, as doctor
+        extra += "\n\n" + core.scan_database_text(scan_plan)
+        extra += "\n\n" + core.SCAN_RUNS_FIRST
+    return plan, staging, f"{text}{extra}{tail}\n\n{core.WARNING}"

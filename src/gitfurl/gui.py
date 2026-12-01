@@ -21,7 +21,7 @@ from gitfurl import discdelete
 from gitfurl import media
 from gitfurl import summary as whatmod
 from gitfurl import scan as scanmod
-from gitfurl.cleanup import DISC_REFUSAL, MODES, on_read_only_mount, perform_cleanup, plan_cleanup
+from gitfurl.cleanup import MODES, perform_cleanup, plan_cleanup
 from gitfurl.detect import describe as describe_detection
 from gitfurl.detect import detect
 from gitfurl.doctor import dependency_previews, run_doctor
@@ -68,6 +68,12 @@ from gitfurl.planview import (  # noqa: F401 - the Tk window's names for them
     read_log_tail, setup_folder_stop, setup_plans_for, unattended_for, window_links,
     games_blocked_text, games_folder_note, games_now_text, games_pending_text,
     games_saved_text, keeps_note,
+    AFTER_INSTALL_TITLE, CHANGES_NOTE, CHANGES_PLAN_LINE, CHANGES_TITLE, CLEANUP_NOTE,
+    CLEANUP_TITLE, FIND_NOTE, FIND_PLAN_LINE, FIND_TITLE, SCAN_NOTE, SCAN_RUNS_FIRST,
+    SCAN_TITLE, DiscSlot, after_install_text, as_sentence, cleanup_refusal_text,
+    scan_database_text, scan_option_state, scan_override_question,
+    destination_browse_state, destination_from_pick, destination_last_part, pick_destination,
+    short_path,
     window_route, window_route_text, window_setup_options, window_words,
 )
 from gitfurl.theme import FG, MUTED, RADIUS, SIDE, SPACE, TYPE  # noqa: F401
@@ -79,13 +85,6 @@ PORTABLE_NOTE = (
     "Runs Setup in bwrap with the network off and reduced access to your files. "
     "Downloads may fail rather than be skipped. Prefix creation runs outside bwrap. "
     "Not a security boundary.")
-
-
-def short_path(path: Path) -> str:
-    """Show a path with ~ for the home folder."""
-    home = str(Path.home())
-    text = str(path)
-    return "~" + text[len(home):] if text.startswith(home + "/") else text
 
 
 def describe_environment(report: dict) -> str:
@@ -105,17 +104,6 @@ def portable_option_state(runtime: str, bwrap_path: str | None) -> tuple[bool, s
     return True, PORTABLE_NOTE
 
 
-SCAN_NOTE = "Scans the installer and its folder first; a match or scan error stops the run."
-
-
-def scan_option_state(clamscan_path: str | None) -> tuple[bool, str]:
-    """(available, reason) for the ClamAV scan toggle. The reason is shown next to it."""
-    if not clamscan_path:
-        return False, ("Not available: clamscan was not found on PATH. gitfurl does not "
-                       "install ClamAV.")
-    return True, SCAN_NOTE
-
-
 ask_approval = approval.ask  # module level, so a test driver can answer it
 
 
@@ -130,67 +118,6 @@ SETUP_ENTRIES_NOTE = ("Off by default. After a complete unpack, gitfurl also wri
                       "registry values and menu entries the setup itself declares, where it "
                       "can do so exactly, without running Wine. The plan lists each one and "
                       "each skipped entry. On the Wine/Proton route Setup writes its own.")
-
-def destination_browse_state(prefix_path: Path) -> tuple[bool, str]:
-    """(Browse enabled, the row's note): Browse needs the prefix's own drive_c folder (a real
-    folder, not a link)."""
-    drive_c = Path(prefix_path) / "drive_c"
-    ok = (Path(prefix_path).is_dir() and not Path(prefix_path).is_symlink()
-          and drive_c.is_dir() and not drive_c.is_symlink())
-    return (True, DEST_NOTE) if ok else (False, DEST_NO_BROWSE)
-
-
-def destination_last_part(text: str, prefix_name: str) -> str:
-    """The last part of the destination text (kept when Browse picks a new folder above it),
-    or the prefix name when the text is not a destination gitfurl accepts."""
-    from gitfurl.extract import parse_destination
-
-    try:
-        return parse_destination(text)[-1]
-    except ValueError:
-        return prefix_name
-
-
-def destination_from_pick(drive_c: Path, picked: str, name: str) -> str:
-    """The Windows path for the folder `name` inside `picked`, a Linux folder the folder
-    dialog returned, which must be the prefix's drive_c or a folder below it (compared as
-    written: a link is refused later, when the plan checks the prefix). Raises
-    extract.DestinationRefused, also for a folder outside drive_c."""
-    from gitfurl.extract import DestinationRefused, parse_destination, windows_path
-
-    drive = Path(os.path.normpath(os.path.abspath(drive_c)))
-    got = Path(os.path.normpath(os.path.abspath(picked)))
-    try:
-        rel = got.relative_to(drive)
-    except ValueError:
-        raise DestinationRefused(f"the folder you chose ({short_path(got)}) is not inside this "
-                                 f"prefix's drive C: ({short_path(drive)}); gitfurl only "
-                                 "unpacks into a folder there") from None
-    text = windows_path((*rel.parts, name))
-    parse_destination(text)
-    return text
-
-
-def pick_destination(prefix_path: Path, current: str, prefix_name: str, ask):
-    """Browse for the destination: `ask` is the folder dialog (tkinter's askdirectory), opened
-    at the prefix's drive_c. The folder picked is the one the destination goes in; its last
-    part stays (destination_last_part). Returns (new Windows path, None), (None, None) when
-    the dialog was cancelled, or (None, why) when Browse cannot be used or the folder is
-    refused. Changes nothing."""
-    ok, why = destination_browse_state(prefix_path)
-    if not ok:
-        return None, why
-    drive_c = Path(prefix_path) / "drive_c"
-    picked = ask(title="Choose the folder to install into (inside the prefix's drive C:)",
-                 initialdir=str(drive_c), mustexist=True)
-    if not picked:
-        return None, None
-    try:
-        return destination_from_pick(drive_c, picked,
-                                     destination_last_part(current, prefix_name)), None
-    except ValueError as exc:
-        return None, f"{exc}.\n\nThe destination was not changed."
-
 
 def split_result(text: str) -> tuple[str, str]:
     """A result or status text as (headline, details): the first line, then the rest."""
@@ -1078,70 +1005,42 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     ir = tk.Frame(c.body, bg=theme.PAPER_SURFACE)
     ir.pack(fill="x")
 
-    disc = {"attached": None}  # the AttachedDisc whose Setup is chosen, if any
+    disc = DiscSlot()  # the AttachedDisc whose Setup is chosen, if any (planview.DiscSlot)
 
     def detach_disc(window=True) -> bool:
         """Detach the disc gitfurl attached; True when none is attached any more. A failure is
         shown with the device and the commands to remove it by hand, and the disc stays
         recorded, so the next call (another choice, closing the window) tries again."""
-        attached = disc["attached"]
-        if attached is None:
-            return True
-        try:
-            attached.detach()
-        except media.DiscError as exc:
-            text = f"{exc}."
+        ok, text = disc.detach()
+        if text is not None:
             if window:
                 messagebox.showwarning("Disc not detached", text, parent=root)
             else:  # the window is gone
                 print(f"gitfurl: disc not detached: {text}", file=sys.stderr)
-            if attached.device is not None:
-                return False
-            # A device that no longer shows this image is not gitfurl's any more: it was
-            # named above, and nothing is left to try again.
-        disc["attached"] = None
-        return True
+        return ok
 
     def on_selected_disc() -> bool:
-        attached = disc["attached"]
-        return attached is not None and attached.setup is not None \
-            and installer_var.get().strip() == str(attached.setup)
+        return disc.on_selected(installer_var.get())
 
     def leave_disc_in_use():
         """Quit while running: Setup may still read from the disc, so it is not unmounted
         under it. The device and the commands that remove it later are shown."""
-        attached, disc["attached"] = disc["attached"], None
-        if attached is None or attached.device is None:
-            return
-        messagebox.showwarning(
-            "Disc left attached",
-            f"Setup may still be using the disc, so gitfurl leaves it attached at "
-            f"{media.plain(attached.mountpoint)}.\n\n{media.by_hand(attached.device)}.",
-            parent=root)
+        text = disc.leave_in_use()
+        if text is not None:
+            messagebox.showwarning("Disc left attached", text, parent=root)
 
     def disc_cleanup_refused() -> bool:
         """Cleanup never touches a disc: refuse it (with a message) before anything runs when
         the installer is the Setup on the disc gitfurl attached, or on another read-only
         mount."""
-        if cleanup_var.get() == "none":
+        if not disc.cleanup_refused(cleanup_var.get(), installer_var.get()):
             return False
-        path = installer_var.get().strip()
-        if not (on_selected_disc() or (path and on_read_only_mount(Path(path).expanduser()))):
-            return False
-        messagebox.showerror("Cleanup not allowed", f"{DISC_REFUSAL}. Nothing was run.",
-                             parent=root)
+        messagebox.showerror("Cleanup not allowed", cleanup_refusal_text(), parent=root)
         return True
 
     def disc_note() -> str:
         """For the run approval: the installer is the Setup on an attached disc image."""
-        if not on_selected_disc():
-            return ""
-        attached = disc["attached"]
-        return (f"\n\nThe installer is on the disc image {media.plain(attached.image.path)}, "
-                f"attached read-only at {media.plain(attached.mountpoint)} "
-                f"({attached.device}). gitfurl detaches it "
-                "(unmount, then removes the loop device) when you choose another installer or "
-                "close the window.")
+        return disc.note(installer_var.get())
 
     def use_installer(path):
         """An installer, or a disc image: attach that read-only (after approval) and use the
@@ -1156,24 +1055,16 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             detach_disc()  # on failure it stays recorded and is tried again on closing
             installer_var.set(path)
             return
-        summary = (f"gitfurl attaches {media.plain(image.path.name)} read-only and uses the Setup on it.\n"
-                   "It is detached when you choose another installer or close the window.")
-        if not ask_approval(root, "Attach the disc image?", summary,
+        if not ask_approval(root, "Attach the disc image?", DiscSlot.attach_summary(image),
                             "\n".join(image.describe()), "Attach"):
             return
         if not detach_disc():
             return  # the disc before is still attached; it was named with the commands
-        attached = media.AttachedDisc(image)
-        try:
-            attached.__enter__()
-        except media.DiscError as exc:
-            if attached.device is not None:  # left over: recorded, tried again on closing
-                disc["attached"] = attached
-            messagebox.showerror("Disc not attached", f"{exc}." + (
-                "" if attached.device is not None else " Nothing was attached."), parent=root)
+        problem = disc.attach(image)
+        if problem is not None:
+            messagebox.showerror("Disc not attached", problem, parent=root)
             return
-        disc["attached"] = attached
-        installer_var.set(str(attached.setup))
+        installer_var.set(str(disc.attached.setup))
 
     def browse():
         if busy["on"]:
@@ -1206,7 +1097,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         if now != delete_for["installer"]:
             delete_for["installer"] = now
             delete_image_var.set(False)  # another installer: back to off
-        if on_selected_disc() and not discdelete.through_link(disc["attached"].image):
+        if disc.offers_delete(installer_var.get()):
             # Not offered for an image chosen through a link: it is never deleted.
             if not delete_image_box.winfo_manager():
                 delete_image_box.pack(fill="x", pady=(6, 0))
@@ -1217,28 +1108,20 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
 
     def delete_image_wanted():
         """The attached disc whose image the user asked to delete after this run, or None."""
-        if not (delete_image_var.get() and on_selected_disc()):
-            return None
-        attached = disc["attached"]
-        return None if discdelete.through_link(attached.image) else attached
+        return disc.delete_wanted(delete_image_var.get(), installer_var.get())
 
     def delete_image_refused(attached, prefix) -> bool:
         """Before the approval: an image in a place gitfurl protects is refused (a message)."""
-        problem = discdelete.place_problem(attached.image, [prefix])
+        problem = DiscSlot.delete_refused(attached, prefix)
         if problem is None:
             return False
-        messagebox.showerror("Cannot delete the disc image",
-                             f"{discdelete.shown_name(attached.image)} cannot be deleted: "
-                             f"{problem}. Turn the option off to run. Nothing was run.",
-                             parent=root)
+        messagebox.showerror("Cannot delete the disc image", problem, parent=root)
         return True
 
     def delete_image_confirm(attached):
         def ask(text):
-            return ask_approval(
-                root, "Delete the disc image?", text,
-                f"{media.plain(attached.image.path)}\n\nOnly this file is deleted: nothing "
-                "beside it, not its folder. Cancel keeps it.", "Delete")
+            return ask_approval(root, "Delete the disc image?", text,
+                                DiscSlot.delete_detail(attached), "Delete")
         return ask
 
     def delete_image_finish(success: bool, why: str, log_path=None, prefix=None):
@@ -1250,16 +1133,11 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             return
         pending["disc_hold"] = True
         try:
-            outcome = discdelete.finish(attached.image, attached, success=success, why_not=why,
-                                        confirm=delete_image_confirm(attached),
-                                        prefixes=[prefix] if prefix is not None else ())
-        except Exception as exc:  # noqa: BLE001 - a message, never a failed run
-            outcome = discdelete.Outcome(False, discdelete.shown_name(attached.image),
-                                         f"an error ({exc})")
+            outcome, cleared = disc.finish_delete(attached, success, why,
+                                                  delete_image_confirm(attached), prefix)
         finally:
             pending["disc_hold"] = False
-        if attached.device is None and disc["attached"] is attached:  # detached: not in use
-            disc["attached"] = None
+        if cleared:  # detached: not in use
             installer_var.set("")
         line = outcome.line()
         status_var.set(f"{status_var.get()}\n{line}".strip())
@@ -1416,7 +1294,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         scan_switch["w"] = w.Switch(p, scan_var, command=lambda: refresh_plan())
         return scan_switch["w"]
 
-    scan_row = row(c, "Scan the installer with ClamAV first", SCAN_NOTE, scan_widget)
+    scan_row = row(c, SCAN_TITLE, SCAN_NOTE, scan_widget)
     scan_reason = {"text": SCAN_NOTE}
 
     def refresh_scan():
@@ -1456,17 +1334,11 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         lambda p: w.Switch(p, keep_bad_crc_var, command=lambda: refresh_plan()))
     row(c, SETUP_ENTRIES_TITLE, SETUP_ENTRIES_NOTE,
         lambda p: w.Switch(p, entries_var, command=lambda: refresh_plan()))
-    row(c, "Show what the installer changed on my system",
-        "Lists new files and registry keys in the prefix and in a few places outside it.",
-        lambda p: w.Switch(p, changes_var))
+    row(c, CHANGES_TITLE, CHANGES_NOTE, lambda p: w.Switch(p, changes_var))
     row(c, "Detailed log", "Also writes a JSON event log with progress samples next to the log.",
         lambda p: w.Switch(p, detail_var))
-    row(c, "Find the installed program",
-        "Guesses which new program the installer added, from names and sizes. Local only; "
-        "nothing is run or added to any launcher.", lambda p: w.Switch(p, find_var))
-    row(c, "Delete the original installer after a good run",
-        "installer = the file, folder = everything beside it. Only when it exits with status 0.",
-        segmented_for(cleanup_var, MODES))
+    row(c, FIND_TITLE, FIND_NOTE, lambda p: w.Switch(p, find_var))
+    row(c, CLEANUP_TITLE, CLEANUP_NOTE, segmented_for(cleanup_var, MODES))
 
     advanced_flags = (
         (addons_var, "Wine add-ons"), (link_var, "Archive name links"),
@@ -2703,26 +2575,22 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         if plan.unattended is not None:
             extra += "\n\n" + PROMPT_PLAN_LINE
         if changes_var.get():
-            extra += "\n\nWhat the installer changed will be listed afterwards."
+            extra += "\n\n" + CHANGES_PLAN_LINE
             if plan.portable:
                 extra += " (checked places only)"
         if find_var.get():
-            extra += "\n\nA guess at the installed program will be shown afterwards."
+            extra += "\n\n" + FIND_PLAN_LINE
         if scan_plan is not None:  # a bounded version probe for the database date, as doctor
-            extra += "\n\n" + "\n".join(scanmod.describe_database(
-                scanmod.database_info(scan_plan.clamscan)))
-            extra += ("\n\nThe ClamAV scan runs first, after you approve. A match stops the run "
-                      "(you are then asked a second time whether to run it anyway); a scan error "
-                      "always stops it and is never overridden, also when a signature matched "
-                      "in a scan that had an error.")
+            extra += "\n\n" + scan_database_text(scan_plan)
+            extra += "\n\n" + SCAN_RUNS_FIRST
         summary = approval.wine_summary(
             Path(installer_var.get().strip()).name, runtime_var.get(), selected_prefix(), missing,
             plan.unattended is not None, scan_plan is not None, cleanup_var.get() != "none")
         extra += disc_note()
         if delete_disc is not None:
-            line = discdelete.plan_line(delete_disc.image)
-            summary += f"\n{line[0].upper()}{line[1:]}."
-            extra += f"\n\n{line[0].upper()}{line[1:]}."
+            line = as_sentence(discdelete.plan_line(delete_disc.image))
+            summary += f"\n{line}"
+            extra += f"\n\n{line}"
         if not ask_approval(root, "Run this installer?", summary, f"{text}{extra}\n\n{WARNING}",
                             "Run installer"):
             return
@@ -2792,9 +2660,9 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                                           cleanup_var.get() != "none")
         delete_text = ""
         if delete_disc is not None:
-            line = discdelete.plan_line(delete_disc.image)
-            summary += f"\n{line[0].upper()}{line[1:]}."
-            delete_text = f"\n\n{line[0].upper()}{line[1:]}."
+            line = as_sentence(discdelete.plan_line(delete_disc.image))
+            summary += f"\n{line}"
+            delete_text = f"\n\n{line}"
         if not ask_approval(root, "Unpack this installer?", summary,
                             text + disc_note() + delete_text, "Unpack"):
             return
@@ -2835,10 +2703,8 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     def native_hit_override(blocked) -> bool:
         """After a ClamAV match on the native route: a second confirmation (default No)."""
         plan, scan_plan, memory_on, detail = pending["native"]
-        if not messagebox.askyesno(
-                "Unpack it anyway?", f"{blocked}\n\nThis is a second confirmation. Unpack the "
-                "installer even though ClamAV matched a signature?", icon="warning",
-                default="no"):
+        if not messagebox.askyesno(*scan_override_question(blocked, True), icon="warning",
+                                   default="no"):
             return False
         start_busy("Unpacking (ClamAV match overridden; Setup is not run)...", "native")
         launch_native(plan, scan_plan, blocked.result, True, memory_on, detail)
@@ -2934,10 +2800,8 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     def scan_hit_override(blocked) -> bool:
         """After a ClamAV match: a second, explicit confirmation (default No). True = run."""
         plan, tool, create, track, options, ctx = pending["rerun"]
-        if not messagebox.askyesno(
-                "Run it anyway?", f"{blocked}\n\nThis is a second confirmation. Run the "
-                "installer even though ClamAV matched a signature?", icon="warning",
-                default="no"):
+        if not messagebox.askyesno(*scan_override_question(blocked, False), icon="warning",
+                                   default="no"):
             return False
         control = RunControl()
         pending["control"] = control
@@ -3127,14 +2991,9 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                                 f"the installer exited with status {status}", log,
                                 pending.get("delete_prefix"))
             if changes is not None:
-                parts = []
-                if ctx and ctx["changes"]:
-                    parts.append(changes.describe() + (
-                        "\nPortable run: this covers the checked places only; it says nothing "
-                        "about places gitfurl did not check." if ctx.get("portable") else ""))
-                if ctx and ctx["find"]:
-                    parts.append(changes.describe_executables(ctx["prefix"]))
-                show_report("After the install", "\n\n".join(parts))
+                show_report(AFTER_INSTALL_TITLE, after_install_text(
+                    changes, bool(ctx and ctx["changes"]), bool(ctx and ctx["find"]),
+                    ctx["prefix"] if ctx else None, bool(ctx and ctx.get("portable"))))
 
     def on_close():
         if busy["on"] and not messagebox.askyesno(

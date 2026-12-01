@@ -82,6 +82,7 @@ QPlainTextEdit#steps {{ font-family: "Open Sans"; font-size: {z['body']}px;
                         color: {t.CHARCOAL}; }}
 #pagetitle {{ font-size: {z['title']}px; font-weight: bold; color: {t.CHARCOAL}; }}
 #muted, #houselabel {{ color: {t.PAPER_MUTED}; font-size: {z['small']}px; }}
+#muted[tone="warn"] {{ color: {t.PAPER_WARNING}; }}
 #houselabel[failed="true"] {{ color: {t.PAPER_ERROR}; font-weight: bold; }}
 #lead {{ font-size: {z['body']}px; }}
 #title {{ font-size: {z['title']}px; font-weight: bold; border: none;
@@ -94,6 +95,10 @@ QPlainTextEdit#steps {{ font-family: "Open Sans"; font-size: {z['body']}px;
 #needed QLabel#chip {{ border: 1px solid {t.CHARCOAL}; border-radius: 3px; font-weight: bold;
                        min-width: 30px; padding: 1px 4px; background: {t.PAPER}; }}
 #needed QLabel#dest {{ color: {t.PAPER_MUTED}; }}
+#inset {{ background: {t.PAPER}; border: 1px solid {t.PAPER_BORDER}; border-radius: 3px; }}
+#inset QLabel {{ background: transparent; border: none; }}
+#subnum {{ font-weight: bold; color: {t.PAPER_MUTED}; }}
+#subtitle {{ font-weight: bold; color: {t.FOREST_SLATE}; }}
 #stagenum {{ font-size: {z['heading']}px; font-weight: 300; color: {t.PAPER_MUTED}; }}
 #stagename {{ font-size: {z['small']}px; color: {t.PAPER_MUTED}; }}
 #stagenum[state="current"], #stagename[state="current"] {{ color: {t.FOREST_SLATE};
