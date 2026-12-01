@@ -26,6 +26,7 @@ flowchart LR
   c --> rep["report [PREFIX]<br/>a scrubbed support report (read-only)"]
   c --> desk["desktop-entry<br/>add or remove gitfurl's menu entry"]
   c --> sets["settings games-folder [DIR]<br/>show, check or save the games folder"]
+  c --> comp["completions fish|bash|zsh<br/>print a shell completion script"]
 ```
 
 Anything else after `gitfurl` (for example `gitfurl install`) is refused with status 2 and a hint to use `gitfurl cli`.
@@ -191,6 +192,10 @@ Shows the games folder (where new prefixes are made). With `DIR` it checks that 
 | `--dry-run` | Check only; save nothing. | off |
 | `--yes` | Approve without typing `yes`. | off |
 
+### `gitfurl cli completions fish|bash|zsh`
+
+Prints a completion script for that shell to stdout. It writes no file; see [Shell completions](#shell-completions) for where to put it.
+
 ### `gitfurl cli`
 
 | Option | What it does |
@@ -256,6 +261,22 @@ Shows the games folder (where new prefixes are made). With `DIR` it checks that 
 | `notes` | the note about prefixes left in the old folder, if any |
 
 For example, `gitfurl cli install setup.exe --dry-run --json | jq -r .route` prints the route.
+
+## Shell completions
+
+`gitfurl cli completions SHELL` prints a script that completes gitfurl's commands, options and their choices (`--runtime wine|proton`, `--route`, `--cleanup` and so on), prefix names, and files and folders where an option takes one. Save it once where your shell looks for completions:
+
+    gitfurl cli completions fish > ~/.config/fish/completions/gitfurl.fish
+    gitfurl cli completions bash > ~/.local/share/bash-completion/completions/gitfurl
+    mkdir -p ~/.zfunc && gitfurl cli completions zsh > ~/.zfunc/_gitfurl
+
+For zsh, put `fpath=(~/.zfunc $fpath)` before `compinit` in `~/.zshrc`. Bash needs the bash-completion package for that folder; without it, add `source <(gitfurl cli completions bash)` to `~/.bashrc`. Open a new shell afterwards.
+
+- The script is made from the command line's own definition, so it lists exactly the commands and options of the gitfurl that printed it. After an update, print it again.
+- Prefix names (`--prefix`, `prefix delete`, `log`, `report`) are read when you press Tab: the script runs `gitfurl cli _complete prefixes`, which lists the folder names in the games folder in use, including portable mode and a games folder saved in Settings (not one given with `--games-folder` on the line being completed). It reads folder names only, and prints nothing when there is no prefix folder. `_complete` is for the scripts and is not shown in `--help`.
+- fish shows a short description beside each command and option, and completes `--option=value` as well. bash and zsh complete the same words; bash shows no descriptions.
+
+Tested on 2026-12-01: each script parses (`fish --no-execute` with fish 4.9.3, `bash -n`, `zsh -n` with zsh 5.9.2); fish's and bash's completions were run against a stand-in `gitfurl` in the tests; zsh's only with its completion functions replaced by stand-ins, not in an interactive zsh.
 
 ## Recipes
 

@@ -107,7 +107,7 @@ Text size, the window size and which window opens (**Window: Booklet (Qt) / Clas
 | Topic | Where |
 |---|---|
 | What it is for, every option, screenshots, the command line | [docs/user-guide.md](docs/user-guide.md) |
-| Every command and option on one page, with recipes | [docs/cli.md](docs/cli.md) |
+| Every command and option on one page, with recipes and shell completions (`gitfurl cli completions fish`) | [docs/cli.md](docs/cli.md) |
 | What happens to an installer, stage by stage, on both routes | [docs/pipeline.md](docs/pipeline.md) |
 | What it does and does not do; who it is for | [docs/scope.md](docs/scope.md) |
 | Tested setups, known issues | [docs/status.md](docs/status.md) |
