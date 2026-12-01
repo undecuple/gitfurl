@@ -4,11 +4,13 @@ Portable mode is on when either
 - the environment variable GITFURL_PORTABLE names a folder (an absolute path), or
 - a folder named `gitfurl-data` is next to the running program: for the release build the
   folder of the program file itself (sys.executable, not the build's temporary unpack folder);
-  from source, the folder of the `gitfurl` command that was started (sys.argv[0] when its name
-  is `gitfurl`; `python -m gitfurl` has no such folder, so use GITFURL_PORTABLE there).
+  from source, the folder of the `gitfurl` command that was started (sys.argv[0] named
+  `gitfurl` as a full path, or a bare name found on PATH; never the current folder;
+  `python -m gitfurl` has no such folder, so use GITFURL_PORTABLE there).
 
 gitfurl never creates `gitfurl-data`; the user makes it. A `gitfurl-data` that is a symbolic
-link, is not a folder, or belongs to another user turns nothing on: gitfurl refuses to start
+link, is not a folder, belongs to another user or is writable by group or others (also one of
+its subfolders, when it exists) turns nothing on: gitfurl refuses to start
 with a plain message (PortableRefused), and never falls back to the home folder silently.
 
 The layout under the folder (each subfolder made with mode 0700 when first needed):
@@ -28,6 +30,7 @@ This module reads only; it creates nothing.
 from __future__ import annotations
 
 import os
+import shutil
 import stat
 import sys
 from dataclasses import dataclass
@@ -51,8 +54,15 @@ def program_dir() -> Path | None:
     if getattr(sys, "frozen", False):
         return Path(os.path.dirname(os.path.abspath(sys.executable)))
     argv0 = sys.argv[0] if sys.argv else ""
-    if os.path.basename(argv0) == "gitfurl":
-        return Path(os.path.dirname(os.path.abspath(argv0)))
+    if os.path.basename(argv0) != "gitfurl":
+        return None
+    if os.path.isabs(argv0):
+        return Path(os.path.dirname(os.path.normpath(argv0)))
+    if "/" in argv0:  # relative to the current folder: not the program's own place
+        return None
+    found = shutil.which(argv0)  # a bare name: the one on PATH, when that is a full path
+    if found and os.path.isabs(found):
+        return Path(os.path.dirname(os.path.normpath(found)))
     return None
 
 
@@ -96,7 +106,32 @@ def _check(path: Path, how: str, uid: int) -> Path:
     if st.st_uid != uid:
         raise PortableRefused(f"portable mode: {real} belongs to another user. gitfurl uses "
                               "only a folder you own; nothing was written")
+    _private(real, st)
+    for name in SUBDIRS:  # gitfurl makes these 0700; one made by someone else is refused
+        sub = real / name
+        try:
+            sst = os.lstat(sub)
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            raise PortableRefused(f"portable mode: {sub} could not be read "
+                                  f"({exc.strerror or exc})") from None
+        if stat.S_ISLNK(sst.st_mode) or not stat.S_ISDIR(sst.st_mode):
+            raise PortableRefused(f"portable mode: {sub} is a symbolic link or not a folder; "
+                                  "gitfurl uses only a real folder there")
+        if sst.st_uid != uid:
+            raise PortableRefused(f"portable mode: {sub} belongs to another user; gitfurl "
+                                  "uses only folders you own")
+        _private(sub, sst)
     return real
+
+
+def _private(path: Path, st: os.stat_result) -> None:
+    """Refuse a folder other users can write in (they could add or replace files there)."""
+    if st.st_mode & 0o022:
+        raise PortableRefused(f"portable mode: other users can write in {path} (mode "
+                              f"{stat.S_IMODE(st.st_mode):04o}). Make it yours alone, for "
+                              f"example with: chmod go-w {path}")
 
 
 def portable_root(env=None, uid: int | None = None) -> Path | None:

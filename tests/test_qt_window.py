@@ -275,7 +275,7 @@ class PortableModeTests(Base):
 
     def test_footer_line_and_settings_paragraph(self):
         data = self.base / "gitfurl-data"
-        data.mkdir()
+        data.mkdir(mode=0o700)
         patcher = mock.patch.dict("os.environ", {"GITFURL_PORTABLE": str(data)})
         patcher.start()
         self.addCleanup(patcher.stop)

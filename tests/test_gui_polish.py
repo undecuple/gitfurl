@@ -260,7 +260,7 @@ class WindowPolishTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             data = Path(tmp) / "gitfurl-data"
-            data.mkdir()
+            data.mkdir(mode=0o700)
             with mock.patch.dict(os.environ, {"GITFURL_PORTABLE": str(data)}):
                 r = run_window('''
                     import tkinter as tk

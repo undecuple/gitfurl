@@ -27,7 +27,7 @@ def portable(tmp_path, monkeypatch):
     home = tmp_path / "home"
     home.mkdir()
     data = tmp_path / "stick" / "gitfurl-data"
-    data.mkdir(parents=True)
+    data.mkdir(parents=True, mode=0o700)
     for key in ("XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("HOME", str(home))
@@ -57,7 +57,7 @@ def test_off_without_the_variable_or_a_folder_beside_the_program(tmp_path, monke
 
 def test_a_gitfurl_data_folder_beside_the_program_turns_it_on(tmp_path, monkeypatch):
     monkeypatch.delenv(paths.ENV, raising=False)
-    (tmp_path / "gitfurl-data").mkdir()
+    (tmp_path / "gitfurl-data").mkdir(mode=0o700)
     monkeypatch.setattr(paths, "program_dir", lambda: tmp_path)
     assert paths.portable_root() == tmp_path / "gitfurl-data"
     assert paths.info().how == "beside the program"
@@ -290,3 +290,96 @@ def test_the_home_games_folder_can_still_be_chosen_in_portable_mode(portable):
     home_default.mkdir(parents=True, mode=0o700)
     _check, problem = gamesfolder.save(home_default)
     assert problem is None and gamesfolder.current().root == home_default
+
+
+# ---- the folder's mode, its subfolders, and where the program is ----------------------------
+
+@pytest.mark.parametrize("mode,ok", [(0o775, False), (0o777, False), (0o755, True),
+                                     (0o700, True)])
+def test_a_folder_others_can_write_in_is_refused(portable, mode, ok):
+    portable.chmod(mode)
+    if ok:
+        assert paths.portable_root() == portable
+    else:
+        with pytest.raises(paths.PortableRefused, match="other users can write"):
+            paths.portable_root()
+    portable.chmod(0o755)
+
+
+def test_the_program_stops_for_a_world_writable_folder(portable, capsys):
+    portable.chmod(0o777)
+    try:
+        assert app.main(["cli", "doctor"]) == 2
+    finally:
+        portable.chmod(0o755)
+    assert "other users can write" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("name", paths.SUBDIRS)
+def test_a_subfolder_that_is_a_link_is_refused(portable, tmp_path, name):
+    (tmp_path / "elsewhere").mkdir()
+    (portable / name).symlink_to(tmp_path / "elsewhere")
+    with pytest.raises(paths.PortableRefused, match="symbolic link"):
+        paths.portable_root()
+    with pytest.raises(paths.PortableRefused):
+        runner.logs_root()
+
+
+@pytest.mark.parametrize("name", paths.SUBDIRS)
+def test_a_world_writable_subfolder_is_refused(portable, name):
+    sub = portable / name
+    sub.mkdir()
+    sub.chmod(0o777)
+    with pytest.raises(paths.PortableRefused, match="other users can write"):
+        paths.portable_root()
+    sub.chmod(0o700)
+    assert paths.portable_root() == portable
+
+
+@pytest.mark.parametrize("name", paths.SUBDIRS)
+def test_a_subfolder_of_another_user_is_refused(portable, monkeypatch, name):
+    sub = portable / name
+    sub.mkdir(mode=0o700)
+    real_lstat = os.lstat
+
+    def lstat(p, *a, **kw):
+        st = real_lstat(p, *a, **kw)
+        if Path(p) == sub:
+            return os.stat_result((st.st_mode, st.st_ino, st.st_dev, st.st_nlink,
+                                   st.st_uid + 1, st.st_gid, st.st_size, st.st_atime,
+                                   st.st_mtime, st.st_ctime))
+        return st
+
+    monkeypatch.setattr(paths.os, "lstat", lstat)
+    with pytest.raises(paths.PortableRefused, match="another user"):
+        paths.portable_root()
+
+
+@pytest.mark.parametrize("argv0", ["./gitfurl", "gitfurl", "bin/../gitfurl"])
+def test_a_relative_program_name_does_not_use_the_current_folder(tmp_path, monkeypatch,
+                                                                 argv0):
+    import sys
+
+    monkeypatch.delenv(paths.ENV, raising=False)
+    monkeypatch.setattr(sys, "frozen", False, raising=False)
+    monkeypatch.setattr(sys, "argv", [argv0])
+    monkeypatch.setenv("PATH", str(tmp_path / "empty-bin"))  # no gitfurl on PATH
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "gitfurl-data").mkdir(mode=0o700)
+    assert paths.program_dir() is None
+    assert paths.portable_root() is None
+
+
+def test_a_bare_program_name_on_path_uses_that_folder(tmp_path, monkeypatch):
+    import sys
+
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    prog = bindir / "gitfurl"
+    prog.write_text("#!/bin/sh\n")
+    prog.chmod(0o755)
+    monkeypatch.setattr(sys, "frozen", False, raising=False)
+    monkeypatch.setattr(sys, "argv", ["gitfurl"])
+    monkeypatch.setenv("PATH", str(bindir))
+    monkeypatch.chdir(tmp_path)
+    assert paths.program_dir() == bindir

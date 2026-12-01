@@ -195,7 +195,7 @@ Shows the games folder (where new prefixes are made). With `DIR` it checks that 
 | `--games-folder DIR` | Before the command: use DIR as the games folder for this command only (not saved). It must exist and pass the same checks; for example `gitfurl cli --games-folder ~/.local/share/gitfurl/prefixes prefix list` lists the default folder while another is saved. |
 | `-h`, `--help` | Help; also after any command, for example `gitfurl cli install --help`. |
 
-**Environment variable `GITFURL_PORTABLE`.** `GITFURL_PORTABLE=/full/path/to/gitfurl-data` turns on portable mode: settings (`config/`), logs (`logs/`), the staging folder (`staging/`) and the default games folder (`prefixes/`) live in that folder instead of your home folder. The folder must exist (gitfurl never makes it), be yours and not be a link; otherwise gitfurl stops with the reason. A folder named `gitfurl-data` beside the program does the same without the variable. In portable mode `desktop-entry` is refused (`--remove` still works). See [Portable mode](user-guide.md#portable-mode).
+**Environment variable `GITFURL_PORTABLE`.** `GITFURL_PORTABLE=/full/path/to/gitfurl-data` turns on portable mode: settings (`config/`), logs (`logs/`), the staging folder (`staging/`) and the default games folder (`prefixes/`) live in that folder instead of your home folder. The folder must exist (gitfurl never makes it), be yours, not be a link and not be writable by other users (its subfolders too); otherwise gitfurl stops with the reason. A folder named `gitfurl-data` beside the program does the same without the variable. In portable mode `desktop-entry` is refused (`--remove` still works). See [Portable mode](user-guide.md#portable-mode).
 
 ## Recipes
 
