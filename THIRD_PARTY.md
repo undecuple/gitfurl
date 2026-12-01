@@ -1,6 +1,6 @@
 # Third-party components in the release program
 
-gitfurl itself is under GPL-3.0-or-later (see [LICENSE](LICENSE)). The single-file Linux program attached to each release (`gitfurl-vX.Y.Z-linux-x86_64`, built by `.github/workflows/release.yml`) also contains the components below, each under its own licence. Their full licence texts follow the lists. This file covers the release program. From source, gitfurl has no runtime dependencies; the optional native module, when you build it, compiles the same Rust crates.
+gitfurl itself is under GPL-3.0-or-later (see [LICENSE](LICENSE)). The single-file Linux program attached to each release (`gitfurl-vX.Y.Z-linux-x86_64`, built by `.github/workflows/release.yml`) also contains the components below, each under its own licence. Their full licence texts follow the lists. This file covers the release program. From source, gitfurl has no runtime dependencies; the optional native module, when you build it, compiles the same Rust crates and C library.
 
 ## Compiled into the native module (`gitfurl._codecs`)
 
@@ -16,6 +16,12 @@ The Rust crates linked into the module, as `cargo tree -e normal --features pyth
 
 gitfurl uses these crates under the MIT licence; the Apache-2.0 text is included as well, since each crate offers both.
 
+The module also contains a C library, vendored unchanged in `native/gitfurl-codecs/vendor/lz4-1.8.3/` (its `README.md` lists the upstream commit and each file's SHA-256) and compiled by the build-time `cc` crate. The precomp stage uses it to rebuild LZ4 pieces exactly.
+
+| Component | Version | Licence | Copyright | Upstream |
+|---|---|---|---|---|
+| LZ4 (lz4, lz4hc, lz4frame) and xxHash, from LZ4's `lib/` | 1.8.3 (tag v1.8.3, commit 641b453d) | BSD-2-Clause (text below) | Copyright (c) 2011-2016, Yann Collet (the release's `lib/LICENSE`); the files' headers say Copyright (C) 2011-present (lz4, lz4hc, lz4frame) and 2012-2016 (xxHash), Yann Collet | https://github.com/lz4/lz4 |
+
 ## Formats decoded from a specification (no third-party code)
 
 The tor (Tornado, also inside FreeArc's 4x4 container) and grzip (GRZip, FreeArc's variant) decoders in `native/gitfurl-codecs/src/tor/` and `src/grzip/` are gitfurl's own code under GPL-3.0-or-later. They were written under the two-party clean room of `docs/scope.md`: the person who wrote them worked only from behaviour-only specifications and synthetic test vectors, and never saw the original source. No code, and no text of the specifications, is in the repository. The original implementations, as their file headers name them according to the specifications:
@@ -25,6 +31,14 @@ The tor (Tornado, also inside FreeArc's 4x4 container) and grzip (GRZip, FreeArc
 | Tornado | (c) Bulat Ziganshin, (c) Joachim Henke | GPL (no version stated; the author also offers a commercial licence) |
 | FreeArc 4x4 container | (c) Bulat Ziganshin | no licence text in the files; FreeArc as a whole is distributed under the GPL |
 | GRZip (FreeArc's variant, modified by Bulat Ziganshin) | Copyright (C) 2002-2004 Grebnov Ilya | GNU LGPL 2.1 or (at your option) any later version |
+
+## Formats read from an openly licensed source (no third-party code)
+
+`src/gitfurl/xtool.py` reads the precomp stream, the container that XTool's precompressor writes. It is gitfurl's own code under GPL-3.0-or-later, written from the format as read in XTool's source (source option 1 of `docs/scope.md`); no XTool code is copied. `docs/xtool-design.md` cites the source lines. Credited here although no code is copied:
+
+| Component | Version read | Licence | Copyright | Upstream |
+|---|---|---|---|---|
+| XTool | 0.7.9 (commit 9a1d5faf), and 0.6.9 to 0.7.3 where they differ | MIT (text below) | Copyright (c) 2016-2022 Razor12911 | https://github.com/Razor12911/xtool |
 
 ## Bundled by PyInstaller from the build runner
 
@@ -182,7 +196,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 ### MIT
 
-The MIT licence as it appears in pyo3, pyo3-ffi, libc and once_cell (`LICENSE-MIT` in each crate). It applies with each crate's copyright line from the table above.
+The MIT licence as it appears in pyo3, pyo3-ffi, libc and once_cell (`LICENSE-MIT` in each crate). It applies with each crate's copyright line from the table above. XTool's `LICENSE` has the same terms (wrapped differently), with its copyright line from the table above.
 
 ```text
 Permission is hereby granted, free of charge, to any
@@ -208,6 +222,37 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
+```
+
+### BSD 2-Clause (LZ4)
+
+LZ4's `lib/LICENSE` at v1.8.3, which covers the vendored lz4, lz4hc, lz4frame and xxHash files.
+
+```text
+LZ4 Library
+Copyright (c) 2011-2016, Yann Collet
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification,
+are permitted provided that the following conditions are met:
+
+* Redistributions of source code must retain the above copyright notice, this
+  list of conditions and the following disclaimer.
+
+* Redistributions in binary form must reproduce the above copyright notice, this
+  list of conditions and the following disclaimer in the documentation and/or
+  other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR
+ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
+ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
 ### Apache License 2.0

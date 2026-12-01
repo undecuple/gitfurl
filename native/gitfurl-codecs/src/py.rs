@@ -1,5 +1,5 @@
 //! The Python module `gitfurl._codecs`: the cm-stage and rolz-stage decoders for gitfurl's
-//! farc_codecs.
+//! farc_codecs, and LZ4 1.8.3's block compressors for the precomp stage.
 //!
 //! rolz: `rolz_block(read, size, budget, chunk, limit, stop)` gives an iterator of the block's
 //! output pieces; it decodes with the interpreter released and calls `read(offset, n)` (one
@@ -19,6 +19,12 @@
 //! reflected polynomial (0xEDB88320 is zlib's own); long inputs are hashed with the
 //! interpreter released.
 //!
+//! lz4: `lz4hc_compress(data, level, bound)` and `lz4_compress_fast(data, accel, bound=None)`
+//! are LZ4 1.8.3's `LZ4_compress_HC` and `LZ4_compress_fast` (one block) with the destination
+//! capacity `bound` (default for lz4_compress_fast: `lz4f_frame_bound(len(data))`, the
+//! capacity XTool 0.7.9 passes), run with the interpreter released. A capacity out of range,
+//! or an output that does not fit, raises `Lz4Error`.
+//!
 //! cm:
 //! Decoding runs with the interpreter released, on up to `threads` threads (one job each).
 //! The compressed bytes come either from a `bytes` object, or through a Python callable
@@ -37,7 +43,7 @@ use pyo3::types::PyBytes;
 use crate::cm::input::Fetch;
 use crate::cm::{self, CmError as Error, JobSpan};
 use crate::rolz::{self, RolzError as RzError};
-use crate::{crc, grzip, tor};
+use crate::{crc, grzip, lz4, tor};
 
 create_exception!(
     _codecs,
@@ -65,6 +71,13 @@ create_exception!(
     GrzipError,
     PyValueError,
     "Damaged grzip-stage data, or more than gitfurl allows (the text says which)."
+);
+
+create_exception!(
+    _codecs,
+    Lz4Error,
+    PyValueError,
+    "An lz4 input or capacity out of range, or an output that did not fit."
 );
 
 /// Jobs one cm_decode_jobs call may decode (each holds up to 512 MiB of output).
@@ -522,9 +535,63 @@ fn crc32_poly(py: Python<'_>, data: &[u8], poly_reflected: u32, crc: u32) -> u32
     py.detach(|| crc::crc32_poly(data, poly_reflected, crc))
 }
 
+fn lz4_err(e: lz4::Lz4Error) -> PyErr {
+    Lz4Error::new_err(e.to_string())
+}
+
+/// LZ4 1.8.3's LZ4_compress_HC: one block at `level`, destination capacity `bound`.
+#[pyfunction]
+fn lz4hc_compress<'py>(
+    py: Python<'py>,
+    data: &[u8],
+    level: i32,
+    bound: usize,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let out = py
+        .detach(|| lz4::compress_hc(data, level, bound))
+        .map_err(lz4_err)?;
+    Ok(PyBytes::new(py, &out))
+}
+
+/// LZ4 1.8.3's LZ4_compress_fast: one block with `accel`, destination capacity `bound`
+/// (default: lz4f_frame_bound(len(data))).
+#[pyfunction]
+#[pyo3(signature = (data, accel, bound = None))]
+fn lz4_compress_fast<'py>(
+    py: Python<'py>,
+    data: &[u8],
+    accel: i32,
+    bound: Option<usize>,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let cap = bound.unwrap_or_else(|| lz4::frame_bound(data.len()));
+    let out = py
+        .detach(|| lz4::compress_fast(data, accel, cap))
+        .map_err(lz4_err)?;
+    Ok(PyBytes::new(py, &out))
+}
+
+/// LZ4F_compressFrameBound(n, NULL): the destination capacity XTool 0.7.9 passes.
+#[pyfunction]
+fn lz4f_frame_bound(n: usize) -> usize {
+    lz4::frame_bound(n)
+}
+
+/// LZ4_compressBound(n) (0 above LZ4_MAX_INPUT_SIZE).
+#[pyfunction]
+fn lz4_compress_bound(n: usize) -> usize {
+    lz4::compress_bound(n)
+}
+
 #[pymodule]
 fn _codecs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(crc32_poly, m)?)?;
+    m.add("Lz4Error", m.py().get_type::<Lz4Error>())?;
+    m.add("LZ4_VERSION", lz4::version())?;
+    m.add("LZ4_MAX_INPUT", lz4::MAX_INPUT)?;
+    m.add_function(wrap_pyfunction!(lz4hc_compress, m)?)?;
+    m.add_function(wrap_pyfunction!(lz4_compress_fast, m)?)?;
+    m.add_function(wrap_pyfunction!(lz4f_frame_bound, m)?)?;
+    m.add_function(wrap_pyfunction!(lz4_compress_bound, m)?)?;
     m.add("TorError", m.py().get_type::<TorError>())?;
     m.add("TOR_HEADER_LEN", tor::HEADER_LEN)?;
     m.add_class::<TorStream>()?;

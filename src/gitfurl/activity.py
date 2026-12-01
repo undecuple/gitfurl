@@ -1,8 +1,8 @@
 """What a run is doing right now, for the live activity view (command line and window).
 
 Native route: the decoders in farc_codecs.py keep plain counters (output made, time spent, the
-archive bytes read, srep's kept bytes, cm jobs); extract.py tells an Activity record which
-block, chain and file it is on. Nothing here is called per byte, and nothing locks the
+archive bytes read, srep's kept bytes, cm jobs, precomp pieces); extract.py tells an
+Activity record which block, chain and file it is on. Nothing here is called per byte, and nothing locks the
 decoders: snapshot() reads their counters from another thread (about once a second), and the
 record's own state changes once per file or block, under a lock.
 
@@ -225,7 +225,8 @@ def _taken(parts) -> int:
 def _counters(r) -> tuple:
     """What counts as a change (a running job's clock does not)."""
     return (getattr(r, "made", 0), getattr(r, "taken", 0), getattr(r, "kept", 0),
-            getattr(r, "jobs_started", 0), getattr(r, "jobs_done", 0))
+            getattr(r, "jobs_started", 0), getattr(r, "jobs_done", 0),
+            getattr(r, "pieces_done", 0))
 
 
 def _out(parts) -> int:
@@ -263,6 +264,9 @@ def _detail(name: str, st) -> str:
         return f"no job started yet{(' (' + str(total) + ' jobs)') if total else ''}"
     if name == "srep":
         return f"keeps {size_text(st.kept)} of its {size_text(st.budget)} cap"
+    if name == "precomp":
+        return (f"{st.pieces_done:,} piece{'s' if st.pieces_done != 1 else ''} rebuilt, "
+                f"{st.records:,} record{'s' if st.records != 1 else ''}")
     return ""
 
 

@@ -5,8 +5,8 @@ to (the archive's own index), with bounded reads. From those it reports the file
 sizes, where the archive starts (the size of a self-extracting program before it, if any),
 whether the archive is locked, and for each data block whether its method is one gitfurl
 decodes (a chain of `storing`, `lzma`, `exe`, `x86`, `delta`, `rep`, `4x4` (with `lzma` or
-`tor` inside), `srep`, cm, `rolz`, `tor` and `grzip` stages) or a method gitfurl does not
-handle.
+`tor` inside), `srep`, cm, `rolz`, `tor`, `grzip` and precomp stages) or a method gitfurl
+does not handle.
 
 What it never does (extraction is in extract.py, which uses this reader): it never
 extracts, decodes or verifies file data, never writes or
@@ -74,6 +74,15 @@ CM_NAMES = frozenset(["magic2"])
 # long-range copies, in records of its own container). This is the archive's text for it; it
 # is kept only here and never shown.
 ROLZ_NAMES = frozenset(["rzwb"])
+
+# The external method gitfurl calls the precomp stage: a precompressor whose stream holds the
+# files with compressed pieces stored decompressed, and how to compress each again (format:
+# docs/xtool-design.md). gitfurl does not read the installer's configuration file that maps
+# an archive's method name to a program, so this is the name under which the approved test
+# installer registers that precompressor's decode command; the stream's own header and a read
+# that must come out exact decide whether it is one gitfurl rebuilds. This is the archive's
+# text for it; it is kept only here and never shown.
+PRECOMP_NAMES = frozenset(["xt3u"])
 
 # tor (Tornado): presets 0..16 as (coder, buffer). Coder 0 (storing) streams are not decodable.
 TOR_PRESETS = ((0, 1 << 20), (1, 1 << 20), (2, 2 << 20), (3, 4 << 20), (3, 8 << 20),
@@ -179,8 +188,8 @@ def crc_name(poly: int) -> str:
 class Stage:
     """One method of a supported chain, by gitfurl's own name (never the archive's text)."""
 
-    # "storing", "lzma", "exe", "x86", "delta", "rep", "4x4", "srep", "cm", "rolz", "tor" or
-    # "grzip"
+    # "storing", "lzma", "exe", "x86", "delta", "rep", "4x4", "srep", "cm", "rolz", "tor",
+    # "grzip" or "precomp"
     name: str
     lzma: dict | None = None  # lzma, and the lzma inside 4x4: dict_size, lc, lp, pb
     # delta, x86: block size; rep: window size; 4x4: piece size named in its fields (0: none);
@@ -543,6 +552,9 @@ def _parse_stage(text: str) -> tuple[Stage | None, str]:
     if name in ROLZ_NAMES:  # it takes no parameters in the archive's text
         return (Stage("rolz"), "") if not rest else (None, "rolz settings gitfurl does not "
                                                             "understand")
+    if name in PRECOMP_NAMES:  # it takes no parameters in the archive's text
+        return (Stage("precomp"), "") if not rest else (None, "precomp settings gitfurl does "
+                                                              "not understand")
     if name == "tor":
         return _parse_tor(rest)
     if name == "grzip":
@@ -568,10 +580,11 @@ def _parse_stage(text: str) -> tuple[Stage | None, str]:
 
 def parse_method(text: str) -> Method:
     """Classify one compressor string: a chain of storing, lzma, exe, x86, delta, rep, 4x4, srep,
-    cm, rolz, tor and grzip stages, or unsupported. The cm stage reads the block's stored bytes (its jobs
+    cm, rolz, tor, grzip and precomp stages, or unsupported. The cm stage reads the block's stored bytes (its jobs
     are found by their lengths in that data) and rolz reads its stored data at random (its index
-    is at the end), so each must be the last method, the one that reads the block. Never raises;
-    the string itself is not kept."""
+    is at the end), so each must be the last method, the one that reads the block. The precomp
+    stage must be the first method: its output is the file data, so its size is exact. Never
+    raises; the string itself is not kept."""
     encrypted = any(c in text.lower() for c in _CIPHERS)
 
     def no(reason: str) -> Method:
@@ -597,6 +610,8 @@ def parse_method(text: str) -> Method:
         return no("the cm stage only as the last method of a chain")
     if any(st.name == "rolz" for st in stages[:-1]):
         return no("rolz only as the last method of a chain")
+    if any(st.name == "precomp" for st in stages[1:]):
+        return no("the precomp stage only as the first method of a chain")
     single = stages[0].lzma if len(stages) == 1 and stages[0].name == "lzma" else None
     return Method(True, lzma=single, stages=tuple(stages))
 

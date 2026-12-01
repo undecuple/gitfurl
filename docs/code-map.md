@@ -67,7 +67,7 @@ flowchart TB
 
 ## Module dependencies
 
-Arrows point from a module to the modules it imports. Modules with no gitfurl imports: `changes`, `cleanup`, `desktop`, `farc_rolz`, `fonts_local`, `i18n`, `memlimit`, `pixelfont`, `preflight`, `prefsfile`, `procgroup`, `safety`, `theme`. `cli`, `gui` and `report` also import the package itself (`from gitfurl import __version__`).
+Arrows point from a module to the modules it imports. Modules with no gitfurl imports: `changes`, `cleanup`, `desktop`, `farc_rolz`, `fonts_local`, `i18n`, `memlimit`, `pixelfont`, `preflight`, `prefsfile`, `procgroup`, `safety`, `theme`, `xtool` (the precomp stream reader; `farc_codecs` imports it). `cli`, `gui` and `report` also import the package itself (`from gitfurl import __version__`).
 
 ```mermaid
 flowchart LR
@@ -94,7 +94,7 @@ flowchart LR
   namelinks --> detect & extract & inno
   extract --> activity & detect & farc & farc_codecs & prefixes
   activity --> detect & timeline
-  farc_codecs --> farc & farc_rolz & codecsmod
+  farc_codecs --> farc & farc_rolz & xtool & codecsmod
   inno --> detect & extract & farc & prefixes
   detect --> farc & inno
   farc --> detect
@@ -143,7 +143,7 @@ Notes:
 | Install script (run by a user) | `install.sh` | downloads the release program and `SHA256SUMS` over HTTPS, checks it, installs it or runs it once; the only network-using file, never called by the app (see the [user guide](user-guide.md#install-script)) |
 | Sandbox wrapper (manual) | `tools/sandbox.sh` | bubblewrap, network off, NixOS only; not part of the app |
 | Artwork generator | `tools/make_manual_assets.py` (`tools/make_assets.py` runs the same `main()`) | banner, social preview, icon and Project Facts SVGs, drawn as booklet pages from the `theme.py` palette, and the app's house stages in `src/gitfurl/art/`; `--check`, `--png`, `--social-png` (see [design-system.md](design-system.md#artwork)) |
-| FreeArc developer tools (manual) | `tools/check_farc_block.py`, `tools/bench_farc_synthetic.py`, `tools/fuzz_farc.py`, `tools/probe_farc_footer.py` | one block against reference checksums, synthetic timings, bounded fuzz targets, a footer report; see [development.md](development.md) and [testing.md](testing.md#bounded-freearc-fuzz-targets) |
+| FreeArc developer tools (manual) | `tools/check_farc_block.py`, `tools/bench_farc_synthetic.py`, `tools/fuzz_farc.py`, `tools/probe_farc_footer.py`, `tools/xtool_census.py` | one block against reference checksums, synthetic timings, bounded fuzz targets, a footer report, a counts-only census of a block's precomp stream (and, with `--rebuild-trial`, an in-memory rebuild of its lz4 pieces checked against the files' CRC-32s); see [development.md](development.md) and [testing.md](testing.md#bounded-freearc-fuzz-targets) |
 | Container smoke test (manual) | `tools/container_smoke.py` | a synthetic installer in the container image; see [docker.md](docker.md) |
 | Documentation screenshots (manual) | `tools/screenshots_qt.py` | drives the booklet window (`qt.window.BookletWindow`) in an empty demo home with a synthetic installer, offscreen or under Xvfb, and saves each picture with `QWidget.grab()`; writes the PNGs for the README and the user guide |
 | Classic window screenshots (manual) | `tools/screenshots.py` | drives `gui.main(driver=...)` in an empty demo home under Xvfb with a synthetic installer |
@@ -213,7 +213,7 @@ flowchart LR
   EP --> RC
   RC --> NP["route.NativeInstallPlan<br/>(+ setup_entries.SetupEntriesPlan)"]
   NP -->|approval| X["extract.extract()"]
-  X -->|"farc_codecs.open_chain(): storing · lzma · exe · x86 · delta · rep · 4x4 · srep · rolz · cm · tor · grzip"| F["files under drive_c/Games/PREFIX (or --dest)<br/>O_EXCL | O_NOFOLLOW, dir fds"]
+  X -->|"farc_codecs.open_chain(): storing · lzma · exe · x86 · delta · rep · 4x4 · srep · rolz · cm · tor · grzip · precomp"| F["files under drive_c/Games/PREFIX (or --dest)<br/>O_EXCL | O_NOFOLLOW, dir fds"]
   X --> L["log (0600), event log, timeline, ExtractResult"]
   NP -->|after a complete unpack| S["system.reg, user.reg, gitfurl-PREFIX-*.desktop"]
 ```
@@ -226,9 +226,11 @@ For `extract-inno` the source is the setup file itself: `inno.read_setup()` give
 
 | Path | What |
 |---|---|
-| `src/lib.rs` | the four decoders (`cm`, `rolz`, `tor`, `grzip`), `crc` and, with the `python` feature, `py.rs` |
+| `src/lib.rs` | the four decoders (`cm`, `rolz`, `tor`, `grzip`), `crc`, `lz4` and, with the `python` feature, `py.rs` |
+| `src/lz4.rs` | LZ4 1.8.3's block compressors (`compress_hc`, `compress_fast`, `frame_bound`) over the vendored C library; the crate's only `unsafe` outside PyO3 (the FFI calls); tests in the same file |
+| `build.rs`, `vendor/lz4-1.8.3/` | LZ4's `lib/` at v1.8.3, unchanged (its `README.md` has the commit and SHA-256s), compiled with the `cc` crate |
 | `src/crc.rs` | CRC-32 (zlib's form) with any reflected polynomial, slice-by-8, tables cached per polynomial; tests in the same file |
-| `src/py.rs` | the module: `cm_header`, `cm_decode`, `cm_decode_jobs`, `cm_job_count`, `rolz_block`, `rolz_decode`, `rolz_memory_for`, `tor_stream`, `tor_decode`, `grzip_header`, `grzip_block`, `grzip_decode`, `crc32_poly`, `CmError`, `RolzError`, `TorError`, `GrzipError` |
+| `src/py.rs` | the module: `cm_header`, `cm_decode`, `cm_decode_jobs`, `cm_job_count`, `rolz_block`, `rolz_decode`, `rolz_memory_for`, `tor_stream`, `tor_decode`, `grzip_header`, `grzip_block`, `grzip_decode`, `crc32_poly`, `lz4hc_compress`, `lz4_compress_fast`, `lz4f_frame_bound`, `lz4_compress_bound`, `CmError`, `RolzError`, `TorError`, `GrzipError`, `Lz4Error` |
 | `src/tor/` | the tor stage (Tornado), from a clean-room specification: `mod.rs` (header, window, tables, pieces), `coders.rs` (byte, bit, Huffman and range coders); tests in `tests.rs` |
 | `src/grzip/` | the grzip stage, from a clean-room specification: `mod.rs` (blocks), `ari.rs` (run coder with MTF or WFC), `transforms.rs` (inverse BWT and ST4, LZP, filters); tests in `tests.rs` |
 | `examples/streamcheck.rs` | decodes raw tor, 4x4 and grzip streams and compares them with their originals (a vector checker; prints only ok or the reason) |
@@ -237,7 +239,7 @@ For `extract-inno` the source is the setup file itself: `inno.read_setup()` give
 | `python/gitfurl/_codecs.pyi` | the type stub the wheel installs beside the module |
 | `examples/cmcheck.rs` | the manual checksum tool |
 
-`farc_codecs.py` uses `cm_header` and `cm_decode_jobs` (in `CmStage`) and `rolz_block` (in `RolzStage`, when `rolz_native()` is true). `cm_available()` is what `extract.plan_extract()` checks before it accepts a cm block.
+`farc_codecs.py` uses `cm_header` and `cm_decode_jobs` (in `CmStage`) and `rolz_block` (in `RolzStage`, when `rolz_native()` is true). `cm_available()` is what `extract.plan_extract()` checks before it accepts a cm block. `xtool.lz4_rebuild()` uses `lz4hc_compress`, `lz4_compress_fast` and `lz4f_frame_bound` (the precomp stage's restore of lz4 pieces: `farc_codecs.PrecompStage` and `tools/xtool_census.py --rebuild-trial`); `xtool.lz4_available()` is what `farc_codecs.native_missing()` checks for a precomp block.
 
 ## Where files go
 
@@ -303,6 +305,9 @@ flowchart LR
 | `tests/test_farc_x86.py` | `farc_codecs` x86 stage (blocks, framing, damage, caps, memory), its method strings, chains and an extraction; the specification's vectors when `GITFURL_X86_VECTORS` is set | `tests/farc_writer.py` |
 | `tests/test_farc_cm.py` | `farc_codecs` cm stage (method string, chain position, memory, refusal without the native module; with it: jobs, threads, limits, Stop, damage, an extraction); the real vectors when `GITFURL_CM_VECTORS` is set | `tests/cm_writer.py`, `tests/farc_writer.py` |
 | `tests/test_farc_tor_grzip.py` | the tor, 4x4-with-tor and grzip stages: method strings and classification, plan, refusal without the module, every fixture through its stage (also 777-byte chunks and output limits), 4x4 piece checks, Stop, 3,000 damaged or cut fixtures, an extraction; every vector when `GITFURL_TOR_GRZIP_VECTORS` is set | `tests/fixtures/tor_grzip/`, `tests/farc_writer.py` |
+| `tests/test_farc_precomp.py` | `farc_codecs` precomp stage (method string, first-method rule, plan rows and memory line, srep's larger cap before it, refusal without the native module; with it: pieces, gaps, duplicates, threads, a small window, Stop, every refusal, damage, a precomp+lzma extraction with CRC-32 checks) | `tests/xtool_writer.py` (`lz4_record`), `tests/farc_writer.py` |
+| `tests/test_xtool.py` | `xtool`, the read-only precomp stream reader (phase 1 of `docs/xtool-design.md`): the header in each layout, records, plain data, duplicates, lz4 option words in both bit orders, the census (by kind and by codec group), refused, cut and damaged streams; `tools/xtool_census.py`'s layout tee and its counts-only JSON | `tests/xtool_writer.py` |
+| `tests/test_lz4.py` | LZ4 1.8.3 in the native module: round trips through a small block decoder in the test, 40 determinism vectors (checked against two separate builds of the v1.8.3 tag), capacity refusals; `xtool.lz4_rebuild` by option word; `tools/xtool_census.py --rebuild-trial` (CRC-32 and MD5-list counts) on a synthetic stream | `tests/xtool_writer.py` |
 | `tests/test_farc_rolz_native.py` | the rolz stage's native decoder against `farc_rolz` (every block, record and container `tests/test_farc_rolz.py` builds, its token streams, refused tokens and x86 call cases as records: the same bytes and pieces, or the same refusal text), the choice between them in `RolzStage`, errors from `read` and Stop; the real block when `GITFURL_ROLZ_VECTORS` is set | `tests/test_farc_rolz.py`, `tests/rolz_writer.py` |
 | `native/gitfurl-codecs` (`cargo test`) | the cm-stage decoder in Rust: header, models, every match kind and special mode it decodes, refusals, damage, threads; the rolz decoder: the rANS reader (random round trips, several packets, damage), tables, container, records, refusals, random damage without a panic | `src/cm/testkit.rs` (test encoder), `src/rolz/testkit.rs` (rANS encoder, literal records) |
 | `tests/test_inno.py` | `inno` reader, `[Code]` scan, preflight, `extract-inno`, `detect` and `cli` lines | `tests/inno_writer.py` |

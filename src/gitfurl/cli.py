@@ -178,7 +178,8 @@ def build_parser() -> argparse.ArgumentParser:
     inst.add_argument("--yes", action="store_true", help="approve the run without prompting")
     ext = sub.add_parser(
         "extract", help="files only: extract FreeArc archives (storing, lzma, exe, x86, delta, "
-                        "rep, 4x4, srep, cm, rolz, tor and grzip) into an existing prefix "
+                        "rep, 4x4, srep, cm, rolz, tor, grzip and precomp) into an existing "
+                        "prefix "
                         "without running "
                         "the installer. "
                         "'install' picks this route itself when it can")

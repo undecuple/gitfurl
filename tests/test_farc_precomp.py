@@ -1,0 +1,411 @@
+"""The precomp stage: its method string (read from farc's method table, never spelled out here),
+the plan's rows and memory line (with srep's larger cap when srep feeds it), the refusal without
+gitfurl's native module, and, when the module is built, the stage itself on synthetic streams
+from tests/xtool_writer.py whose pieces are real LZ4 blocks: exact output, duplicates, threads,
+a small in-flight window, Stop, every refusal, damage, and a full extraction of a
+precomp+lzma archive with each file's CRC-32 checked.
+"""
+
+from __future__ import annotations
+
+import random
+import tempfile
+import unittest
+import zlib
+from pathlib import Path
+from unittest import mock
+
+try:
+    import farc_writer
+    import xtool_writer as xw
+    from farc_writer import F, make_archive
+except ImportError:  # run from the repository root
+    from tests import farc_writer
+    from tests import xtool_writer as xw
+    from tests.farc_writer import F, make_archive
+
+from gitfurl import activity, extract, farc, xtool
+from gitfurl import farc_codecs as fc
+from gitfurl.farc_codecs import CodecError, StartError
+
+NAME = next(iter(farc.PRECOMP_NAMES))  # the archive's text for the stage, from farc's table
+NATIVE = xtool.lz4_available()
+MiB = 1 << 20
+GiB = 1 << 30
+
+
+def sample(n: int, seed: int) -> bytes:
+    """Compressible bytes: words from a small alphabet with some noise."""
+    rnd = random.Random(seed)
+    words = [bytes(rnd.choice(b"abcdefgh ") for _ in range(rnd.randint(3, 9)))
+             for _ in range(40)]
+    out = bytearray()
+    while len(out) < n:
+        out += rnd.choice(words) if rnd.random() < 0.9 else bytes([rnd.getrandbits(8)])
+    return bytes(out[:n])
+
+
+class Src:
+    """read(n) over bytes, at most `step` bytes at a time."""
+
+    def __init__(self, data: bytes, step: int = 1 << 16):
+        self.data, self.at, self.step = data, 0, step
+        self.made, self.busy = 0, 0.0
+
+    def read(self, n: int) -> bytes:
+        out = self.data[self.at:self.at + min(n, self.step)]
+        self.at += len(out)
+        self.made += len(out)
+        return out
+
+
+class MethodStrings(unittest.TestCase):
+    def test_the_table_holds_one_name(self):
+        self.assertEqual(len(farc.PRECOMP_NAMES), 1)
+
+    def test_accepted_alone_and_as_the_first_method(self):
+        m = farc.parse_method(NAME)
+        self.assertTrue(m.supported)
+        self.assertEqual(m.kind, "precomp")
+        m = farc.parse_method(f"{NAME}+srep+lzma")
+        self.assertTrue(m.supported)
+        self.assertEqual(m.kind, "precomp+srep+lzma")
+
+    def test_refused_forms_never_show_the_text(self):
+        for text, reason in ((f"{NAME}:t8", "precomp settings"),
+                             (f"lzma+{NAME}", "first method"),
+                             (f"{NAME}+{NAME}", "first method")):
+            m = farc.parse_method(text)
+            self.assertFalse(m.supported, text)
+            self.assertIn(reason, m.reason)
+            self.assertNotIn(NAME, m.reason)
+            self.assertNotIn(NAME, m.kind)
+
+
+class Plan(unittest.TestCase):
+    def test_the_stage_counts_its_window_and_threads(self):
+        m = farc.parse_method(f"{NAME}+lzma")
+        plans = fc.stage_plan(m, 100 * MiB)
+        pre = plans[0]
+        self.assertEqual(pre.stage.name, "precomp")
+        self.assertEqual(pre.budget, fc.PRECOMP_THREADS)
+        self.assertEqual(pre.limit, 100 * MiB)  # its output is the files: exact
+        self.assertEqual(pre.memory, fc.precomp_memory(fc.PRECOMP_THREADS))
+        self.assertEqual(fc.precomp_memory(4), fc.PRECOMP_RECORD_CAP + fc.PRECOMP_WINDOW
+                         + fc.PRECOMP_DUP_CAP + 4 * fc.PRECOMP_THREAD_MEMORY)
+        self.assertIsNone(plans[1].limit)  # lzma to its right: the size is not known
+
+    def test_srep_feeding_it_has_the_files_size_as_its_cap(self):
+        m = farc.parse_method(f"{NAME}+srep+lzma")
+        for size, budget in ((100 * MiB, fc.SREP_MEMORY_CAP),
+                             (10_795_987_605, 10_795_987_605),
+                             (40 * GiB, fc.SREP_PRECOMP_CAP)):
+            srep = fc.stage_plan(m, size)[1]
+            self.assertEqual(srep.budget, budget, size)
+            self.assertEqual(srep.memory, budget + fc.srep_block_memory(srep.stage.size))
+        # elsewhere srep keeps its usual cap
+        other = fc.stage_plan(farc.parse_method("delta+srep+lzma"), 10 * GiB)[1]
+        self.assertEqual(other.budget, fc.SREP_MEMORY_CAP)
+        # the real block's chain: about 11 GiB in the memory line, srep's 3.6 GiB need inside
+        total = fc.chain_memory(m, 10_795_987_605, extract.CHUNK)
+        self.assertGreater(total, 10_795_987_605 + fc.precomp_memory(fc.PRECOMP_THREADS))
+
+
+class Setup:
+    """An installer folder with one archive, a prefix, and the environment for both."""
+
+    def __init__(self, test: unittest.TestCase):
+        tmp = tempfile.TemporaryDirectory()
+        test.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name)
+        self.src = self.base / "src"
+        self.src.mkdir()
+        self.setup = self.src / "setup.exe"
+        self.setup.write_bytes(b"MZ" + b"\0" * 100)
+        self.prefix = self.base / "data" / "gitfurl" / "prefixes" / "p1"
+        (self.prefix / "drive_c").mkdir(parents=True)
+        self.env = mock.patch.dict("os.environ", {"XDG_DATA_HOME": str(self.base / "data"),
+                                                  "HOME": str(self.base)})
+
+    def archive(self, method: str, files, stream: bytes) -> None:
+        """Write an archive whose one block holds `files`, stored as `method` (its first
+        method the precomp stage), with `stream` as the precomp stage's data."""
+        with mock.patch.dict(farc_writer.ENCODERS, {NAME: lambda data, st: stream}):
+            (self.src / "a.arc").write_bytes(make_archive([(method, files)]))
+
+    @property
+    def dest(self) -> Path:
+        return self.prefix / "drive_c" / "Games" / "p1"
+
+
+class WithoutTheModule(unittest.TestCase):
+    def setUp(self):
+        p = mock.patch.object(xtool, "_codecs", None)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_the_stage_refuses_with_a_plain_reason(self):
+        self.assertFalse(xtool.lz4_available())
+        with self.assertRaises(StartError) as cm:
+            fc.PrecompStage(Src(b""), 1, MiB)
+        self.assertEqual(str(cm.exception), fc.PRECOMP_MISSING)
+        self.assertEqual(fc.native_missing(farc.parse_method(NAME)), fc.PRECOMP_MISSING)
+
+    def test_the_plan_is_refused_before_anything_is_written(self):
+        s = Setup(self)
+        s.archive(f"{NAME}+lzma", [F("x.bin", b"abc")], xw.stream([xw.R(tail=b"abc")]))
+        with s.env, self.assertRaises(extract.ExtractRefused) as cm:
+            extract.plan_extract(s.setup, "p1")
+        self.assertIn(fc.PRECOMP_MISSING, str(cm.exception))
+        self.assertNotIn(NAME, str(cm.exception))
+        self.assertFalse((s.prefix / "drive_c" / "Games").exists())
+
+
+def build(parts_per_record, level: int = 12):
+    """A precomp stream of lz4 records and the bytes it stands for."""
+    records, data = [], []
+    for parts, tail in parts_per_record:
+        r, d = xw.lz4_record(parts, level, tail)
+        records.append(r)
+        data.append(d)
+    return records, b"".join(data)
+
+
+@unittest.skipUnless(NATIVE, "gitfurl's native module with LZ4 is not built")
+class Stage(unittest.TestCase):
+    def run_stage(self, stream: bytes, limit=None, threads: int = 2, chunk: int = 4096,
+                  stop=None, step: int = 1 << 16) -> tuple[bytes, fc.PrecompStage]:
+        st = fc.PrecompStage(Src(stream, step), threads, chunk, limit, stop)
+        out = []
+        while piece := st.read(chunk):
+            out.append(piece)
+        return b"".join(out), st
+
+    def refused(self, stream: bytes, text: str, limit=None, **kw) -> None:
+        with self.assertRaises(CodecError) as cm:
+            self.run_stage(stream, limit, **kw)
+        self.assertIn(text, str(cm.exception))
+        self.assertTrue(str(cm.exception).startswith("precomp stage: "))
+        self.assertNotIn("lz4hc", str(cm.exception))  # never the stream's codec list
+
+    def test_pieces_gaps_and_tails_in_order(self):
+        recs, want = build([([(b"head", sample(5000, 1)), (b"", sample(70_000, 2)),
+                              (b"x" * 9000, sample(300, 3))], b"tail"),
+                            ([(b"g", sample(131_072, 4))], b""),
+                            ([], b"only plain data in this record")])
+        stream = xw.stream(recs)
+        for threads in (1, 3):
+            for step in (7, 1 << 16):
+                out, st = self.run_stage(stream, len(want), threads=threads, step=step)
+                self.assertEqual(out, want, (threads, step))
+        self.assertEqual((st.records, st.pieces_done, st.kept), (3, 4, 0))
+        self.assertEqual(st.pool, None)  # the threads were let go at the end
+
+    def test_levels_and_the_fast_variant(self):
+        for level in (1, 9, 12):
+            recs, want = build([([(b"a", sample(20_000, level))], b"z")], level)
+            self.assertEqual(self.run_stage(xw.stream(recs), len(want))[0], want)
+        original = sample(20_000, 5)
+        from gitfurl import _codecs
+        block = _codecs.lz4_compress_fast(original, 3)
+        rec = xw.R([xw.P(payload=original, old_size=len(block), option=3 << 7)])
+        self.assertEqual(self.run_stage(xw.stream([rec]))[0], block)
+
+    def test_duplicates_repeat_the_restored_piece(self):
+        recs, _ = build([([(b"1", sample(9000, 1)), (b"2", sample(8000, 2))], b"t"),
+                         ([(b"3", sample(7000, 3))], b"")])
+        first = recs[0].pieces[0]
+        recs[0].pieces.append(xw.P(gap=b"dup", kind=xtool.KIND_DUPLICATED, option=0))
+        recs[1].pieces.append(xw.P(gap=b"", kind=xtool.KIND_DUPLICATED, option=0))
+        recs[1].pieces.append(xw.P(gap=b"!", kind=xtool.KIND_DUPLICATED, option=1))
+        stream = xw.stream(recs, store=xtool.STORE_LIST, dups=[(0, 2), (1, 1)],
+                           dd_memory=17_000)
+        out, st = self.run_stage(stream, threads=4)
+        from gitfurl import _codecs
+        blocks = [_codecs.lz4hc_compress(p.payload, 12, _codecs.lz4f_frame_bound(
+            len(p.payload))) for p in (first, recs[0].pieces[1], recs[1].pieces[0])]
+        want = (b"1" + blocks[0] + b"2" + blocks[1] + b"dup" + blocks[0] + b"t"
+                + b"3" + blocks[2] + blocks[0] + b"!" + blocks[1])
+        self.assertEqual(out, want)
+        self.assertEqual(st.kept, 0)  # each kept piece was dropped after its last copy
+
+    def test_a_small_window_still_gives_the_same_bytes(self):
+        recs, want = build([([(b"%d" % i, sample(3000 + i, i)) for i in range(40)], b"e")])
+        with mock.patch.object(fc, "PRECOMP_WINDOW", 1):
+            out, st = self.run_stage(xw.stream(recs), len(want), threads=4)
+        self.assertEqual(out, want)
+        self.assertEqual(st.inflight, 0)
+
+    def test_stop_ends_the_stage_with_the_callers_exception(self):
+        recs, _ = build([([(b"", sample(4000, i))], b"") for i in range(6)])
+
+        class Halt(Exception):
+            pass
+
+        calls = []
+
+        def stop():
+            calls.append(1)
+            if len(calls) > 5:
+                raise Halt
+
+        with self.assertRaises(Halt):
+            self.run_stage(xw.stream(recs), stop=stop)
+
+    def test_refusals_with_gitfurls_own_words(self):
+        base, want = build([([(b"g", sample(2000, 1))], b"t")])
+        piece = base[0].pieces[0]
+
+        def one(**changes) -> bytes:
+            p = xw.P(**{**piece.__dict__, **changes})
+            return xw.stream([xw.R([p], b"t")])
+
+        cases = [
+            (one(codec=3), "made by a plugin gitfurl does not have"),
+            (one(codec=0), "made by a plugin gitfurl does not have"),
+            (one(codec=4), "made by a plugin gitfurl does not have"),
+            (one(codec=5), "an encrypted precomp piece"),
+            (one(codec=10), "a closed codec"),
+            (one(codec=6), "a codec gitfurl does not handle"),
+            (one(codec=13), "a codec gitfurl does not handle"),
+            (one(kind=xtool.KIND_EXTENDED), "with extra data"),
+            (one(kind=xtool.KIND_NESTED), "nested inside other pieces"),
+            (one(option=xw.lz4hc_word() | 1 << 31), "a patched precomp piece"),
+            (one(option=xw.lz4hc_word() | 64 << 15), "split into blocks"),
+            (one(option=2 | 12 << 3), "a framed form"),
+            (one(old_size=piece.old_size + 1), "does not rebuild to its size"),
+            (xw.stream(base, trailer=b"more"), "does not know (data after its end)"),
+            (xw.stream(base, layout="0.6.9"), "a precomp stream with too much resource data"),
+            (xw.stream(base, compressed=1), "compressed again inside"),
+            (xw.stream(base, store=3), "its own srep pass"),
+            (xw.stream(base + [xw.R([xw.P(kind=xtool.KIND_DUPLICATED, option=0)])]),
+             "a precomp duplicate of an unknown piece"),
+            (xw.stream(base, store=xtool.STORE_LIST, dups=[(0, 1)],
+                       dd_memory=fc.PRECOMP_DUP_CAP + 1), "more repeated pieces"),
+            (b"XTL1" + b"\0" * 20, "not a precomp stream"),
+        ]
+        for stream, text in cases:
+            with self.subTest(text=text):
+                self.refused(stream, text, len(want))
+        good = xw.stream(base)
+        self.refused(good, "does not match the size", len(want) + 1)
+        self.refused(good, "more data than the block's files hold", len(want) - 1)
+        with mock.patch.object(fc, "PRECOMP_RECORD_CAP", 100):
+            self.refused(good, "a precomp record larger than gitfurl reads", len(want))
+        with mock.patch.object(fc, "PRECOMP_PIECE_CAP", 100):
+            self.refused(good, "a precomp piece larger than gitfurl rebuilds", len(want))
+        dup = xw.stream(base + [xw.R([xw.P(kind=xtool.KIND_DUPLICATED, option=0)])],
+                        store=xtool.STORE_LIST, dups=[(0, 1)])
+        with mock.patch.object(fc, "PRECOMP_DUP_CAP", 10):
+            self.refused(dup, "more repeated pieces", None)
+
+    def test_damage_gives_only_codec_errors(self):
+        recs, want = build([([(b"g", sample(3000, 1)), (b"h", sample(2000, 2))], b"t")])
+        stream = xw.stream(recs, store=xtool.STORE_LIST, dups=[(1, 1)])
+        rnd = random.Random(5)
+        for cut in range(0, len(stream), max(1, len(stream) // 60)):
+            with self.subTest(cut=cut), self.assertRaises(CodecError):
+                self.run_stage(stream[:cut], len(want))
+        for _ in range(150):
+            data = bytearray(stream)
+            data[rnd.randrange(len(data))] ^= 1 << rnd.randrange(8)
+            try:
+                self.run_stage(bytes(data), len(want))
+            except CodecError as exc:
+                self.assertNotIn("lz4hc", str(exc))
+
+
+@unittest.skipUnless(NATIVE, "gitfurl's native module with LZ4 is not built")
+class Extraction(unittest.TestCase):
+    def files_and_stream(self):
+        a = sample(150_000, 1)
+        b = sample(40_000, 2)
+        recs, data = build([([(b"MZ header ", a), (b"\0" * 100, b)], b"end of one"),
+                            ([(b"", sample(9000, 3))], b"")])
+        stream = xw.stream(recs)
+        cut = [0, 50_000, 50_000 + 1, len(data) - 7, len(data)]
+        files = [F(f"f{i}.bin", data[cut[i]:cut[i + 1]]) for i in range(len(cut) - 1)]
+        files.insert(2, F("empty.txt", b""))
+        return files, stream, data
+
+    def test_plan_rows_memory_line_and_a_full_extraction(self):
+        s = Setup(self)
+        files, stream, _data = self.files_and_stream()
+        s.archive(f"{NAME}+lzma", files, stream)  # the writer packs lzma around the stream
+        with s.env:
+            plan = extract.plan_extract(s.setup, "p1")
+            text = "\n".join(plan.describe())
+            self.assertNotIn(NAME, text)
+            self.assertIn("tor, grzip and precomp", text)
+            self.assertIn("precomp: compressed pieces inside the files are rebuilt with the "
+                          "open LZ4 library (version 1.8.3", text)
+            self.assertIn(f"holding up to {farc._size(fc.precomp_memory(fc.PRECOMP_THREADS))}",
+                          text)
+            self.assertIn(f"memory: up to {farc._size(plan.memory)}", text)
+            self.assertGreaterEqual(plan.memory, fc.precomp_memory(fc.PRECOMP_THREADS))
+            act = activity.Activity()
+            rows = []
+            res = extract.extract(plan, activity=act,
+                                  on_event=lambda kind, *a: rows.extend(a[3])
+                                  if kind == "block_end" else None)
+        self.assertTrue(res.ok, res.lines())
+        self.assertEqual(res.files, len(files))
+        for f in files:
+            got = (s.dest / f[1]).read_bytes()
+            self.assertEqual(zlib.crc32(got), zlib.crc32(f[2]), f[1])
+        self.assertTrue(any(r.startswith("precomp: ") for r in rows), rows)
+
+    def test_the_srep_note_says_why_its_cap_is_larger(self):
+        m = farc.parse_method(f"{NAME}+srep+lzma")
+        blk = farc.DataBlock(m, 0, 10, 3 * GiB)
+        arc = farc.Archive(Path("a.arc"), 100, 0, False, [blk], [])
+        memory, notes = extract._budget([extract.ArchivePlan(Path("a.arc"), arc, [], [])])
+        self.assertEqual(memory, fc.chain_memory(m, 3 * GiB, extract.CHUNK))
+        srep = next(n for n in notes if n.startswith("srep keeps"))
+        self.assertIn(farc._size(3 * GiB), srep)
+        self.assertIn("more than its usual 1 GiB", srep)
+        self.assertTrue(any(n.startswith("precomp: ") for n in notes))
+        m2 = farc.parse_method("srep+lzma")
+        arc2 = farc.Archive(Path("b.arc"), 100, 0, False, [farc.DataBlock(m2, 0, 10, 3 * GiB)])
+        _mem, notes2 = extract._budget([extract.ArchivePlan(Path("b.arc"), arc2, [], [])])
+        self.assertNotIn("usual 1 GiB", " ".join(notes2))
+
+    def test_a_piece_refused_during_the_run_stops_it_with_an_error(self):
+        s = Setup(self)
+        files, stream, data = self.files_and_stream()
+        bad = stream.replace(xw.u32(xw.lz4hc_word()), xw.u32(xw.lz4hc_word() | 1 << 31), 1)
+        self.assertNotEqual(bad, stream)
+        s.archive(NAME, files, bad)
+        with s.env:
+            plan = extract.plan_extract(s.setup, "p1")
+            res = extract.extract(plan)
+        self.assertFalse(res.ok)
+        self.assertIn("a patched precomp piece", res.error)
+        self.assertNotIn(NAME, " ".join(res.lines()))
+
+    def test_stop_during_the_block(self):
+        s = Setup(self)
+        files, stream, _data = self.files_and_stream()
+        s.archive(NAME, files, stream)
+        import threading
+
+        cancel = threading.Event()
+        with s.env:
+            plan = extract.plan_extract(s.setup, "p1")
+            res = extract.extract(plan, cancel=cancel,
+                                  on_event=lambda kind, *a: cancel.set()
+                                  if kind == "block" else None)
+        self.assertTrue(res.stopped)
+        self.assertEqual(res.files, 0)
+
+
+class ActivityRow(unittest.TestCase):
+    def test_the_detail_counts_pieces_and_records(self):
+        st = mock.Mock(pieces_done=1, records=2)
+        self.assertEqual(activity._detail("precomp", st), "1 piece rebuilt, 2 records")
+        st = mock.Mock(pieces_done=72_366, records=1)
+        self.assertEqual(activity._detail("precomp", st), "72,366 pieces rebuilt, 1 record")
+
+
+if __name__ == "__main__":
+    unittest.main()

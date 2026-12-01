@@ -1,8 +1,9 @@
 """Native extraction of FreeArc archives, without running the installer.
 
 Methods decoded: storing, lzma, exe, x86, delta, rep, 4x4 (with lzma or tor inside), srep,
-rolz, and the cm, tor and grzip stages (with gitfurl's optional native module), alone or
-chained (farc_codecs.py, farc_rolz.py).
+rolz, and the cm, tor, grzip and precomp stages (with gitfurl's optional native module), alone
+or chained (farc_codecs.py, farc_rolz.py). The precomp stage rebuilds compressed pieces inside
+the files with the open LZ4 library, only as the archive's own data describes them.
 
 Off unless asked for, per run, after an approval that shows the plan. gitfurl reads each
 FreeArc archive beside the installer itself (gitfurl.farc) and writes the files into a new
@@ -75,6 +76,13 @@ KEEP_BAD_CRC_SUGGESTION = (
     "CRC-32 does not match (gitfurl cannot tell a damaged file from an archive with wrong "
     "checksums; the destination must not exist yet, so delete it or use another prefix).")
 SHOWN_KEPT = 5  # files kept with a CRC-32 mismatch named in the end text (the log has all)
+PRECOMP_NOTE = (
+    "precomp: compressed pieces inside the files are rebuilt with the open LZ4 library "
+    "(version 1.8.3, in gitfurl's native decoder module) exactly as the archive's own data "
+    "describes each piece, on {threads}, holding up to {memory} (counted in the memory line); "
+    "each piece must come out at its recorded size, and each file is still checked. A piece "
+    "gitfurl cannot rebuild shows only while the block is decoded: the extraction then stops "
+    "with an error, and files already written stay")
 
 # --- the destination (C:\Games\<prefix> unless another folder is chosen) -------------------
 
@@ -403,7 +411,7 @@ class ExtractPlan:
     def describe(self) -> list[str]:
         lines = [
             ("NATIVE EXTRACTION (FreeArc: storing, lzma, exe, x86, delta, rep, 4x4, srep, "
-             "cm, rolz, tor and grzip): "
+             "cm, rolz, tor, grzip and precomp): "
             "gitfurl reads the archives itself."),
         ]
         if self.keep_bad_file_crc:
@@ -541,8 +549,8 @@ def plan_extract(installer: Path, prefix_name: str,
             raise ExtractRefused(f"{name} uses {farc.KIND_OTHER} "
                                  f"({len(arc.unsupported)} of {len(arc.blocks)} data blocks); "
                                  "only storing, lzma, exe, x86, delta, rep, 4x4 (with "
-                                 "lzma or tor inside), srep, cm, rolz, tor and grzip, alone "
-                                 "or chained, can be extracted")
+                                 "lzma or tor inside), srep, cm, rolz, tor, grzip and "
+                                 "precomp, alone or chained, can be extracted")
         missing = next((m for m in (farc_codecs.native_missing(blk.method)
                                     for blk in arc.blocks) if m), None)
         if missing:
@@ -608,24 +616,37 @@ def plan_extract(installer: Path, prefix_name: str,
 
 
 def _budget(archives: list[ArchivePlan]) -> tuple[int, list[str]]:
-    """(the most bytes one data block's decoders may hold at once, the srep and cm notes)
-    for these archives."""
-    memory = srep = cm = 0
+    """(the most bytes one data block's decoders may hold at once, the srep, cm and precomp
+    notes) for these archives."""
+    memory = srep = cm = precomp = 0
+    srep_precomp = False  # srep's cap is raised for a block whose srep feeds the precomp stage
     for ap in archives:
         for blk in ap.archive.blocks:
             memory = max(memory, farc_codecs.chain_memory(blk.method, blk.origsize, CHUNK))
             stages = farc_codecs.stage_plan(blk.method, blk.origsize)
-            srep = max([srep] + [p.budget for p in stages if p.stage.name == "srep"])
+            names = [p.stage.name for p in stages]
+            for p in stages:
+                if p.stage.name == "srep" and p.budget >= srep:
+                    srep_precomp = "precomp" in names and p.budget > farc_codecs.SREP_MEMORY_CAP
+                    srep = p.budget
             cm = max([cm] + [p.budget for p in stages if p.stage.name == "cm"])
+            precomp = max([precomp] + [p.budget for p in stages if p.stage.name == "precomp"])
     notes = []
     if srep:
+        why = (" (more than its usual 1 GiB: its output feeds the precomp stage, so its need "
+               "shows only while it decodes; the cap is the size of the block's files)"
+               if srep_precomp else "")
         notes.append(f"srep keeps up to {farc._size(srep)} of earlier output, pending matches "
-                     "or its input between its blocks (counted in the memory line); data that "
-                     "needs more is refused and the extraction stops with an error")
+                     f"or its input between its blocks{why} (counted in the memory line); data "
+                     "that needs more is refused and the extraction stops with an error")
     if cm:
         notes.append(f"the cm stage decodes {cm} job{'s' if cm > 1 else ''} at a time, each "
                      f"up to {farc._size(farc_codecs.CM_JOB_MEMORY)} (counted in the memory "
                      "line), with gitfurl's native decoder module")
+    if precomp:
+        notes.append(PRECOMP_NOTE.format(
+            threads=f"{precomp} thread{'s' if precomp > 1 else ''}",
+            memory=farc._size(farc_codecs.precomp_memory(precomp))))
     return memory, notes
 
 
