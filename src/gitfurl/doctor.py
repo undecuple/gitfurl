@@ -100,6 +100,7 @@ def run_doctor() -> dict:
         "umu": probe_tool("umu-run", ["--version"]),
         "innoextract": probe_tool("innoextract", ["--version"]),
         "clamscan": probe_tool("clamscan", ["--version"]),
+        "xdotool": probe_tool("xdotool", ["--version"]),
         "tkinter": probe_tkinter(),
         "memory_limit": memory_limit_report(),
         "native": native_decoders(),
@@ -124,6 +125,7 @@ def dependency_previews(
         "wine": ("wine", "Wine Setup and Wine prefix creation"),
         "bwrap": ("bubblewrap", "optional portable Wine runs"),
         "clamscan": ("clamav", "optional pre-install scan"),
+        "xdotool": ("xdotool", "optional: send your answers to Setup's own message boxes"),
         "tkinter": ("python3-tk", "the window with the distribution's Python"),
     }
     missing = [package for key, package in packages.items()
@@ -147,9 +149,13 @@ def format_report(report: dict) -> str:
         lines.append(f"machine: {report['resources']}")
     notes = {"bwrap": " (optional, for --portable)",
              "umu": " (optional, for the proton runtime)",
-             "innoextract": " (optional; only noted: gitfurl never runs it to extract)"}
-    for key in ("wine", "bwrap", "umu", "innoextract", "tkinter"):
-        t: ToolReport = report[key]
+             "innoextract": " (optional; only noted: gitfurl never runs it to extract)",
+             "xdotool": " (optional, to send your answer to a message box Setup shows in an "
+                        "unattended run)"}
+    for key in ("wine", "bwrap", "umu", "innoextract", "xdotool", "tkinter"):
+        t: ToolReport | None = report.get(key)
+        if t is None:
+            continue
         if t.problem:
             text = f"unavailable ({t.problem})"
         else:

@@ -221,6 +221,8 @@ class Sample:
     newest: str | None = None  # the most recently changed file, relative to the prefix
     newest_age_s: float | None = None
     write_bps: float | None = None  # the prefix's growth per second since the last sample
+    # every payload file read earlier is closed now: read_bytes is the last position seen
+    payload_closed: bool = False
 
     @property
     def percent(self) -> float | None:
@@ -241,10 +243,14 @@ class Sample:
         if self.total_bytes:
             parts.append(f"payload read {gb(self.read_bytes)} of {gb(self.total_bytes)} "
                          f"({self.percent:.1f}%)")
-            if self.rate_bps > 0:
-                parts.append(f"{self.rate_bps / 1e6:.0f} MB/s")
-            eta = self.eta_s
-            parts.append(f"about {_dur(eta)} left (estimate)" if eta is not None else "no ETA yet")
+            if self.payload_closed:
+                parts.append("the payload files are closed now (last position seen)")
+            else:
+                if self.rate_bps > 0:
+                    parts.append(f"{self.rate_bps / 1e6:.0f} MB/s")
+                eta = self.eta_s
+                parts.append(f"about {_dur(eta)} left (estimate)" if eta is not None
+                             else "no ETA yet")
         else:
             parts.append("no payload files found beside the installer")
         parts.append(f"written to prefix {gb(self.written_bytes)}")
@@ -292,16 +298,25 @@ class ProgressMonitor:
         self._ticks: dict[int, int] = {}  # per process, at the last sample
         self._ticks_t: float | None = None
         self._size_last: tuple[float, int] | None = None
+        self._positions: dict[str, int] = {}  # payload file -> last read position seen
         self.group = group  # callable: the run's process group id, or None
         self.last: Sample | None = None
 
     def sample(self) -> Sample:
         now = time.monotonic()
-        read = sum(read_positions(self.files, self.proc_root).values())
+        # A file Setup has closed keeps the last position seen on it: once Setup (or its
+        # helper) has read an archive to the end and closed it, the payload stays read
+        # instead of falling back to 0 (seen 2026-11-30: 62 GB read, then "0.00 GB").
+        now_open = read_positions(self.files, self.proc_root)
+        self._positions.update(now_open)
+        read = sum(self._positions.values())
+        closed = bool(self._positions) and not now_open
         if self._last is not None and now > self._last[0]:
             inst = max(0.0, (read - self._last[1]) / (now - self._last[0]))
             self._rate = inst if self._rate == 0 else 0.7 * self._rate + 0.3 * inst
         self._last = (now, read)
+        if closed:
+            self._rate = 0.0  # nothing is being read: no rate left over from before
         act = prefix_processes(self.prefix, self.proc_root)
         cpu = None
         if self._cpu_last is not None and now > self._cpu_last[0]:
@@ -317,7 +332,8 @@ class ProgressMonitor:
         s = Sample(now - self._t0, read, self.total, max(0, size - self._base),
                    self._rate, act.count, cpu, act.names, act.pids, act.crash_pids,
                    self._processes(act.pids, now), newest,
-                   max(0.0, time.time() - newest_t) if newest else None, write)
+                   max(0.0, time.time() - newest_t) if newest else None, write,
+                   payload_closed=closed)
         self.last = s
         return s
 

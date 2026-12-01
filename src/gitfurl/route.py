@@ -589,6 +589,10 @@ def run_native(plan: NativeInstallPlan, cancel=None, on_line=None, detailed_log:
                           f"{'applied' if plan.choices.applied else 'not used'})\n")
             for warning in xplan.warnings:
                 log.write(f"warning: {warning}\n")
+            from gitfurl.runner import _setup_name_lines
+
+            for line in _setup_name_lines(plan.installer):
+                log.write(f"{line}\n")
             log.write("---\n")
             log.flush()
             event("start", route=ROUTE_NATIVE, prefix=str(plan.prefix),

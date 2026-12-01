@@ -804,13 +804,114 @@ WINDOW_STALL_S = 120.0
 STALL_PLAN_LINE = ("If nothing moves for 2 minutes (no installer data read, almost no CPU use, "
                    "no log growth), a note says so and, when the run's windows can be read "
                    "(not in a portable run), lists them and names the one that opened most "
-                   "recently; it is advice only, nothing is stopped or answered.")
+                   "recently; it is advice only, nothing is stopped or answered on its own.")
+PROMPT_PLAN_LINE = ("If Setup shows one of its own message boxes (read from its log), gitfurl "
+                    "asks you in a small dialog and sends your answer to Setup's window "
+                    "(needs xdotool); nothing is answered without you.")
 
 
 def keeps_note(note: str) -> bool:
     """Notes that stay on screen until the run ends (the progress line is overwritten every
     few seconds): a crash or a stall, which may need the user to look at a window."""
-    return note.startswith(("crash:", "possibly stalled:"))
+    return note.startswith(("crash:", "possibly stalled:", "Setup is waiting for an answer:"))
+
+
+class PromptRequest:
+    """A message box of Setup's for the window's thread: the box and where its answer goes."""
+
+    def __init__(self, prompt):
+        self.prompt = prompt
+        self.reply: queue.Queue = queue.Queue()
+
+
+class TkPromptBridge:
+    """The window's on_prompt hook (gitfurl.setupprompt). Called on the watcher's helper
+    thread: it hands the box to the window's thread through `put` (the window's update
+    queue, which poll() reads) and waits for the answer from the dialog, or until the box
+    goes away (answered in Setup's own window, or the run ended). Never touches Tk itself."""
+
+    def __init__(self, put, wait_s: float = 0.3):
+        self.put, self.wait_s = put, wait_s
+
+    def __call__(self, prompt):
+        req = PromptRequest(prompt)
+        self.put(req)
+        while True:
+            try:
+                return req.reply.get(timeout=self.wait_s)
+            except queue.Empty:
+                if prompt.gone.is_set():
+                    return None
+
+
+PROMPT_SENT_NOTE = ("Your answer is sent to Setup's own window; gitfurl then reads Setup's "
+                    "log to see what it recorded. Closing this dialog sends nothing.")
+
+
+def prompt_dialog(parent, prompt, on_answer, font=None, check_ms: int = 300):
+    """A small fixed-size dialog: "Setup asks:", the box's text and one button per answer.
+    `on_answer(answer)` is called once: with the button pressed, or None when the dialog is
+    closed or the box went away. Returns the Toplevel (its `buttons` attribute maps each
+    answer to its button, for tests)."""
+    import tkinter as tk
+    from tkinter import font as tkfont
+
+    from gitfurl import widgets as w
+
+    win = tk.Toplevel(parent)
+    win.title("Setup asks")
+    win.configure(bg=w.BG)
+    win.resizable(False, False)
+    done = {"v": False}
+
+    def finish(answer):
+        if done["v"]:
+            return
+        done["v"] = True
+        on_answer(answer)
+        win.destroy()
+
+    body = font if isinstance(font, tkfont.Font) else tkfont.Font(win, font=font or "TkDefaultFont")
+    bold = body.copy()
+    bold.configure(weight="bold")
+    win.fonts = (body, bold)  # kept with the dialog (a Font is gone once unreferenced)
+    tk.Label(win, text="Setup asks:", bg=w.BG, fg=w.FG, anchor="w",
+             font=bold).pack(fill="x", padx=16, pady=(16, 4))
+    tk.Label(win, text=prompt.text or "(Setup's log gives no text)", bg=w.BG, fg=w.FG,
+             justify="left", anchor="w", wraplength=420, font=body).pack(fill="x", padx=16)
+    tk.Label(win, text=PROMPT_SENT_NOTE, bg=w.BG, fg=w.MUTED, justify="left", anchor="w",
+             wraplength=420, font=body).pack(fill="x", padx=16, pady=(8, 0))
+    row = tk.Frame(win, bg=w.BG)
+    row.pack(fill="x", padx=16, pady=16)
+    win.buttons = {}
+    for i, answer in enumerate(prompt.buttons):
+        b = w.PillButton(row, answer, lambda a=answer: finish(a),
+                         "primary" if i == 0 else "plain", body, pad=(14, 4))
+        b.pack(side="left", padx=(0, 8))
+        win.buttons[answer] = b
+    if not prompt.buttons:
+        tk.Label(row, text=f"gitfurl cannot press this box's buttons ({prompt.kind}); "
+                 "answer it in Setup's own window.", bg=w.BG, fg=w.AMBER, wraplength=420,
+                 justify="left", font=body).pack(side="left")
+    win.protocol("WM_DELETE_WINDOW", lambda: finish(None))
+
+    def check():
+        if done["v"]:
+            return
+        if prompt.gone.is_set():
+            finish(None)
+            return
+        win.after(check_ms, check)
+
+    win.after(check_ms, check)
+    win.update_idletasks()
+    win.geometry(f"{max(380, win.winfo_reqwidth())}x{win.winfo_reqheight()}")
+    try:
+        win.transient(parent)
+        win.lift()
+    except tk.TclError:
+        pass
+    return win
 
 
 def stop_applies(pending: dict, control) -> bool:
@@ -2908,6 +3009,8 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         if proton:
             extra += RUNTIME_DOWNLOAD_NOTE
         extra += "\n\n" + STALL_PLAN_LINE
+        if plan.unattended is not None:
+            extra += "\n\n" + PROMPT_PLAN_LINE
         if changes_var.get():
             extra += "\n\nWhat the installer changed will be listed afterwards."
             if plan.portable:
@@ -2948,6 +3051,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         options = RunOptions(on_progress=ui_updates.put, progress_interval=3.0,
                              detailed_log=detail_var.get(), control=control,
                              on_note=note_received, stall_after_s=WINDOW_STALL_S,
+                             on_prompt=TkPromptBridge(ui_updates.put),
                              choices_line=picked.record() if picked and picked.applied else None)
         if scan_plan is not None:
             status_var.set("Scanning the installer with ClamAV first...")
@@ -3199,6 +3303,10 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         try:
             while True:  # keep only the newest progress sample
                 smp = ui_updates.get_nowait()
+                if isinstance(smp, PromptRequest):  # Setup's own message box: ask the user
+                    progress_var.set(f"Setup asks: {smp.prompt.one_line}")
+                    prompt_dialog(root, smp.prompt, smp.reply.put, F(T["body"]))
+                    continue
                 if isinstance(smp, str):  # a note (memory limit change, stall advisory)
                     progress_var.set(smp)
                     if keeps_note(smp) and busy["on"] and not run["stopping"]:

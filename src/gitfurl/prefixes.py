@@ -262,6 +262,12 @@ class PrefixStopped(Exception):
 STOP_POLL_S = 0.2
 
 
+def _own(done):
+    """Mark a result of run_in_group's own process group (a stand-in in tests has no mark)."""
+    done.own_group = True
+    return done
+
+
 def run_in_group(argv: list[str], env: dict[str, str], timeout: float, wine: str,
                  grace_s: float = 5.0, should_stop=None):
     """Run argv in its own process group and wait up to `timeout` seconds.
@@ -289,7 +295,7 @@ def run_in_group(argv: list[str], env: dict[str, str], timeout: float, wine: str
             if guard.hits:
                 raise KeyboardInterrupt
             if should_stop is None:
-                return subprocess.CompletedProcess(argv, proc.wait(timeout))
+                return _own(subprocess.CompletedProcess(argv, proc.wait(timeout)))
             deadline = time.monotonic() + timeout
             while True:
                 if should_stop():
@@ -298,7 +304,8 @@ def run_in_group(argv: list[str], env: dict[str, str], timeout: float, wine: str
                 if left <= 0:
                     raise subprocess.TimeoutExpired(argv, timeout)
                 try:
-                    return subprocess.CompletedProcess(argv, proc.wait(min(STOP_POLL_S, left)))
+                    return _own(subprocess.CompletedProcess(argv,
+                                                            proc.wait(min(STOP_POLL_S, left))))
                 except subprocess.TimeoutExpired:
                     continue
         except BaseException as exc:
@@ -311,7 +318,8 @@ def run_in_group(argv: list[str], env: dict[str, str], timeout: float, wine: str
 
 
 def create_prefix(name: str, wine: str, env: dict[str, str] | None = None, run=None,
-                  extra_env: dict[str, str] | None = None, wrap=None, should_stop=None) -> int:
+                  extra_env: dict[str, str] | None = None, wrap=None, should_stop=None,
+                  on_saved=None) -> int:
     """Create a dedicated prefix. Refuses to touch an existing path. Returns wine's exit status.
 
     An empty marker file (INCOMPLETE_MARKER) is written in the new folder before wineboot
@@ -322,6 +330,9 @@ def create_prefix(name: str, wine: str, env: dict[str, str] | None = None, run=N
     wineboot argv into the argv to start (the memory limit's systemd-run scope).
     `should_stop` lets a Stop button end wineboot (see run_in_group); PrefixStopped is then
     raised and the folder is kept with its marker, so it is never used as a complete prefix.
+    After wineboot exits with status 0, gitfurl waits for the prefix's Wine server to exit
+    (procgroup.wait_for_server), so the new prefix's registry is on disk; `on_saved(wait)`
+    gets the procgroup.ServerWait.
     """
     import subprocess
 
@@ -362,6 +373,12 @@ def create_prefix(name: str, wine: str, env: dict[str, str] | None = None, run=N
             f"creating the prefix timed out after {WINEBOOT_TIMEOUT_S} s ({path}). What "
             f"gitfurl did: {done}. The prefix folder was kept; it may be incomplete.") from exc
     if proc.returncode == 0:
+        if getattr(proc, "own_group", False):  # wineboot really ran here
+            from gitfurl.procgroup import wait_for_server
+
+            done = wait_for_server(wine, child, after="wineboot ended")
+            if on_saved is not None:
+                on_saved(done)
         try:  # only the marker this call wrote; the prefix is complete now
             marker.unlink()
         except FileNotFoundError:

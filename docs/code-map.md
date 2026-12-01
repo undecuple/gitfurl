@@ -41,7 +41,7 @@ flowchart TB
     prefixes["prefixes.py"]
     staging["namelinks.Staging (links for Setup)"]
     apply["setup_entries.apply_entries()"]
-    progress["progress.py · windows.py · activity.py"]
+    progress["progress.py · windows.py · activity.py · setupprompt.py"]
     changes["changes.py · cleanup.py · prefix_delete.py · desktop.py"]
   end
   subgraph shared["Shared helpers"]
@@ -62,7 +62,7 @@ flowchart TB
 - **Entry**: `app.main()` opens the window with no arguments, hands `cli …` to `cli.main()` and `tui …` to `tui.main()`, prints a three-line usage for `-h` or `--help`, and refuses anything else with status 2.
 - **Interfaces**: the window and the command line call the same core. Logic in `gui.py` that can be tested without a display is kept in plain functions (`describe_plan`, `plan_checklist`, `window_route_text`, …). The language texts, the artwork and the Setup choices card (`pages` above) only arrange and draw; none of them approves or starts a run. `approval.ask()` is the window's approval dialog: a short summary above the full plan, with Cancel as the default. `summary.py` turns a recorded result into three plain lines (what happened, where the files are, what to do next) for the window's end panel and the command line's end text. Neither starts anything. `tui.py` runs `cli.main()` with `install --dry-run` and shows its output.
 - **Read-only layer**: reads file headers, archive indexes, the setup's header and `/proc`, and builds plans. It starts no process except the read-only probes in `doctor.py`, `memlimit.availability()` and, for the database date, `scan.database_info()`.
-- **Run layer**: anything that starts Wine, `wineboot`, `clamscan`, `bwrap` or `systemd-run`, writes into a prefix, writes the setup's entries, makes a staging folder, or deletes a prefix; also the read-only `xwininfo` and `xprop` probes in `windows.py`, used only for the stall and crash notes. It is reached only after the approval that shows the plan.
+- **Run layer**: anything that starts Wine, `wineboot`, `clamscan`, `bwrap` or `systemd-run`, writes into a prefix, writes the setup's entries, makes a staging folder, or deletes a prefix; also the read-only `xwininfo` and `xprop` probes in `windows.py`, used only for the stall and crash notes, and `xdotool` in `setupprompt.py`, which presses a key in Setup's message box only with the answer you chose. It is reached only after the approval that shows the plan.
 - **Native module**: `gitfurl._codecs` is optional. `farc_codecs.py` imports it at the top inside `try`/`except ImportError`; without it the cm stage is refused when the plan is made, and rolz uses the pure-Python `farc_rolz.py`.
 
 ## Module dependencies
@@ -296,6 +296,10 @@ flowchart LR
 | `native/gitfurl-codecs` (`cargo test`) | the cm-stage decoder in Rust: header, models, every match kind and special mode it decodes, refusals, damage, threads; the rolz decoder: the rANS reader (random round trips, several packets, damage), tables, container, records, refusals, random damage without a panic | `src/cm/testkit.rs` (test encoder), `src/rolz/testkit.rs` (rANS encoder, literal records) |
 | `tests/test_inno.py` | `inno` reader, `[Code]` scan, preflight, `extract-inno`, `detect` and `cli` lines | `tests/inno_writer.py` |
 | `tests/test_unattended.py` | `unattended`, its CLI and window options | - |
+| `tests/test_setupprompt.py` | `setupprompt` (log parser, safe log read, fake `xdotool`, watcher), its runner wiring, `doctor`'s xdotool line, `progress` keeping a closed file's last position | - |
+| `tests/test_wine_settings.py` | `procgroup.wait_for_server` (a fake `wineserver` recording its arguments, `WINEPREFIX` and own process group; the timeout leaving it running; failures; portable, Proton and no wineserver start nothing), its place in `runner.execute` (after Setup, before the changes report's registry read; log, timeline, event) and after `wineboot` in `prefixes.create_prefix` | - |
+| `tests/test_setupprompt_cli.py` | the command line with Setup's message boxes: a terminal (pty), `--setup-answer`, no terminal (fake `wine` and `xdotool`) | `tests/test_setupprompt.py` |
+| `tests/test_gui_prompt_xvfb.py` | the window's "Setup asks" dialog under Xvfb | `tests/gui_prompt_driver.py`, `tests/gui_stop_driver.py` |
 | `tests/test_setup_choices.py` | `inno.choices()` (defaults from types and flags, exclusive groups, names checked, the record line, Inno's switches, what is not seen), `setup_choices` (y/n and numbered questions asked again, the wizard order, end of input, `pick`), `cli install` (dry run, `--yes`, no terminal, a mocked terminal, the answer options), `extract-inno` and `setup_entries` filtered by the answers, the FreeArc and `[Run]` notes, the native log, the window's rows and choice, and the card in the real window | `tests/inno_writer.py` (components and tasks with descriptions, group headings and conditions), `tests/farc_writer.py`, `tests/gui_choices_driver.py` (`xvfb-run -a`) |
 | `tests/test_portable.py` | `portable`, `runner` wrapping, window option | - |
 | `tests/test_scan.py` | `scan`, the scan gate, the database version (with the `clamconf` fallback), `doctor` lines | - |
