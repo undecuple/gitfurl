@@ -42,6 +42,7 @@ def main() -> int:
     installer, other = sys.argv[1], sys.argv[2]
     chosen = {"path": installer}
     messagebox.askyesno = lambda title, message="", *_a, **_k: messages.append(message) or False
+    gui.ask_approval = lambda _root, _title, _summary, full, *_a: messages.append(full) or False
     messagebox.showerror = lambda title, msg, **_k: errors.append(f"{title}: {msg}")
     filedialog.askopenfilename = lambda **_k: chosen["path"]
     picked = {"path": ""}
