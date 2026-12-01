@@ -275,7 +275,7 @@ flowchart LR
       n3["cm_available() check, then pytest with gitfurl._codecs"]
     end
     subgraph qtj["qt job (Python 3.11 and 3.12, ubuntu-24.04)"]
-      q1["PySide6==6.12.0 import check (offscreen platform)"]
+      q1["PySide6_Essentials==6.12.0 import check (offscreen platform)"]
       q2["PYTHONPATH=src pytest tests/test_qt_*.py offscreen; fails on any skip"]
     end
     c5["secrets job: gitleaks over the whole history"]
