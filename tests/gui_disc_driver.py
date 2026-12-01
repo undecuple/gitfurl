@@ -6,7 +6,8 @@ UDF image, MOUNTPOINT a folder holding setup.exe that the faked udisksctl "mount
 ordinary installer. Declining the approval attaches nothing; approving it attaches the disc
 and puts its Setup into the installer field; Run with cleanup on is refused and deletes nothing; choosing OTHER detaches the disc; choosing the
 disc again and closing the window detaches it too, as does a window that ends without
-on_close. Only the outside is patched: the approval dialog, the message boxes, the file
+on_close. A detach that fails is shown with the commands and is tried again on closing.
+Only the outside is patched: the approval dialog, the message boxes, the file
 dialog and udisksctl/findmnt (tests/test_media.FakeUdisks).
 """
 from __future__ import annotations
@@ -85,6 +86,55 @@ def main() -> int:
 
         assert gui.main(start="details", driver=driver_destroys) == 0
         assert not (fake.mounted or fake.looped), fake.calls
+
+        # A detach that fails names the device and the commands, keeps the disc recorded,
+        # and closing the window tries again.
+        result.clear()
+
+        def driver_detach_fails(root, ui):
+            browse = button(root, "Browse...")
+            chosen["path"] = str(image)
+            answers.append(True)
+            browse._click(None)
+            assert fake.mounted
+            fake.fail["unmount"] = 1
+            chosen["path"] = other
+            browse._click(None)
+            assert len(errors) == 1 and errors[0].startswith("Disc not detached:"), errors
+            assert ("'udisksctl unmount -b /dev/loop7', then "
+                    "'udisksctl loop-delete -b /dev/loop7'") in errors[0], errors
+            assert fake.mounted and fake.looped, fake.calls
+            assert ui["installer_var"].get() == other
+            errors.clear()
+            result["calls"] = list(fake.calls)
+            ui["on_close"]()
+
+        assert gui.main(start="details", driver=driver_detach_fails) == 0
+        assert result.get("calls"), "scenario did not finish"
+        assert not (fake.mounted or fake.looped), fake.calls
+
+        # Quit while running: Setup may still read the disc, so it is not unmounted under it;
+        # the device and the commands are shown instead.
+        result.clear()
+        messagebox.askyesno = lambda *_a, **_k: True
+
+        def driver_quit_busy(root, ui):
+            chosen["path"] = str(image)
+            answers.append(True)
+            button(root, "Browse...")._click(None)
+            assert fake.mounted
+            calls = list(fake.calls)
+            ui["busy"]["on"] = True
+            ui["on_close"]()
+            assert fake.calls == calls and fake.mounted, fake.calls
+            assert len(errors) == 1 and errors[0].startswith("Disc left attached:"), errors
+            assert "'udisksctl unmount -b /dev/loop7'" in errors[0], errors
+            errors.clear()
+            result["calls"] = calls
+
+        assert gui.main(start="details", driver=driver_quit_busy) == 0
+        assert result.get("calls"), "scenario did not finish"
+        assert fake.mounted and "unmount" not in fake.calls[len(result["calls"]):]
     assert result.get("calls"), "scenario did not finish"
     assert not errors, errors
     print("OK disc")

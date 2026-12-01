@@ -10,7 +10,7 @@ from pathlib import Path
 
 from gitfurl import __version__
 from gitfurl import summary
-from gitfurl.media import AttachedDisc, DiscError
+from gitfurl.media import AttachedDisc, DiscError, plain
 from gitfurl.media import probe as probe_disc
 from gitfurl.activity import CliProgress, wine_progress_text
 from gitfurl.cleanup import DISC_REFUSAL, MODES, on_read_only_mount, perform_cleanup, plan_cleanup
@@ -362,6 +362,10 @@ def _main(args) -> int:
         except DiscError as exc:
             print(f"error: {exc}. Nothing was run.", file=sys.stderr)
             return 1
+        except ValueError as exc:  # a path with an embedded NUL byte, say
+            print(f"error: the installer path cannot be used ({exc}). Nothing was run.",
+                  file=sys.stderr)
+            return 1
         if image is not None:
             return _on_disc(args, image)
     return _command(args)
@@ -387,12 +391,12 @@ def _on_disc(args, image) -> int:
             return refused
     try:
         with AttachedDisc(image) as disc:
-            print(f"attached read-only at {disc.mountpoint}; Setup on the disc: {disc.setup}")
+            print(f"attached read-only at {plain(disc.mountpoint)} ({disc.device}); "
+                  f"Setup on the disc: {plain(disc.setup)}")
             args.installer = str(disc.setup)
             status = _command(args)
-    except DiscError as exc:
-        print(f"error: {exc}. 'udisksctl unmount -b /dev/loopN' detaches a disc left behind.",
-              file=sys.stderr)
+    except DiscError as exc:  # a disc left attached is named, with the commands to remove it
+        print(f"error: {exc}.", file=sys.stderr)
         return 1
     print("the disc was unmounted and its loop device removed")
     return status

@@ -24,10 +24,35 @@ DESCRIPTOR_SECTORS = 32
 MOUNT_OPTIONS = ("ro", "nosuid", "nodev")
 SETUP_NAMES = ("setup.exe", "install.exe")
 TIMEOUT_S = 60
+LOOP_NAME = re.compile(r"\bas (/dev/loop\d+)\.?\s*$")  # "Mapped file F as /dev/loopN."
 
 
 class DiscError(ValueError):
     """Anything that stops a disc image from being used; the text says why."""
+
+
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
+def plain(text) -> str:
+    """Text for the terminal or a message box: control characters (from a disc's label, say,
+    which becomes part of its mount point) are shown as '?'."""
+    return _CONTROL.sub("?", str(text))
+
+
+def by_hand(device: str) -> str:
+    """The exact commands that detach a disc gitfurl could not detach itself."""
+    return (f"{device} is still attached; to remove it by hand run "
+            f"'udisksctl unmount -b {device}', then 'udisksctl loop-delete -b {device}'")
+
+
+def _tool(name: str) -> str:
+    """The full path of a tool on PATH (that path is what runs), or DiscError."""
+    path = which(name)
+    if path is None:
+        raise DiscError(f"{name} is not on PATH; mount the disc with your file manager and "
+                        "choose the Setup on it instead")
+    return path
 
 
 @dataclass(frozen=True)
@@ -38,7 +63,8 @@ class DiscImage:
 
     def describe(self) -> list[str]:
         return [
-            f"disc image: {self.path} ({'UDF' if self.filesystem == 'udf' else 'ISO 9660'})",
+            f"disc image: {plain(self.path)} "
+            f"({'UDF' if self.filesystem == 'udf' else 'ISO 9660'})",
             "  attach: a read-only UDisks loop device for the image (udisksctl loop-setup)",
             f"  mount: read-only ({','.join(MOUNT_OPTIONS)}) by UDisks; the Setup at the "
             "disc's root is used",
@@ -85,7 +111,7 @@ def probe(path_str: str | Path) -> DiscImage | None:
 
 def _udisks(args: list[str], pass_fds: tuple[int, ...] = ()) -> str:
     try:
-        done = subprocess.run(["udisksctl", *args, "--no-user-interaction"],
+        done = subprocess.run([_tool("udisksctl"), *args, "--no-user-interaction"],
                               capture_output=True, text=True, errors="replace",
                               timeout=TIMEOUT_S, pass_fds=pass_fds, check=False,
                               env={**os.environ, "LC_ALL": "C"})
@@ -93,27 +119,31 @@ def _udisks(args: list[str], pass_fds: tuple[int, ...] = ()) -> str:
         raise DiscError(f"udisksctl {args[0]} did not complete ({exc})") from exc
     if done.returncode != 0:
         detail = (done.stderr or done.stdout).strip().splitlines()
-        raise DiscError(f"udisksctl {args[0]} failed: {detail[-1] if detail else done.returncode}")
+        raise DiscError(f"udisksctl {args[0]} failed: "
+                        f"{plain(detail[-1]) if detail else done.returncode}")
     return done.stdout
 
 
 def _mount_of(device: str) -> dict | None:
-    """findmnt's record for this device (target, fstype, options), or None if not mounted."""
+    """findmnt's record for this device (target, fstype, options), or None if not mounted.
+    All mounts are listed, so a nonzero exit is an error, never "not mounted"."""
     try:
-        done = subprocess.run(["findmnt", "--json", "--source", device,
-                               "--output", "TARGET,FSTYPE,OPTIONS"],
-                              capture_output=True, text=True, timeout=TIMEOUT_S, check=False)
+        done = subprocess.run([_tool("findmnt"), "--json", "--list",
+                               "--output", "SOURCE,TARGET,FSTYPE,OPTIONS"],
+                              capture_output=True, text=True, errors="replace",
+                              timeout=TIMEOUT_S, check=False)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise DiscError(f"findmnt did not complete ({exc})") from exc
     if done.returncode != 0:
-        return None
+        raise DiscError(f"findmnt failed (exit status {done.returncode})")
     try:
-        found = json.loads(done.stdout)["filesystems"]
-    except (ValueError, KeyError, TypeError) as exc:
+        found = [fs for fs in json.loads(done.stdout)["filesystems"]
+                 if fs.get("source") == device]
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
         raise DiscError("findmnt's answer could not be read") from exc
-    if len(found) != 1:
+    if len(found) > 1:
         raise DiscError(f"{device} is mounted {len(found)} times; gitfurl leaves it alone")
-    return found[0]
+    return found[0] if found else None
 
 
 def _backing_file(device: str) -> bytes | None:
@@ -124,15 +154,30 @@ def _backing_file(device: str) -> bytes | None:
         return None
 
 
+def _loop_devices() -> list[str]:
+    try:
+        return sorted(f"/dev/{e.name}" for e in Path("/sys/class/block").iterdir()
+                      if re.fullmatch(r"loop\d+", e.name))
+    except OSError:
+        return []
+
+
+def _loops_backing(path: Path) -> set[str]:
+    """The loop devices whose backing file is exactly this image (the same check as detach)."""
+    wanted = os.fsencode(str(path))
+    return {d for d in _loop_devices() if _backing_file(d) == wanted}
+
+
 def _set_autoclear(device: str) -> bool:
     """Ask UDisks to free the loop device by itself once it is unmounted, so a run that is
     killed leaves at most a mount behind (unmounting it then frees the device). Best-effort,
     through systemd's busctl: False when that could not be set."""
-    if which("busctl") is None:
+    busctl = which("busctl")
+    if busctl is None:
         return False
     path = f"/org/freedesktop/UDisks2/block_devices/{Path(device).name}"
     try:
-        done = subprocess.run(["busctl", "--system", "call", "org.freedesktop.UDisks2", path,
+        done = subprocess.run([busctl, "--system", "call", "org.freedesktop.UDisks2", path,
                                "org.freedesktop.UDisks2.Loop", "SetAutoclear", "ba{sv}", "true",
                                "1", "auth.no_user_interaction", "b", "true"],
                               capture_output=True, text=True, timeout=TIMEOUT_S, check=False)
@@ -150,11 +195,24 @@ def find_setup(root: Path) -> Path:
         target = _autorun_open(entries["autorun.inf"])
         if target is not None:
             found = [p for p in [_resolve_inside(root, target)] if p is not None]
-    found = [p for p in found if not p.is_symlink() and p.is_file()]
     if len(found) != 1:
         raise DiscError("no single Setup at the disc's root (setup.exe, install.exe or the "
                         "program autorun.inf names); open the disc and choose its Setup")
-    return found[0]
+    setup = found[0]
+    # A link on the disc (the file, or a folder on the way) could lead to a file of this
+    # computer, which would then run as "the Setup on the disc".
+    disc, real = os.path.realpath(root), os.path.realpath(setup)
+    if setup.is_symlink() or os.path.commonpath([disc, real]) != disc or real == disc:
+        raise DiscError("the Setup on the disc is a link or leads outside the disc; gitfurl "
+                        "does not use it. Open the disc and choose its Setup")
+    try:
+        regular = stat.S_ISREG(os.lstat(real).st_mode)
+    except OSError:
+        regular = False
+    if not regular:
+        raise DiscError("the Setup on the disc is not a regular file; open the disc and "
+                        "choose its Setup")
+    return setup
 
 
 def _autorun_open(path: Path) -> str | None:
@@ -204,13 +262,16 @@ class AttachedDisc:
 
     def __enter__(self) -> AttachedDisc:
         for tool in ("udisksctl", "findmnt"):
-            if which(tool) is None:
-                raise DiscError(f"{tool} is not on PATH; mount the disc with your file "
-                                "manager and choose the Setup on it instead")
+            _tool(tool)
         try:
             self._attach()
-        except BaseException:
-            self.detach()
+        except BaseException as exc:
+            try:
+                self.detach()
+            except DiscError as again:
+                if isinstance(exc, Exception):
+                    raise DiscError(f"{exc}; {again}") from exc
+                raise again from exc  # Ctrl-C: the device that is left is named
             raise
         return self
 
@@ -222,14 +283,21 @@ class AttachedDisc:
         try:
             if _identity(os.fstat(fd)) != self.image.identity:
                 raise DiscError("the disc image changed after it was read; choose it again")
+            before = _loops_backing(self.image.path)
             # The descriptor, not the path: the loop device gets the file that was checked.
-            out = _udisks(["loop-setup", "--read-only", "--no-partition-scan",
-                           "--file", f"/proc/self/fd/{fd}"], pass_fds=(fd,))
+            try:
+                out = _udisks(["loop-setup", "--read-only", "--no-partition-scan",
+                               "--file", f"/proc/self/fd/{fd}"], pass_fds=(fd,))
+            except DiscError as exc:  # also a timeout after UDisks made the device
+                self._adopt_new_device(before, exc)
+                raise
         finally:
             os.close(fd)
-        match = re.search(r"\bas (/dev/loop\d+)\.?\s*$", out.strip())
+        match = LOOP_NAME.search(out.strip())
         if match is None:
-            raise DiscError("udisksctl did not name the loop device it made")
+            exc = DiscError("udisksctl did not name the loop device it made")
+            self._adopt_new_device(before, exc)
+            raise exc
         self.device = match[1]
         _udisks(["mount", "--block-device", self.device, "--filesystem-type",
                  self.image.filesystem, "--options", ",".join(MOUNT_OPTIONS)])
@@ -244,17 +312,38 @@ class AttachedDisc:
         _set_autoclear(self.device)
         self.setup = find_setup(self.mountpoint)
 
+    def _adopt_new_device(self, before: set[str], exc: DiscError) -> None:
+        """loop-setup failed or said nothing usable, but UDisks may have made the device
+        anyway: a loop device that newly shows this exact image is ours, and is recorded so
+        that detach removes it. More than one cannot be told apart: they are named."""
+        new = sorted(_loops_backing(self.image.path) - before)
+        if len(new) == 1:
+            self.device = new[0]
+        elif new:
+            raise DiscError(f"{exc}; " + "; ".join(by_hand(d) for d in new)) from exc
+
     def detach(self) -> None:
-        """Unmount and remove the loop device gitfurl made (no-op when nothing is attached)."""
+        """Unmount and remove the loop device gitfurl made (no-op when nothing is attached).
+        The device stays recorded until both steps are done, so a later call tries again;
+        a failure names the device and the commands that remove it by hand."""
         if self.device is None:
             return
-        device, self.device = self.device, None
-        mount = _mount_of(device)
-        if mount is not None:
-            if self.mountpoint is not None and Path(mount["target"]) != self.mountpoint:
-                raise DiscError(f"{device} is now mounted elsewhere; gitfurl leaves it alone")
-            _udisks(["unmount", "--block-device", device])
-        backing = _backing_file(device)
-        if backing == os.fsencode(str(self.image.path)):
-            _udisks(["loop-delete", "--block-device", device])
+        device = self.device
+        ours = os.fsencode(str(self.image.path))
+        try:
+            mount = _mount_of(device)
+            if mount is not None:
+                if self.mountpoint is not None and Path(mount["target"]) != self.mountpoint:
+                    raise DiscError(f"{device} is now mounted at {plain(mount['target'])}, "
+                                    "not where gitfurl mounted it; gitfurl leaves it alone")
+                _udisks(["unmount", "--block-device", device])
+            if _backing_file(device) == ours:
+                try:
+                    _udisks(["loop-delete", "--block-device", device])
+                except DiscError:
+                    if _backing_file(device) == ours:  # not freed by autoclear meanwhile
+                        raise
+        except DiscError as exc:
+            raise DiscError(f"{exc}; {by_hand(device)}") from exc
+        self.device = None
         self.mountpoint = self.setup = None

@@ -27,7 +27,7 @@ def on_read_only_mount(path: Path) -> bool:
     read-only mount). Unknown counts as not read-only; the delete then reports problems."""
     try:
         return bool(os.statvfs(path).f_flag & os.ST_RDONLY)
-    except OSError:
+    except (OSError, ValueError):  # ValueError: an embedded NUL byte
         return False
 
 
