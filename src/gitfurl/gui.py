@@ -63,6 +63,7 @@ from gitfurl.planview import (  # noqa: F401 - the Tk window's names for them
     native_end_text, native_plan_for, native_plan_text, native_stop_text, open_folder,
     read_log_tail, setup_folder_stop, setup_plans_for, unattended_for, window_links,
     games_blocked_text, games_folder_note, games_now_text, games_pending_text,
+    portable_footer, portable_settings_text,
     games_saved_text, keeps_note,
     AFTER_INSTALL_TITLE, CHANGES_NOTE, CHANGES_PLAN_LINE, CHANGES_TITLE, CLEANUP_NOTE,
     CLEANUP_TITLE, FIND_NOTE, FIND_PLAN_LINE, FIND_TITLE, SCAN_NOTE, SCAN_RUNS_FIRST,
@@ -470,6 +471,10 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     foot_state.pack(side="right")
     foot_hints = label(foot, "", T["caption"], False, w.MUTED, SIDE)
     foot_hints.pack(side="left", expand=True)
+    portable_text = portable_footer()  # portable mode (gitfurl.paths): where files go
+    if portable_text:
+        label(footer, portable_text, T["caption"], False, w.MUTED, SIDE).pack(
+            anchor="w", padx=SP["lg"], pady=(0, SP["sm"]))
 
     def refresh_footer():
         found = bool(wine_path["value"])
@@ -1828,6 +1833,11 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     label(st, f"View settings are kept in {short_path(viewprefs.prefs_path())} ("
           "written when you change one).", T["caption"], False, w.MUTED).pack(
         anchor="w", pady=(SP["sm"], 0))
+    portable_text = portable_settings_text()  # portable mode (gitfurl.paths), else None
+    if portable_text:
+        portable_lbl = label(st, portable_text, T["caption"], False, w.MUTED, justify="left")
+        portable_lbl.pack(anchor="w", fill="x", pady=(SP["sm"], 0))
+        autowrap(portable_lbl, st, minimum=200)
 
     # ---- Where games go: the games folder, applied only by Save ----
     games = {"pending": None}  # None: nothing chosen; "default"; or a gamesfolder.Check

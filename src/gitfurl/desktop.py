@@ -141,6 +141,14 @@ class DesktopPlan:
 
 
 def plan_desktop(env: dict[str, str] | None = None, remove: bool = False) -> DesktopPlan:
+    """The plan for writing (or with `remove`, removing) the menu entry. In portable mode a
+    new entry is refused (gitfurl.paths.menu_refusal); removing one gitfurl wrote still works."""
+    from gitfurl.paths import menu_refusal
+
+    if not remove:
+        why = menu_refusal(env)
+        if why:
+            raise DesktopRefused(why)
     base = data_home(env)
     entry = base / "applications" / ENTRY_NAME
     icon = base / "icons" / "hicolor" / "64x64" / "apps" / ICON_NAME

@@ -1436,12 +1436,17 @@ def build_report(source, *, run: str | None = None, all_runs: bool = False,
     memory). `machine` replaces machine_names() (tests). Raises ReportRefused when nothing can
     be read, or when a known name is still in the text after scrubbing.
     """
+    from gitfurl import paths
     from gitfurl.desktop import data_home
     from gitfurl.namelinks import staging_root
     from gitfurl.prefixes import default_prefixes_root, prefixes_root
     from gitfurl.runner import logs_root
 
     env = os.environ if env is None else env
+    try:
+        portable = paths.info(env)
+    except paths.PortableRefused:
+        portable = None
     runs = _resolve(source, Path(log_dir) if log_dir else None, run, all_runs)
     s = Scrubber(exact_sizes)
     me = machine_names(env, os_release_path) if machine is None else machine
@@ -1453,6 +1458,8 @@ def build_report(source, *, run: str | None = None, all_runs: bool = False,
                       (Path(data_home(env)) / "applications", "<applications>"),
                       (staging_root(env), "<staging>")):
         s.root(root, tok)
+    if portable is not None:  # its subfolders keep their own placeholders (longest first)
+        s.root(portable.root, "<portable>")
     if log_dir:
         s.root(log_dir, "<logs>")
     for h in me.get("home", []):
@@ -1490,7 +1497,11 @@ def build_report(source, *, run: str | None = None, all_runs: bool = False,
             s.known(name, kind)
     lines = [HEADER.format(sizes=SIZES_EXACT if exact_sizes else SIZES_ROUNDED), "",
              "== environment (this machine, when the report was made) =="]
-    scrubbed: list[str] = [s.scrub(x) for x in environment(wine_version, umu, os_release_path)]
+    env_lines = environment(wine_version, umu, os_release_path)
+    if portable is not None:
+        env_lines.append(f"portable mode: on ({portable.root}, "
+                         f"{portable.fstype or 'file system not known'})")
+    scrubbed: list[str] = [s.scrub(x) for x in env_lines]
     lines += scrubbed
     for k, ((r, files), facts) in enumerate(zip(texts, all_facts), 1):
         s.origin = _origin(r, files.get("timeline"))
@@ -1526,7 +1537,10 @@ def write_report(path, text: str) -> None:
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
                  0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        os.fchmod(fh.fileno(), 0o600)
+        try:
+            os.fchmod(fh.fileno(), 0o600)
+        except PermissionError:  # FAT, exFAT, NTFS: no Unix permissions (paths.Info.log_note)
+            pass
         fh.write(text)
 
 

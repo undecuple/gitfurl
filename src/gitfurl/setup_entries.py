@@ -741,7 +741,13 @@ def _plan_shortcuts(setup, xplan, ctx: Context, env, plan: SetupEntriesPlan, cho
     from gitfurl.desktop import data_home
     from gitfurl.route import written_files
 
+    from gitfurl.paths import menu_refusal
+
     if not setup.icons:
+        return
+    why = menu_refusal(env)
+    if why:
+        plan.skipped.append(f"[Icons]: every entry ({len(setup.icons)}): {why}")
         return
     try:
         apps = data_home(env) / "applications"

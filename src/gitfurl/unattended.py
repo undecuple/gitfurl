@@ -363,7 +363,10 @@ def keep_log(source: Path, dest: Path, limit: int = KEEP_LIMIT) -> Path | None:
     except OSError:
         return None
     try:
-        os.fchmod(out, 0o600)
+        try:
+            os.fchmod(out, 0o600)
+        except PermissionError:  # FAT, exFAT, NTFS: no Unix permissions (paths.Info.log_note)
+            pass
         view = memoryview(data)
         while view:
             view = view[os.write(out, view):]

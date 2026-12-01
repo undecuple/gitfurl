@@ -20,7 +20,20 @@ def validate_prefix_name(name: str) -> str:
 
 
 def default_prefixes_root(env: dict[str, str] | None = None) -> Path:
-    """$XDG_DATA_HOME/gitfurl/prefixes (or ~/.local/share/gitfurl/prefixes)."""
+    """$XDG_DATA_HOME/gitfurl/prefixes (or ~/.local/share/gitfurl/prefixes); in portable mode
+    prefixes/ in the portable folder (gitfurl.paths)."""
+    from gitfurl import paths
+
+    env = os.environ if env is None else env
+    portable = paths.prefixes_dir(env)
+    if portable is not None:
+        return portable
+    return home_prefixes_root(env)
+
+
+def home_prefixes_root(env: dict[str, str] | None = None) -> Path:
+    """The home folder's default games folder, also in portable mode (it may hold prefixes
+    made before, so cleanups protect it)."""
     env = os.environ if env is None else env
     base = env.get("XDG_DATA_HOME") or str(Path(env.get("HOME", "~")).expanduser() / ".local/share")
     return Path(base) / "gitfurl" / "prefixes"

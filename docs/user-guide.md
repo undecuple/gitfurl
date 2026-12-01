@@ -439,6 +439,31 @@ When the installer you choose is a disc image (`.iso`), gitfurl attaches it read
 
 The result line, the timeline and the log say "Deleted NAME.iso" or "Kept NAME.iso: the reason". A delete that is refused or fails is only a message; it does not change the install's result or exit status.
 
+## Portable mode
+Portable mode keeps gitfurl's settings, logs and prefixes in a folder named `gitfurl-data` beside the program, instead of your home folder, so you can carry gitfurl on a drive. It is not the same as a portable install (below), which is a sandboxed run of one Setup.
+
+**Setting it up.** Make a folder named `gitfurl-data` next to the gitfurl program yourself; gitfurl never makes it. For the release program that is the folder the program file is in. From source, it is the folder of the `gitfurl` command you start (its own folder as you started it, links not followed); `python -m gitfurl` has no such folder. Or set `GITFURL_PORTABLE=/full/path/to/gitfurl-data` for any way of starting gitfurl; the variable wins over a folder beside the program. To go back to your home folder, rename or remove the folder, or unset the variable.
+
+**What goes where.** gitfurl makes these folders inside `gitfurl-data` when it first needs them, with mode 0700:
+- `config/`: the view settings and the installation defaults (`view.json`, `install-defaults.json`);
+- `logs/`: the run logs, timelines and detailed logs;
+- `staging/`: a Setup run's short-lived folder of name links (see "Archives under another name");
+- `prefixes/`: the default games folder.
+
+A games folder chosen in Settings (or with `--games-folder`) works as before, wherever it is. Nothing is moved: prefixes, settings and logs already in your home folder stay there and are not used while portable mode is on.
+
+**What stays on the computer.** Nothing gitfurl writes itself, apart from Wine's own files: Wine writes inside the prefixes (wherever the games folder is) and uses the system's temporary folder. gitfurl writes no menu entries in portable mode, since the program and its folder may move: `gitfurl cli desktop-entry` is refused (`--remove` still removes an entry written before), and the setup's shortcuts on the native route are skipped with the reason in the plan. Wine's menu builder stays off as in every run (see "Menu entries and file types").
+
+**Drives formatted with FAT, exFAT or NTFS.** gitfurl reads the folder's file system from the mount table. Settings and logs work there, but such drives have no Unix permissions, so the files cannot be kept private (mode 0600): gitfurl says so once when it starts, and `doctor` says so too. A Wine prefix needs links and permissions, so the default games folder is refused there: runs that would make or change a prefix stop with "this drive's filesystem (exFAT) can't hold a Wine prefix: no links or permissions; choose a games folder on a Linux filesystem in Settings". Choose a games folder on a drive with a Linux file system (ext4, btrfs, xfs). A Setup run that needs name links cannot make them on such a drive either, and stops before Setup starts.
+
+**Refused folders.** If `gitfurl-data` is a symbolic link, is not a folder or belongs to another user, or `GITFURL_PORTABLE` names a folder that does not exist or is not a full path, gitfurl does not start: it says why (and in the window, shows a dialog) and does not use your home folder instead.
+
+**Safety.** The portable folder and each folder in it are treated like gitfurl's folders in your home: cleanup never deletes a folder that holds them and deletes nothing inside them, a disc image there is not deleted, and they cannot be chosen as a games folder (apart from `prefixes/`, the default). A prefix delete still deletes only inside the games folder in use. While portable mode is on, the home folder's default games folder and log folder stay protected the same way.
+
+**Where it shows.** `gitfurl cli doctor` prints `portable: <folder> (<file system>)`. Both windows show the same line in a footer, and Settings says where the files are. Every plan says where prefixes and logs go. A support report says "portable mode: on", with the folder replaced by `<portable>`.
+
+Portable mode was tested with temporary folders and a faked mount table (for FAT and exFAT); it has not been tested on a real FAT, exFAT or NTFS drive.
+
 ## Portable install
 Two modes per run. **Normal install** (default) is the installer's usual behaviour inside the dedicated prefix. **Portable install** (the **Offline Setup** switch or `--portable`/`--offline`) wraps the same Wine command in `bwrap`:
 - Writable: the dedicated prefix, a temporary home folder and a temporary `/tmp` (both in memory; they vanish when the run ends), the run's log file (gitfurl opens it outside and the installer's output goes into it) and the GPU device `/dev/dri`.

@@ -580,6 +580,35 @@ GAMES_NOTE = ("Where gitfurl makes new prefixes. Choose a folder on another driv
               "press Save, and prefixes already made are not moved.")
 
 
+# --- portable mode: files in a gitfurl-data folder beside the program (both windows) -------
+def portable_footer() -> str | None:
+    """The footer line in portable mode ('portable: <folder> (<fstype>)'), else None."""
+    from gitfurl import paths
+
+    try:
+        i = paths.info()
+    except paths.PortableRefused as exc:
+        return f"portable: refused ({exc})"
+    return None if i is None else i.line()
+
+
+def portable_settings_text() -> str | None:
+    """The Settings page's portable-mode paragraph, else None (portable mode off)."""
+    from gitfurl import paths
+
+    try:
+        i = paths.info()
+    except paths.PortableRefused as exc:
+        return f"Portable mode is refused: {exc}"
+    if i is None:
+        return None
+    lines = [f"Portable mode is on: settings, logs and the default games folder are in "
+             f"{i.root} ({i.fstype or 'file system not known'}). Remove or rename that folder "
+             "to use your home folder again. gitfurl writes no menu entries in this mode."]
+    lines += [f"Note: {n[:1].upper()}{n[1:]}." for n in (i.prefix_problem(), i.log_note()) if n]
+    return "\n".join(lines)
+
+
 def games_folder_note(short=str) -> str:
     """The note above the Library (and the Qt window's Build and History pages): a saved
     games folder that cannot be used now, the folder chosen, and games left in the old folder.

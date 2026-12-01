@@ -37,7 +37,13 @@ class ViewPrefs:
 
 
 def prefs_path(env=None) -> Path:
+    """$XDG_CONFIG_HOME/gitfurl/view.json, or config/view.json in the portable folder."""
+    from gitfurl import paths
+
     env = os.environ if env is None else env
+    portable = paths.config_dir(env)
+    if portable is not None:
+        return portable / "view.json"
     base = env.get("XDG_CONFIG_HOME") or str(Path(env.get("HOME") or Path.home()) / ".config")
     return Path(base) / "gitfurl" / "view.json"
 

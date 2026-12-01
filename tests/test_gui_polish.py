@@ -254,6 +254,30 @@ def run_window(body: str, start: str = "library", prefixes=("alpha", "beta")):
 
 
 class WindowPolishTests(unittest.TestCase):
+    def test_portable_mode_shows_in_the_footer_and_settings(self):
+        """GITFURL_PORTABLE at a temp folder of yours: the footer line and Settings' paragraph."""
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp) / "gitfurl-data"
+            data.mkdir()
+            with mock.patch.dict(os.environ, {"GITFURL_PORTABLE": str(data)}):
+                r = run_window('''
+                    import tkinter as tk
+                    ui["show"]("settings")
+                    settle(root)
+                    found = [x.cget("text") for x in descendants(root)
+                             if isinstance(x, tk.Label)]
+                    result["footer"] = [t for t in found if t.startswith("portable: ")]
+                    result["settings"] = [t for t in found
+                                          if t.startswith("Portable mode is on")]
+                    finish(root)
+                ''', start="settings")
+        self.assertEqual(len(r["footer"]), 1, r)
+        self.assertRegex(r["footer"][0], rf"^portable: {data} \(.+\)$")
+        self.assertEqual(len(r["settings"]), 1, r)
+        self.assertIn(f"default games folder are in {data}", r["settings"][0])
+
     def test_save_and_reset_installation_defaults(self):
         r = run_window('''
             from unittest.mock import patch

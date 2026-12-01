@@ -269,6 +269,35 @@ class RailTests(QtBase):
                 self.assertGreaterEqual(theme.contrast_ratio(ink, ground), 4.5)
 
 
+class PortableModeTests(Base):
+    """Portable mode on (GITFURL_PORTABLE at a temp folder of yours): the footer line under the
+    window and the Settings paragraph."""
+
+    def test_footer_line_and_settings_paragraph(self):
+        data = self.base / "gitfurl-data"
+        data.mkdir()
+        patcher = mock.patch.dict("os.environ", {"GITFURL_PORTABLE": str(data)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        win = qw.BookletWindow(which=fake_which)
+        self.addCleanup(win.close)
+        win.resize(1440, 900)
+        self.assertTrue(win.portable_line.isVisibleTo(win))
+        self.assertRegex(win.portable_line.text(), rf"^portable: {data} \(.+\)$")
+        note = win.settings.portable_note
+        self.assertTrue(note.isVisibleTo(win.settings.widget))
+        self.assertIn(f"Portable mode is on: settings, logs and the default games folder are "
+                      f"in {data}", note.text())
+
+    def test_nothing_shows_when_it_is_off(self):
+        with mock.patch.dict("os.environ", {}):
+            os.environ.pop("GITFURL_PORTABLE", None)
+            win = qw.BookletWindow(which=fake_which)
+            self.addCleanup(win.close)
+            self.assertFalse(win.portable_line.isVisibleTo(win))
+            self.assertFalse(win.settings.portable_note.isVisibleTo(win.settings.widget))
+
+
 class SettingsTests(QtBase):
     def setUp(self):
         super().setUp()
