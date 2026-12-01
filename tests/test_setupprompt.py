@@ -203,6 +203,14 @@ if args[0] == "getwindowgeometry":
     sys.exit(0)
 if args[0] == "windowactivate" and mode == "noactivate":
     sys.exit(1)
+if args[0] == "getwindowfocus":
+    if mode == "nofocus":
+        sys.exit(1)
+    print({{"elsewhere": "5555", "child": "6666", "garbage": "no window"}}.get(mode, "4242"))
+    sys.exit(0)
+if args[0] == "getwindowpid":
+    print({{"5555": "777", "6666": "99999", "4242": "1234"}}.get(args[1], "1"))
+    sys.exit(0)
 if args[0] == "key":
     log = os.path.join(state, "inno.log")
     if os.path.exists(log):
@@ -244,7 +252,38 @@ class XdotoolTests(unittest.TestCase):
         self.assertEqual(self.argv(), [
             "search --onlyvisible --pid 1234", "getwindowgeometry 4242",
             "search --onlyvisible --pid 99999",
-            "windowactivate --sync 4242", "key --clearmodifiers y"])
+            "windowactivate --sync 4242", "getwindowfocus", "key --clearmodifiers y"])
+
+    def test_focus_on_another_window_of_the_run_is_accepted(self):
+        (self.dir / "mode").write_text("child")  # 6666 belongs to pid 99999, one of ours
+        sent = sp.XdoAnswerer(self.env).send("Yes", [1234, 99999])
+        self.assertTrue(sent.sent, sent.reason)
+        self.assertIn("getwindowpid 6666", self.argv())
+        self.assertEqual(self.argv()[-1], "key --clearmodifiers y")
+
+    def test_focus_elsewhere_sends_nothing(self):
+        (self.dir / "mode").write_text("elsewhere")  # 5555 belongs to pid 777, not ours
+        sent = sp.XdoAnswerer(self.env).send("Yes", [1234])
+        self.assertFalse(sent.sent)
+        self.assertEqual(sent.reason, sp.NO_FOCUS)
+        self.assertEqual(sent.window, "4242")
+        self.assertIn("getwindowpid 5555", self.argv())
+        self.assertFalse(any(a.startswith("key") for a in self.argv()))
+        p = sp.pending_prompt((HEAD + box("Yes/No", "Install the extra part?")).encode())
+        o = sp.Outcome(p, "Yes", sent)
+        rows = sp.outcome_rows(o)
+        self.assertEqual(rows[-1], ("The answer was not sent", f"{sp.NO_FOCUS}: Install the "
+                                    "extra part?"))
+
+    def test_a_focus_that_cannot_be_read_sends_nothing(self):
+        for mode in ("nofocus", "garbage"):
+            (self.dir / "argv.txt").unlink(missing_ok=True)
+            (self.dir / "mode").write_text(mode)
+            sent = sp.XdoAnswerer(self.env).send("OK", [1234])
+            self.assertFalse(sent.sent, mode)
+            self.assertEqual(sent.reason, sp.NO_FOCUS)
+            self.assertIn("getwindowfocus", self.argv())
+            self.assertFalse(any(a.startswith(("key", "getwindowpid")) for a in self.argv()))
 
     def test_each_button_has_its_key(self):
         for button, key in sp.KEYS.items():

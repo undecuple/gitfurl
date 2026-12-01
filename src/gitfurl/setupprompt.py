@@ -22,8 +22,11 @@ Abort/Retry/Ignore. A box with any other buttons is reported but never answered.
 Nothing here answers on its own: an answer is always the one the hook returns (the user's,
 or one the user gave with --setup-answer). The window is found by the process ids of the
 run's own processes (_NET_WM_PID), never by a title search across the desktop, and only
-when exactly one such window of dialog size is shown. After the key, the log is read again
-to see what Setup recorded; when it records nothing, whether the window closed is reported.
+when exactly one such window is shown (windows under MIN_SIDE pixels are left out). The
+key goes to the focused window, so it is sent only when the focus, read back after
+activating, is on that window or on another window of the run's own processes; otherwise
+nothing is sent. After the key, the log is read again to see what Setup recorded; when it
+records nothing, whether the window closed is reported.
 
 The hook (for the Tk window, the terminal and a later Qt window):
 
@@ -61,6 +64,8 @@ VERIFY_S = 6.0  # how long the log is watched for Setup's own record of the answ
 PROBE_TIMEOUT_S = 3.0  # each xdotool call
 RETRY_S = 1.0  # wait before the window search is tried a second time
 MIN_SIDE = 8  # pixels: a smaller window is a hidden helper window, never the box
+NO_FOCUS = ("Setup's window did not get the keyboard focus, so nothing was sent; answer in "
+            "Setup's own window")
 
 # Inno Setup's GetButtonsText and the answers each box offers, in its own order.
 BUTTONS = {
@@ -293,7 +298,8 @@ class XdoAnswerer:
         return proc.stdout if proc.returncode == 0 else None
 
     def windows(self, pids) -> list[str]:
-        """The shown windows of `pids` (by _NET_WM_PID) of dialog size, in xdotool's order."""
+        """The shown windows of `pids` (by _NET_WM_PID), in xdotool's order, leaving out any
+        window narrower or lower than MIN_SIDE pixels (a hidden helper window)."""
         found: list[str] = []
         for pid in sorted({int(p) for p in pids}):
             out = self._call("search", "--onlyvisible", "--pid", str(pid))
@@ -331,9 +337,25 @@ class XdoAnswerer:
         if self._call("windowactivate", "--sync", wid) is None \
                 and self._call("windowfocus", "--sync", wid) is None:
             return Sent(False, "the box's window could not be activated", wid)
+        # `key` goes to the focused window (synthetic keys sent with --window are often
+        # ignored by Wine), so the focus is read back first: a window manager may refuse
+        # the activation, or the focus may move. XGetInputFocus works without one.
+        if not self.focus_is_ours(wid, pids):
+            return Sent(False, NO_FOCUS, wid)
         if self._call("key", "--clearmodifiers", key) is None:
             return Sent(False, f"xdotool could not press {key}", wid)
         return Sent(True, f"pressed {key} in window {wid}", wid)
+
+    def focus_is_ours(self, wid: str, pids) -> bool:
+        """Whether the keyboard focus is on `wid` or on another window of `pids` (False
+        when the focus cannot be read)."""
+        focus = (self._call("getwindowfocus") or "").strip()
+        if not focus.isdigit():
+            return False
+        if focus == wid:
+            return True
+        pid = (self._call("getwindowpid", focus) or "").strip()
+        return pid.isdigit() and int(pid) in {int(p) for p in pids}
 
     def window_open(self, wid: str, pids) -> bool | None:
         """Whether window `wid` is still shown (None when that cannot be read)."""
@@ -526,6 +548,9 @@ def outcome_rows(o: Outcome) -> list[tuple[str, str]]:
     s = o.sent
     if s is None or not s.sent:
         why = s.reason if s is not None else "not sent"
+        if why == NO_FOCUS:
+            rows.append(("The answer was not sent", f"{why}: {o.prompt.one_line}"))
+            return rows
         rows.append(("The answer was not sent", f"{why}; Setup is waiting for an answer in "
                      f"its own window: {o.prompt.one_line}"))
         return rows
