@@ -12,9 +12,11 @@ image's delete (gitfurl.discdelete) and what the result step also shows.
 """
 from __future__ import annotations
 
+import os
 import shutil
 import sys
 import threading
+import traceback
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
@@ -41,6 +43,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLineEdit,
     QMainWindow,
+    QMenu,
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
@@ -48,6 +51,7 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QStackedWidget,
     QTabWidget,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -324,6 +328,30 @@ class BookletWindow(QMainWindow):
             sl.addWidget(tab)
             self.nav[key] = tab
         sl.addStretch(1)
+        # a small menu: what the classic window's menu bar holds that is not on a page
+        self.menu_btn = QToolButton(objectName="menubtn")
+        self.menu_btn.setText("Menu \u25be")
+        self.menu_btn.setPopupMode(QToolButton.InstantPopup)
+        self.menu = QMenu(self.menu_btn)
+        self.menu_actions = {}
+        for key, text, seq, slot in (("choose", "Choose installer\u2026", "Ctrl+O",
+                                      self.choose_from_menu),
+                                     ("keys", "Keys", "F1", self.show_keys),
+                                     ("about", "About gitfurl", "", self.show_about),
+                                     ("quit", "Quit", "Ctrl+Q", self.close)):
+            act = self.menu.addAction(text)
+            if seq:
+                act.setShortcut(QKeySequence(seq))
+                act.setShortcutContext(Qt.WindowShortcut)
+                self.addAction(act)  # the key works while the menu is closed
+            act.triggered.connect(slot)
+            self.menu_actions[key] = act
+        self.menu_btn.setMenu(self.menu)
+        mb = QHBoxLayout()
+        mb.setContentsMargins(S["lg"], 0, S["lg"], S["sm"])
+        mb.addWidget(self.menu_btn)
+        mb.addStretch(1)
+        sl.addLayout(mb)
         version = label(f"v{__version__}", "version")
         version.setContentsMargins(S["lg"], 0, S["lg"], 0)
         sl.addWidget(version)
@@ -1378,6 +1406,22 @@ class BookletWindow(QMainWindow):
                                 f"{short_home(path)}.", cancel="Close",
                                 tabs=[("Timeline", text), ("Run log", log)]))
 
+    # --- the menu: Keys, About, Choose installer ---------------------------------------------
+    def choose_from_menu(self) -> None:
+        if self.busy():
+            return
+        self.show_page("build")
+        self.choose_installer()
+
+    def show_keys(self) -> None:
+        self.notice("Keys", "The keys this window knows. Your desktop's keys move and close "
+                    "the window.", core.key_help_text(os.environ.get("XDG_CURRENT_DESKTOP", ""),
+                                                      core.BOOKLET_KEYS))
+
+    def show_about(self) -> None:
+        head, _sep, rest = core.about_text(__version__).partition("\n\n")
+        self.notice("About gitfurl", head, rest)
+
     # --- dialogs ---------------------------------------------------------------------------
     def confirm(self, dialog: TextDialog) -> bool:
         """True only when the approve button was pressed (tests replace this)."""
@@ -1840,6 +1884,36 @@ class BookletWindow(QMainWindow):
         self.install_clicked()
 
 
+CRASH_TITLE = "Something went wrong"
+CRASH_LEAD = ("{name}: {value}\n\nNothing more was started. The details are below and on the "
+              "terminal if you started gitfurl from one.")
+
+
+def install_excepthook(win: BookletWindow, stream=None):
+    """An error in the window's own code (a slot, a timer): the traceback goes to stderr, and a
+    dialog says so; the window stays open. Errors while that dialog is open are only printed.
+    Returns the previous hook."""
+    previous = sys.excepthook
+    state = {"open": False}
+
+    def hook(kind, value, tb):
+        text = "".join(traceback.format_exception(kind, value, tb))
+        print(text, file=stream or sys.stderr, end="")
+        if state["open"]:
+            return
+        state["open"] = True
+        try:
+            win.confirm(TextDialog(win, CRASH_TITLE, CRASH_LEAD.format(
+                name=kind.__name__, value=value), text, cancel="Close"))
+        except Exception:  # noqa: BLE001 - the dialog itself failed: stderr has it
+            pass
+        finally:
+            state["open"] = False
+
+    sys.excepthook = hook
+    return previous
+
+
 def load_fonts() -> None:
     """The bundled Open Sans (no download, nothing registered system-wide)."""
     folder = Path(__file__).resolve().parent.parent / "fonts"
@@ -1866,6 +1940,7 @@ def run() -> int:
     style.TEXT_SCALE = prefs.scale  # the saved text size, before the stylesheet is made
     app = application()
     win = BookletWindow()
+    install_excepthook(win)
     width, height = (1440, 900)
     if prefs.remember_size and prefs.size:
         width, height = (int(n) for n in prefs.size.split("x"))

@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from gitfurl import gamesfolder, installprefs, theme, viewprefs
+from gitfurl.i18n import LANGUAGES, tr
 from gitfurl import planview as core
 from gitfurl.prefixes import prefixes_root
 from gitfurl.qt.blocks import KnobBlock
@@ -140,6 +141,21 @@ class SettingsPage:
         size_row.addStretch(1)
         window.addLayout(size_row)
         window.addWidget(label("Body text stays at least 14 px.", "muted"))
+        # Language: as the classic window's row; only its own note is translated for now
+        window.addWidget(label(tr("en", "language"), "settingname"))
+        lang_row = QHBoxLayout()
+        self.lang_group = QButtonGroup(self.widget)
+        self.lang_radio: dict[str, QRadioButton] = {}
+        for code, name in LANGUAGES.items():
+            radio = QRadioButton(name)
+            radio.toggled.connect(lambda on, c=code: on and self.language_picked(c))
+            self.lang_group.addButton(radio)
+            lang_row.addWidget(radio)
+            self.lang_radio[code] = radio
+        lang_row.addStretch(1)
+        window.addLayout(lang_row)
+        self.lang_note = label("", "muted")
+        window.addWidget(self.lang_note)
         self.remember = self._check(window, "Remember window size",
                                     "gitfurl starts with the size it had when you closed it. "
                                     "Where it opens is up to your desktop.")
@@ -197,6 +213,8 @@ class SettingsPage:
         self.loading = True
         view, inst = viewprefs.load(), installprefs.load()
         self.size_radio[view.text_size].setChecked(True)
+        self.lang_radio.get(view.language, self.lang_radio["en"]).setChecked(True)
+        self.lang_note.setText(tr(view.language, "language_note"))
         self.remember.setChecked(view.remember_size)
         self.motion.setChecked(view.reduced_motion)
         self.classic.setChecked(view.window == "classic")
@@ -215,13 +233,19 @@ class SettingsPage:
     def chosen(self) -> tuple[viewprefs.ViewPrefs, installprefs.InstallPrefs]:
         """The settings the controls show, over what the files hold (other keys are kept)."""
         size = next(k for k, r in self.size_radio.items() if r.isChecked())
+        lang = next((k for k, r in self.lang_radio.items() if r.isChecked()), "en")
         view = replace(viewprefs.load(), text_size=size, remember_size=self.remember.isChecked(),
                        reduced_motion=self.motion.isChecked(),
-                       window="classic" if self.classic.isChecked() else "booklet")
+                       window="classic" if self.classic.isChecked() else "booklet",
+                       language=lang)
         inst = replace(installprefs.load(), detailed_log=self.detailed.isChecked(),
                        scan=self.scan.isChecked(), show_changes=self.changes.isChecked(),
                        find_program=self.find.isChecked())
         return view, inst
+
+    def language_picked(self, code: str) -> None:
+        self.lang_note.setText(tr(code, "language_note"))
+        self.changed()
 
     def changed(self, *_a) -> None:
         if not self.loading:

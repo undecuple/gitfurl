@@ -45,6 +45,12 @@ QMainWindow, #page {{ background: {t.PAPER}; }}
 #wordmark {{ font-size: {z['wordmark']}px; font-weight: bold; }}
 #version {{ font-size: {z['small']}px; }}
 #side #version {{ color: {t.PAPER_BORDER}; }}
+QToolButton#menubtn {{ color: {t.CREAM}; background: transparent;
+                       border: 1px solid {t.FOREST_SLATE}; border-radius: 3px;
+                       padding: 2px {S['sm']}px; }}
+QToolButton#menubtn:hover {{ background: {t.FOREST_SLATE}; }}
+QToolButton#menubtn:focus {{ border: {t.FOCUS_WIDTH}px solid {t.CREAM}; }}
+QToolButton#menubtn::menu-indicator {{ image: none; }}
 QPushButton#navtab {{ color: {t.CREAM}; background: transparent; border: none;
                       border-left: 5px solid transparent; text-align: left;
                       font-size: {z['nav']}px; padding: {S['sm']}px {S['md']}px;

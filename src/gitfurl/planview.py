@@ -1307,3 +1307,55 @@ def support_report_view(source, names=(), wine_version=None, umu=None, **kw):
     except (report.ReportRefused, ValueError, OSError) as exc:
         return "No support report was made.", f"{exc}", False
     return report.WINDOW_NOTICE, rep.text, True
+
+
+# --- Help: the keys and About (both windows) ------------------------------------------------
+CLASSIC_KEYS = [
+    "In gitfurl",
+    "  Tab / Shift+Tab   move between controls",
+    "  Enter or Space    press the focused button or switch",
+    "  Up / Down         move in the library",
+    "  Esc               back to the library",
+    "  Ctrl+O            choose an installer",
+    "  Ctrl+N            new prefix",
+    "  Ctrl+,            settings",
+    "  Ctrl+= / Ctrl+-   larger / smaller text; Ctrl+0 normal text",
+    "  Ctrl+Q            quit (asks first while something runs)",
+    "",
+]
+BOOKLET_KEYS = [
+    "In gitfurl",
+    "  Tab / Shift+Tab   move between controls",
+    "  Enter or Space    press the focused button or switch",
+    "  Ctrl+O            choose an installer",
+    "  Ctrl+1 ... Ctrl+4 Build, Library, History, Settings",
+    "  Ctrl+,            settings",
+    "  F1                these keys",
+    "  Ctrl+Q            quit (asks first while something runs)",
+    "",
+]
+
+
+def key_help_text(desktop: str = "", keys=None) -> str:
+    """The Help > Keys text (`keys`: the window's own list; the classic window's by default).
+    On niri the window has no maximize or minimize of its own (niri does not act on those
+    requests from X11 programs), so niri's own keys are listed."""
+    lines = list(CLASSIC_KEYS if keys is None else keys)
+    if "niri" in desktop.lower():
+        lines += [
+            "The window itself (niri; these are niri's default keys, yours may differ)",
+            "  Mod+F             maximize the column",
+            "  Mod+Shift+F       full screen",
+            "  Mod+Q             close the window",
+            "  niri has no minimize: move the window to another workspace instead",
+        ]
+    else:
+        lines += ["The window itself: use your desktop's title bar or its keys."]
+    return "\n".join(lines)
+
+
+def about_text(version: str) -> str:
+    return (f"gitfurl {version}\n\nRuns a Windows installer you already have, in a dedicated "
+            "Wine or Proton prefix, after showing you the plan.\n\nLicence: GPL-3.0-or-later. "
+            "Not affiliated with Wine or any publisher.\n"
+            "Source: https://github.com/undecuple/gitfurl")

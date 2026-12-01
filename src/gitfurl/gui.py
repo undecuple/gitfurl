@@ -75,6 +75,7 @@ from gitfurl.planview import (  # noqa: F401 - the Tk window's names for them
     CreateRefused, delete_end_text, delete_refused_text, delete_result_text, library_rows,
     prefix_create_plan, PORTABLE_NOTE, PORTABLE_TITLE, portable_option_state,
     REPORT_NONE, describe_environment, environment_rows, support_report_view,
+    about_text, key_help_text,
 )
 from gitfurl.theme import FG, MUTED, RADIUS, SIDE, SPACE, TYPE  # noqa: F401
 
@@ -112,42 +113,6 @@ def done_rows(rows: list[tuple[str, bool, str]], dest) -> list[tuple[str, bool, 
     """After an unpack into this prefix, its destination exists because of that run: that is
     the run's result, not a problem. The plan row then says so as done (Run stays off)."""
     return [r for r in rows if r[0] != "plan"] + [("plan", True, f"Done: the files are in {dest}")]
-
-
-def key_help_text(desktop: str = "") -> str:
-    """The Help > Keys text. On niri the window has no maximize or minimize of its own (niri
-    does not act on those requests from X11 programs), so niri's own keys are listed."""
-    lines = [
-        "In gitfurl",
-        "  Tab / Shift+Tab   move between controls",
-        "  Enter or Space    press the focused button or switch",
-        "  Up / Down         move in the library",
-        "  Esc               back to the library",
-        "  Ctrl+O            choose an installer",
-        "  Ctrl+N            new prefix",
-        "  Ctrl+,            settings",
-        "  Ctrl+= / Ctrl+-   larger / smaller text; Ctrl+0 normal text",
-        "  Ctrl+Q            quit (asks first while something runs)",
-        "",
-    ]
-    if "niri" in desktop.lower():
-        lines += [
-            "The window itself (niri; these are niri's default keys, yours may differ)",
-            "  Mod+F             maximize the column",
-            "  Mod+Shift+F       full screen",
-            "  Mod+Q             close the window",
-            "  niri has no minimize: move the window to another workspace instead",
-        ]
-    else:
-        lines += ["The window itself: use your desktop's title bar or its keys."]
-    return "\n".join(lines)
-
-
-def about_text(version: str) -> str:
-    return (f"gitfurl {version}\n\nRuns a Windows installer you already have, in a dedicated "
-            "Wine or Proton prefix, after showing you the plan.\n\nLicence: GPL-3.0-or-later. "
-            "Not affiliated with Wine or any publisher.\n"
-            "Source: https://github.com/undecuple/gitfurl")
 
 
 def installer_problem(installer: str) -> str | None:
