@@ -188,7 +188,7 @@ class SwitchTests(unittest.TestCase):
         exec_.assert_called_once()
         path, argv, env = exec_.call_args.args
         self.assertEqual(path, sys.executable)
-        self.assertEqual(argv, [sys.executable, "-m", "gitfurl", "--classic"])
+        self.assertEqual(argv, [sys.executable, "-P", "-m", "gitfurl", "--classic"])
         self.assertEqual(env, {**os.environ, **self.env, "GITFURL_UI": "tk"})
         exit_.assert_called_once_with(1)  # reached only because execve is mocked
 
@@ -300,13 +300,43 @@ class SwitchTests(unittest.TestCase):
                 gui.assert_not_called()
                 self.assertEqual(err.getvalue(), "gitfurl: portable mode: x. Nothing was run.\n")
 
+    def test_the_restart_does_not_import_a_gitfurl_folder_in_the_current_folder(self):
+        """The source restart's interpreter options, exactly as classic_argv builds them
+        (`python -P -m gitfurl`), run for real in a folder holding a planted gitfurl/ package
+        whose __main__ writes a marker. Only the window argument is swapped for --help, so
+        no window opens: the real gitfurl prints its usage and the marker is not written.
+        Without -P the same run imports the planted package (the check can fail)."""
+        real_src = str(Path(app.__file__).resolve().parent.parent)
+        with tempfile.TemporaryDirectory() as tmp:
+            planted = Path(tmp) / "gitfurl"
+            planted.mkdir()
+            marker = Path(tmp) / "planted-ran"
+            (planted / "__init__.py").write_text("")
+            (planted / "__main__.py").write_text(
+                f"open({str(marker)!r}, 'w').close()\nprint('planted')\n")
+            env = {**os.environ, "PYTHONPATH": real_src, "GITFURL_UI": "tk",
+                   "GITFURL_PORTABLE": ""}
+            with mock.patch.object(sys, "frozen", False, create=True):
+                argv = app.classic_argv()
+            self.assertEqual(argv[-1], "--classic")
+            done = subprocess.run(argv[:-1] + ["--help"], cwd=tmp, env=env,
+                                  capture_output=True, text=True, timeout=60)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertTrue(done.stdout.startswith("usage: gitfurl "), done.stdout)
+            self.assertFalse(marker.exists())
+            without = [a for a in argv[:-1] if a != "-P"] + ["--help"]
+            done = subprocess.run(without, cwd=tmp, env=env, capture_output=True, text=True,
+                                  timeout=60)
+            self.assertEqual(done.stdout, "planted\n")  # the check above can fail
+            self.assertTrue(marker.exists())
+
     def test_the_restart_happens_at_most_once(self):
         """The restarted process (its arguments and environment as execve got them) opens
         the classic window and never touches Qt, so it cannot restart again; even with the
         argument lost, GITFURL_UI=tk alone does the same."""
         _, exec_, _, _ = self.fail_in_qt([])
         _, argv, env = exec_.call_args.args
-        for child_argv in (argv[3:], []):
+        for child_argv in (argv[4:], []):
             with self.subTest(argv=child_argv):
                 with mock.patch.dict("os.environ", env, clear=True), \
                         mock.patch("gitfurl.qt.load_problem") as load, \
@@ -375,7 +405,7 @@ class SwitchTests(unittest.TestCase):
                 ["xvfb-run", "-a", sys.executable, "-m", "gitfurl"], env=env,
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                 start_new_session=True)
-            classic = [sys.executable, "-m", "gitfurl", "--classic"]
+            classic = [sys.executable, "-P", "-m", "gitfurl", "--classic"]
             try:
                 # xvfb-run waits for its server first; then the restarted process must
                 # appear and still be there (its window open) 3 s later

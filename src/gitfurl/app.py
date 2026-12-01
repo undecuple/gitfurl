@@ -56,12 +56,13 @@ def open_classic() -> int:
 
 def classic_argv() -> list[str]:
     """This program again, for the classic window: the release program itself, or this
-    Python running the gitfurl package (never a PATH lookup, never argv[0]). The original
-    arguments are dropped: the window path takes none apart from --qt or --classic (main
-    refuses anything else), and --classic replaces them."""
+    Python running the gitfurl package (never a PATH lookup, never argv[0]). -P keeps the
+    current folder off sys.path, so a gitfurl/ folder there is not imported instead
+    (Python 3.11+). The original arguments are dropped: the window path takes none apart
+    from --qt or --classic (main refuses anything else), and --classic replaces them."""
     if getattr(sys, "frozen", False):
         return [sys.executable, "--classic"]
-    return [sys.executable, "-m", "gitfurl", "--classic"]
+    return [sys.executable, "-P", "-m", "gitfurl", "--classic"]
 
 
 def portable_env() -> dict[str, str]:
