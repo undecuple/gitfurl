@@ -14,8 +14,37 @@ def booklet_saved() -> bool:
     return viewprefs.load().window == "booklet"
 
 
+def portable_stop(window: bool = False) -> int | None:
+    """Portable mode (gitfurl.paths): when it is asked for but refused (a link, not a folder,
+    another user's), say why and return 2, so nothing falls back to the home folder silently;
+    when its drive cannot keep files private, say so once. None: go on."""
+    from gitfurl import paths
+
+    why = paths.refusal()
+    if why is not None:
+        print(f"gitfurl: {why}. Nothing was run.", file=sys.stderr)
+        if window:
+            try:  # also as a dialog, since a window start may have no terminal
+                import tkinter
+                from tkinter import messagebox
+
+                tk_root = tkinter.Tk()
+                tk_root.withdraw()
+                messagebox.showerror("gitfurl", f"{why}.\n\nNothing was run.", parent=tk_root)
+                tk_root.destroy()
+            except Exception:  # noqa: BLE001 - no display or no Tk: the message above stays
+                pass
+        return 2
+    paths.warn_once()
+    return None
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
+    if not (argv and argv[0] in ("-h", "--help")):
+        stop = portable_stop(window=not argv)
+        if stop is not None:
+            return stop
     if argv and argv[0] == "cli":
         from gitfurl.cli import main as cli_main
 

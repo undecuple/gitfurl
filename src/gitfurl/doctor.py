@@ -108,7 +108,25 @@ def run_doctor() -> dict:
         "memory_limit": memory_limit_report(),
         "native": native_decoders(),
         "games_folder": games_folder_report(),
+        "portable": portable_report(),
     }
+
+
+def portable_report() -> list[str]:
+    """'portable: <folder> (<fstype>)' and its notes in portable mode, else empty."""
+    from gitfurl import paths
+
+    try:
+        i = paths.info()
+    except paths.PortableRefused as exc:
+        return [f"portable: refused ({exc})"]
+    if i is None:
+        return []
+    out = [i.line()]
+    for note in (i.prefix_problem(), i.log_note()):
+        if note:
+            out.append(f"  note: {note}")
+    return out
 
 
 def games_folder_report() -> str:
@@ -173,6 +191,7 @@ def format_report(report: dict) -> str:
         lines.append(f"memory limit: {report['memory_limit']}")
     if report.get("games_folder"):
         lines.append(f"games folder: {report['games_folder']}")
+    lines.extend(report.get("portable") or ())
     previews = dependency_previews(report)
     if previews:
         lines.append("Package previews (commands for your terminal):")

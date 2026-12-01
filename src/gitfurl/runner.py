@@ -421,6 +421,20 @@ def validate_wine_debug(value: str) -> str:
 
 
 def logs_root(env: dict[str, str] | None = None) -> Path:
+    """$XDG_STATE_HOME/gitfurl/logs, or logs/ in the portable folder (gitfurl.paths)."""
+    import os
+
+    from gitfurl import paths
+
+    env = os.environ if env is None else env
+    portable = paths.logs_dir(env)
+    if portable is not None:
+        return portable
+    return home_logs_root(env)
+
+
+def home_logs_root(env: dict[str, str] | None = None) -> Path:
+    """The home folder's log folder, also in portable mode (cleanups protect it)."""
     import os
 
     env = os.environ if env is None else env

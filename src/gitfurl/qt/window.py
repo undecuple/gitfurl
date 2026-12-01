@@ -301,7 +301,17 @@ class BookletWindow(QMainWindow):
     # --- building ------------------------------------------------------------------------
     def _build(self):
         root = QWidget()
-        outer = QHBoxLayout(root)
+        rows = QVBoxLayout(root)  # the window, then the portable-mode line (when it is on)
+        rows.setContentsMargins(0, 0, 0, 0)
+        rows.setSpacing(0)
+        main = QWidget()
+        rows.addWidget(main, 1)
+        portable = core.portable_footer()
+        self.portable_line = label(portable or "", "footer", wrap=False)
+        self.portable_line.setContentsMargins(S["lg"], S["xs"], S["lg"], S["xs"])
+        self.portable_line.setVisible(bool(portable))
+        rows.addWidget(self.portable_line)
+        outer = QHBoxLayout(main)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
         side = QFrame(objectName="side")

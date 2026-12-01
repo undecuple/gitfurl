@@ -10,7 +10,9 @@ check() says whether a folder can hold Wine prefixes: an absolute path; an exist
 is not a link, is yours and is writable, or a new one whose parent exists (made with mode 0700
 only on Save); not /, /home, your home folder or a folder that contains it, not a system folder,
 not one of your home's dot folders other than the XDG data folder, not one of gitfurl's or the
-desktop's own folders; and on a Linux file system (NTFS, FAT and exFAT are refused). It also
+desktop's own folders (in portable mode also the portable folder and its subfolders, apart
+from its prefixes/ folder, the default there); and on a Linux file system (NTFS, FAT and exFAT
+are refused, also for the portable default folder: see gitfurl.paths). It also
 reports the file system and the free space. Nothing here moves or deletes a prefix: prefixes
 made in the old folder stay there.
 """
@@ -131,9 +133,10 @@ def _user_name(uid: int) -> str | None:
 
 
 def known_folders(env=None) -> dict[Path, str]:
-    """Folders a games folder must not be, nor contain: gitfurl's own and the desktop's."""
-    from gitfurl import installprefs
-    from gitfurl.runner import logs_root
+    """Folders a games folder must not be, nor contain: gitfurl's own and the desktop's, and
+    in portable mode the portable folder and its subfolders."""
+    from gitfurl import installprefs, paths
+    from gitfurl.runner import home_logs_root, logs_root
 
     env = os.environ if env is None else env
     home = _home(env)
@@ -152,6 +155,12 @@ def known_folders(env=None) -> dict[Path, str]:
         home / ".wine": "Wine's own prefix (~/.wine)",
         data / "applications": "the desktop's menu folder",
     }
+    home_logs = Path(os.path.normpath(home_logs_root(env)))
+    out.setdefault(home_logs.parent, "gitfurl's state folder")
+    out.setdefault(home_logs, "gitfurl's log folder")
+    for folder, what in paths.own_folders(env).items():
+        if folder.name != "prefixes" or folder.parent != paths.portable_root(env):
+            out[folder] = what  # over the generic words (logs/ is a subfolder here)
     for name in HOME_FOLDERS:
         out.setdefault(home / name, f"your {name} folder")
     return out
@@ -168,6 +177,10 @@ def location_problem(p: Path, env=None, uid: int | None = None) -> str | None:
     default = Path(os.path.normpath(default_prefixes_root(env)))
     if same_folder(p, default):
         return None  # the default folder: choosing it means "no setting"
+    from gitfurl.prefixes import home_prefixes_root
+
+    if same_folder(p, home_prefixes_root(env)):
+        return None  # in portable mode, the home folder's default games folder
     if p == Path("/"):
         return "this is the top of the file system (/)"
     if p == Path("/home"):
@@ -305,7 +318,7 @@ def check(path, env=None, *, mountinfo: Path | None = None, statvfs=os.statvfs,
             return Check(p, False, tuple(problems), tuple(notes))
     default = Path(os.path.normpath(default_prefixes_root(env)))
     is_default = same_folder(p, default) or same_folder(given, default)
-    if is_default and not os.path.lexists(p):
+    if is_default and not os.path.lexists(p) and not _portable_problem(env):
         return Check(default, True, notes=("this is the default folder; gitfurl makes it when "
                                            "it first needs it",), is_default=True)
     exists = False
@@ -376,7 +389,9 @@ def check(path, env=None, *, mountinfo: Path | None = None, statvfs=os.statvfs,
         point, fstype, source = mount
         sub = fstype.split(".", 1)[1] if fstype.startswith("fuse.") else None
         label = REFUSED_FS.get(fstype) or (REFUSED_FS.get(sub) if sub else None)
-        if label:
+        if label and is_default and _portable_problem(env):
+            problems.append(_portable_problem(env))
+        elif label:
             problems.append(f"Wine prefixes need Linux file permissions and links; this drive "
                             f"uses {label}. Choose a folder on a drive formatted with a Linux "
                             "file system such as ext4, btrfs or xfs")
@@ -396,6 +411,14 @@ def check(path, env=None, *, mountinfo: Path | None = None, statvfs=os.statvfs,
         notes.append("this is the default folder")
     return Check(p, not problems, tuple(problems), tuple(notes), free, fstype, exists,
                  is_default)
+
+
+def _portable_problem(env=None) -> str | None:
+    """Why the portable default games folder cannot hold prefixes (FAT, exFAT, NTFS), or None
+    (also when portable mode is off)."""
+    from gitfurl import paths
+
+    return paths.prefix_problem(env)
 
 
 # ---- the setting and the one-run choice ---------------------------------------------------
@@ -475,6 +498,11 @@ def blocked(env=None) -> str | None:
     never puts a game on another disk than the one chosen; --games-folder for one run, or
     saving "Use the default", is the way out. Read-only views use current() and show it."""
     where = current(env)
+    if where.source == "default":
+        portable = _portable_problem(env)
+        if portable:
+            return (f"The default games folder {where.root} cannot be used: {portable}. Or "
+                    "pass --games-folder for this run.")
     if not where.problem:
         return None
     return (f"The games folder you chose, {where.saved}, cannot be used now: {where.problem}. "
@@ -484,14 +512,22 @@ def blocked(env=None) -> str | None:
 
 def protected_roots(env=None) -> list[Path]:
     """The folders a cleanup must never delete or contain: the games folder in use, the
-    default one (it may still hold prefixes) and the saved one even when it cannot be used now
-    (as stored, and resolved)."""
-    from gitfurl.prefixes import default_prefixes_root
+    default one (it may still hold prefixes), the saved one even when it cannot be used now
+    (as stored, and resolved), and gitfurl's own folders: in portable mode the portable folder
+    and each of its subfolders, with the home folder's default games folder and log folder
+    (they may hold what gitfurl made before)."""
+    from gitfurl import paths
+    from gitfurl.prefixes import default_prefixes_root, home_prefixes_root
+    from gitfurl.runner import home_logs_root, logs_root
 
     roots = [current(env).root, default_prefixes_root(env)]
     chosen = saved(env)
     if chosen is not None:
         roots += [chosen, Path(os.path.realpath(chosen))]
+    own = list(paths.own_folders(env))
+    if own:
+        roots += [*own, *(Path(os.path.realpath(p)) for p in own), logs_root(env),
+                  home_prefixes_root(env), home_logs_root(env)]
     return list(dict.fromkeys(roots))
 
 
@@ -505,7 +541,17 @@ def _short(p: Path, env) -> str:
 
 def plan_lines(prefix: Path | None = None, env=None) -> list[str]:
     """Lines for a plan: which games folder holds the prefix when it is not the default, and
-    why a saved folder is not used now. Empty for the default folder."""
+    why a saved folder is not used now; in portable mode where prefixes and logs go. Empty for
+    the default folder outside portable mode."""
+    from gitfurl import paths
+
+    portable = paths.plan_lines(env)
+    if portable:
+        return [*_plan_lines(prefix, env), *portable]
+    return _plan_lines(prefix, env)
+
+
+def _plan_lines(prefix: Path | None = None, env=None) -> list[str]:
     where = current(env)
     if where.problem:
         return [f"games folder: the folder saved in Settings ({where.saved}) cannot be used "

@@ -216,8 +216,14 @@ def propose_for(installer: Path) -> LinkProposal:
 # --- the staging folder for a Setup run -----------------------------------------------------
 
 def staging_root(env: dict[str, str] | None = None) -> Path:
-    """$XDG_STATE_HOME/gitfurl/staging (or ~/.local/state/gitfurl/staging), beside the logs."""
+    """$XDG_STATE_HOME/gitfurl/staging (or ~/.local/state/gitfurl/staging), beside the logs;
+    staging/ in the portable folder in portable mode (gitfurl.paths)."""
+    from gitfurl import paths
+
     env = os.environ if env is None else env
+    portable = paths.staging_dir(env)
+    if portable is not None:
+        return portable
     base = env.get("XDG_STATE_HOME") or str(Path(env.get("HOME", "~")).expanduser()
                                             / ".local/state")
     return Path(base) / "gitfurl" / "staging"

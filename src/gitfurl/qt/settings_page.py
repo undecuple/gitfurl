@@ -175,6 +175,10 @@ class SettingsPage:
         lay.addLayout(save_row)
         self.files_note = label("", "muted")
         lay.addWidget(self.files_note)
+        portable = core.portable_settings_text()  # portable mode (gitfurl.paths), else None
+        self.portable_note = label(portable or "", "muted")
+        self.portable_note.setVisible(bool(portable))
+        lay.addWidget(self.portable_note)
         lay.addStretch(1)
         self.load()
 

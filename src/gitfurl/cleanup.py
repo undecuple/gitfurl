@@ -63,6 +63,26 @@ def _unsafe_folder(folder: Path, protect: list[Path]) -> str | None:
         p = p.resolve()
         if p == folder or folder in p.parents:
             return f"refusing: {folder} contains {p}, which gitfurl needs"
+    return _inside_own(folder, protect)
+
+
+def _inside_own(path: Path, protect: list[Path]) -> str | None:
+    """Why `path` (resolved) is inside one of gitfurl's own folders, or None: the log folders
+    and default games folders (the home folder's, and in portable mode the portable folder and
+    each of its subfolders). No cleanup happens inside those."""
+    from gitfurl import paths
+    from gitfurl.prefixes import default_prefixes_root, home_prefixes_root
+    from gitfurl.runner import home_logs_root, logs_root
+
+    try:
+        own = [*paths.own_folders(), logs_root(), home_logs_root(), default_prefixes_root(),
+               home_prefixes_root()]
+    except paths.PortableRefused as exc:
+        return f"refusing: {exc}"
+    for p in own:
+        p = Path(p).resolve()
+        if p in path.parents:
+            return f"refusing: {path} is inside {p}, a folder gitfurl keeps its own files in"
     return None
 
 
@@ -79,6 +99,9 @@ def plan_cleanup(installer: Path, mode: str, protect: list[Path] | None = None) 
     for sysdir in SYSTEM_DIRS:
         if installer == Path(sysdir) or Path(sysdir) in installer.parents:
             raise ValueError(f"refusing to delete anything under {sysdir}")
+    problem = _inside_own(installer, protect or [])
+    if problem:
+        raise ValueError(problem)
     if mode == "installer":
         plan.files = [installer]
         return plan
