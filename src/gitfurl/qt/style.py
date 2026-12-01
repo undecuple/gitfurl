@@ -54,6 +54,7 @@ QPushButton#navtab:focus {{ outline: none; border-right: {t.FOCUS_WIDTH}px solid
 QPushButton#navtab:checked {{ background: {t.FOREST_SLATE}; }}
 QPushButton#navtab[selected="true"] {{ font-weight: bold; }}
 QPushButton#navtab[accent="build"]:checked {{ border-left-color: {t.WORKSHOP_BLUE}; }}
+QPushButton#navtab[accent="library"]:checked {{ border-left-color: {t.WORKSHOP_ORANGE}; }}
 QPushButton#navtab[accent="history"]:checked {{ border-left-color: {t.WORKSHOP_LIME}; }}
 QPushButton#navtab[accent="settings"]:checked {{ border-left-color: {t.WORKSHOP_YELLOW}; }}
 #grouptitle {{ font-size: {z['heading']}px; font-weight: bold; color: {t.CHARCOAL}; }}
@@ -78,6 +79,11 @@ QPushButton#runcard:focus {{ border: {t.FOCUS_WIDTH}px solid {t.PAPER_FOCUS_RING
 #cardstate[state="stopped"], #cardstate[state="ended"] {{ color: {t.PAPER_WARNING}; }}
 #cardstate[state="failed"] {{ color: {t.PAPER_ERROR}; }}
 #cardstate[state="unfinished"] {{ color: {t.PAPER_MUTED}; }}
+#cardstate[state="ready"] {{ color: {t.PAPER_OK}; }}
+#cardstate[state="incomplete"] {{ color: {t.PAPER_WARNING}; }}
+#lead[tone="ok"] {{ color: {t.PAPER_OK}; }}
+#lead[tone="warn"] {{ color: {t.PAPER_WARNING}; }}
+#lead[tone="fail"] {{ color: {t.PAPER_ERROR}; }}
 QPlainTextEdit#steps {{ font-family: "Open Sans"; font-size: {z['body']}px;
                         color: {t.CHARCOAL}; }}
 #pagetitle {{ font-size: {z['title']}px; font-weight: bold; color: {t.CHARCOAL}; }}

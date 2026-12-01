@@ -27,15 +27,12 @@ from gitfurl.detect import detect
 from gitfurl.doctor import dependency_previews, run_doctor
 from gitfurl.namelinks import run_staged, staged_plan
 from gitfurl.prefixes import (
-    MENU_LINE,
     PrefixStopped,
     create_prefix,
     incomplete_marker,
     list_prefixes,
-    plan_create,
     prefixes_root,
     validate_prefix_name,
-    wineboot_env,
 )
 from gitfurl.preflight import measure
 from gitfurl.safety import ROOT_MESSAGE, running_as_root
@@ -48,7 +45,6 @@ from gitfurl.runner import (
     describe_result,
     logs_root,
     run_tracked,
-    runtime_env,
     validate_installer,
 )
 from gitfurl import gamesfolder, installprefs, viewprefs
@@ -75,6 +71,9 @@ from gitfurl.planview import (  # noqa: F401 - the Tk window's names for them
     destination_browse_state, destination_from_pick, destination_last_part, pick_destination,
     short_path,
     window_route, window_route_text, window_setup_options, window_words,
+    CREATE_NOTE, CREATE_TITLE, LIBRARY_LEAD, PREFIX_INCOMPLETE, PREFIX_MISSING, WINE_MISSING,
+    CreateRefused, delete_end_text, delete_refused_text, delete_result_text, library_rows,
+    prefix_create_plan,
 )
 from gitfurl.theme import FG, MUTED, RADIUS, SIDE, SPACE, TYPE  # noqa: F401
 
@@ -232,8 +231,7 @@ def plan_checklist(installer_error: str | None, prefix_error: str | None, prefix
     elif will_create:
         rows.append(("prefix", True, "Prefix does not exist yet and will be created first"))
     else:
-        rows.append(("prefix", False, ("Prefix does not exist: press Create now, or turn on "
-                                       "'Create the prefix if it does not exist'")))
+        rows.append(("prefix", False, PREFIX_MISSING))
     if plan_error is not None and all(ok for _k, ok, _t in rows):
         rows.append(("plan", False, plan_error))
     if memory_error is not None:
@@ -288,14 +286,6 @@ def run_state_text(kind: str | None, stopping: bool) -> str:
             "delete": "Deleting prefix"}.get(kind, "Installer running")
 
 
-def delete_result_text(plan, res) -> str:
-    """The status after a prefix was deleted: the headline, then what was removed and left."""
-    lines = res.lines(plan)
-    if res.log_path is not None:
-        lines.append(f"Local log: {res.log_path}")
-    return "\n".join([res.headline(plan), *lines])
-
-
 def run_in_thread(fn, results: queue.Queue) -> None:
     def work():
         try:
@@ -304,10 +294,6 @@ def run_in_thread(fn, results: queue.Queue) -> None:
             results.put(("error", exc))
 
     threading.Thread(target=work, daemon=True).start()
-
-
-WINE_MISSING = ("Wine was not found. Install it with your package manager (for example the "
-                "'wine' package), then press Check again.")
 
 
 TkPromptBridge = PromptBridge  # the Tk window's name for the shared bridge
@@ -766,8 +752,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     label(top, "Library", T["title"], True).pack(side="left")
     new_btn = w.PillButton(top, "+  New prefix", lambda: new_prefix(), "accent", F(T["body"], True))
     new_btn.pack(side="right")
-    lib_note = label(lib, "Each prefix is a separate, dedicated Wine environment. Your own ~/.wine "
-                     "is never used.", T["body"], False, w.MUTED, justify="left")
+    lib_note = label(lib, LIBRARY_LEAD, T["body"], False, w.MUTED, justify="left")
     lib_note.pack(anchor="w", pady=(2, SP["sm"]))
     autowrap(lib_note, lib)
     make_banner(lib, (0, SP["sm"]))
@@ -822,8 +807,8 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             games_note.pack(anchor="w", pady=(0, SP["sm"]), before=list_area)
         else:
             games_note.pack_forget()
+        rows = library_rows(extra_names)
         existing = list_prefixes()
-        here = prefixes_root()
         if not existing:
             welcome = tk.Frame(list_area, bg=theme.PAPER)
             welcome.pack(fill="x", pady=(0, SP["md"]))
@@ -834,23 +819,21 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                             bg=theme.PAPER, fg=theme.PAPER_TEXT, font=F(T["body"]),
                             wraplength=320, justify="center")
             hint.pack(padx=SP["md"], pady=(0, SP["md"]))
-        names[:] = sorted(set(existing) | set(extra_names))
-        for i, n in enumerate(names):
+        names[:] = [n for n, _path, _state in rows]
+        for i, (n, path, state) in enumerate(rows):
             c = w.RoundCard(list_area, pad=SP["md"], activate=lambda n=n: open_prefix(n))
             c.pack(fill="x", pady=SP["xs"] + 1)
             cards.append(c)
             r = tk.Frame(c.body, bg=w.PANEL)
             r.pack(fill="x")
             w.Tile(r, n[:1] or "g", w.ACCENTS[i % 4]).pack(side="left")
-            ready = n in existing
-            broken = ready and incomplete_marker(here / n) is not None
-            label(r, "incomplete" if broken else "ready" if ready else "not created yet",
-                  T["caption"], True, w.CYAN if ready and not broken else w.AMBER,
+            ready = state != "not created yet"
+            label(r, state, T["caption"], True, w.CYAN if state == "ready" else w.AMBER,
                   w.PANEL).pack(side="right", padx=6)
             mid = tk.Frame(r, bg=w.PANEL)
             mid.pack(side="left", padx=SP["md"], fill="x", expand=True)
             label(mid, n, T["lead"], True, FG, w.PANEL).pack(anchor="w")
-            label(mid, short_path(here / n), T["caption"], False, w.MUTED, w.PANEL,
+            label(mid, short_path(path), T["caption"], False, w.MUTED, w.PANEL,
                   wraplength=400, justify="left").pack(anchor="w")
             for widget in [c, c.body, r, mid, *mid.winfo_children(), *r.winfo_children()]:
                 widget.bind("<Button-1>", lambda _e, n=n: open_prefix(n), add="+")
@@ -1198,8 +1181,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     heading(det, "Options  (all off except creating the prefix and the memory limit)")
     c = paper_card(det)
     c.pack(fill="x")
-    row(c, "Create the prefix if it does not exist", "On by default. The prefix is created first, "
-        "then the installer runs.", lambda p: w.Switch(p, create_var), first=True)
+    row(c, CREATE_TITLE, CREATE_NOTE, lambda p: w.Switch(p, create_var), first=True)
 
     dest_widgets: dict = {}
 
@@ -2175,8 +2157,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             path = prefixes_root() / validate_prefix_name(name)
             exists, prefix_error = path.is_dir(), None
             if exists and incomplete_marker(path) is not None:
-                prefix_error = ("Prefix was not completely created (its creation stopped, "
-                                "timed out or failed): use a new name, or delete the folder")
+                prefix_error = PREFIX_INCOMPLETE
             sub_var.set(f"{short_path(path)}   "
                         f"{'incomplete' if prefix_error else 'ready' if exists else 'not created yet'}")
         except ValueError as exc:
@@ -2326,7 +2307,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         try:
             plan = plan_delete_prefix(name)
         except DeleteRefused as exc:
-            messagebox.showerror("Cannot delete this prefix", f"{exc}.\n\nNothing was deleted.")
+            messagebox.showerror("Cannot delete this prefix", delete_refused_text(exc))
             return
         if not messagebox.askokcancel("Delete prefix?", window_text(plan), icon="warning",
                                       default="cancel"):
@@ -2346,12 +2327,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                 root.after(200, wait)
                 return
             end_busy()
-            if state == "error":
-                text = (f"Not deleted: {value}. Nothing was deleted."
-                        if isinstance(value, DeleteRefused) else f"Failed: {value}")
-                ok = False
-            else:
-                text, ok = delete_result_text(plan, value), value.folder_gone and not value.left
+            text, ok = delete_end_text(state, value, plan)
             if name in extra_names and not (prefixes_root() / name).is_dir():
                 extra_names.remove(name)
             lib_status_var.set(text)
@@ -2434,36 +2410,14 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         if games_blocked("Nothing was changed."):
             return
         name = selected_prefix()
-        try:
-            validate_prefix_name(name)
-        except ValueError as exc:
-            messagebox.showerror("Prefix name", str(exc))
-            return
         tool = wine_path["umu"] if runtime_var.get() == "proton" else wine_path["value"]
-        if not tool:
-            messagebox.showerror("Runtime not found",
-                                 f"{'umu-run' if runtime_var.get() == 'proton' else 'Wine'} is not on "
-                                 "PATH. Nothing was changed.")
-            return
         try:
-            extra_env = runtime_env(runtime_var.get(), proton_dir())
-        except ValueError as exc:
-            messagebox.showerror("Proton", str(exc))
+            _plan, extra_env, text = prefix_create_plan(name, runtime_var.get(), tool,
+                                                        proton_dir(), addons_var.get())
+        except CreateRefused as exc:
+            messagebox.showerror(exc.title, str(exc))
             return
-        extra_env = {**extra_env, **wineboot_env(runtime_var.get(), addons_var.get())}
-        plan = plan_create(name, tool, extra_env=extra_env)
-        boot = boot_line(runtime_var.get(), addons_var.get())
-        if not messagebox.askyesno(
-            "Create prefix?",
-            f"Create a new dedicated prefix at:\n{plan['path']}\n"
-            + "".join(f"{ln}\n" for ln in plan_lines(plan["path"]))
-            + "\nCommand: "
-            f"{' '.join(plan['argv'])}\nRuntime: {runtime_var.get()}\n\n"
-            + (f"{boot}\n\n" if boot else "") + f"{MENU_LINE}.\n\n"
-            "Your ~/.wine is not used or changed."
-            + (RUNTIME_DOWNLOAD_NOTE if runtime_var.get() == "proton" else ""),
-            default="no",
-        ):
+        if not messagebox.askyesno("Create prefix?", text, default="no"):
             return
         from gitfurl.route import NativeControl
 

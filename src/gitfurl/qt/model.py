@@ -24,6 +24,7 @@ class Options:
     """The Advanced section. Defaults are the recommended route."""
 
     existing_prefix: str = ""  # install into this existing prefix; "" = a new, auto-named one
+    create_prefix: bool = True  # create the prefix first when it does not exist (as classic)
     # the Install folder row, both routes: a Windows path; "" = C:\Games\<prefix> on the
     # native route, Setup's own choice on the Wine/Proton route (passed to Setup with /DIR=)
     destination: str = ""
@@ -144,6 +145,10 @@ class Booklet:
         return self.route in ("native", "wine") and not self.problems and not self.done
 
 
+PREFIX_MISSING = ("The prefix does not exist: create it in Library (Create now), or turn on "
+                  f"'{core.CREATE_TITLE}' under Advanced.")
+
+
 ROUTE_HOW = {
     "native": "gitfurl unpacks the game files itself; Setup is not run.",
     "wine": "Setup runs under Wine; its own windows ask what to install.",
@@ -244,6 +249,8 @@ def prepare(installer_text: str, opts: Options, title: str | None = None,
     page.prefix_exists = path.is_dir()
     if page.prefix_exists and incomplete_marker(path) is not None:
         page.problems.append("This prefix was not completely created; choose another one.")
+    if not page.prefix_exists and not opts.create_prefix:
+        page.problems.append(PREFIX_MISSING)
     if running_as_root():
         page.problems.append(ROOT_MESSAGE)
     options = core.window_setup_options(False, False, opts.runtime, opts.show_changes)
@@ -282,13 +289,14 @@ def prepare(installer_text: str, opts: Options, title: str | None = None,
 def _native(page: Booklet, opts: Options, which) -> None:
     try:
         plan, stops, _mem = core.native_plan_for(
-            page.installer, page.choice, create_ok=True, memory_on=opts.memory_limit,
-            wine=which("wine"), setup_entries=opts.setup_entries)
+            page.installer, page.choice, create_ok=opts.create_prefix,
+            memory_on=opts.memory_limit, wine=which("wine"), setup_entries=opts.setup_entries)
     except Exception as exc:  # noqa: BLE001 - shown; nothing runs
         page.problems.append(f"The plan could not be made: {exc}")
         return
     page.native_plan = plan
-    page.problems += [core.native_stop_text(s) for s in stops]
+    page.problems += [core.native_stop_text(s) for s in stops
+                      if s.kind != "no_prefix"]  # PREFIX_MISSING says it with the Library
     xplan = page.choice.extract
     page.summary = approval.native_summary(page.installer.name, short_place(xplan.target),
                                            page.prefix, plan.create_prefix, opts.scan,
@@ -345,8 +353,9 @@ def native_full_text(page: Booklet, opts: Options, scan_plan=None, db_info=None,
 
     xplan = page.choice.extract
     plan, _stops, mem = core.native_plan_for(
-        page.installer, page.choice, create_ok=True, memory_on=opts.memory_limit,
-        wine=page.native_plan.wine, scan_plan=scan_plan, db_info=db_info,
+        page.installer, page.choice, create_ok=opts.create_prefix,
+        memory_on=opts.memory_limit, wine=page.native_plan.wine, scan_plan=scan_plan,
+        db_info=db_info,
         cleanup_text=cleanup_text, setup_entries=opts.setup_entries)
     page.native_plan = plan
     return core.native_plan_text(plan, page.det, memory_lines=mem,

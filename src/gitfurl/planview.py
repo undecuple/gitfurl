@@ -1022,3 +1022,110 @@ class DiscSlot:
         if cleared:
             self.attached = None
         return outcome, cleared
+
+
+# --- the Library: the prefix list, Create now and Delete (both windows) --------------------
+LIBRARY_LEAD = ("Each prefix is a separate, dedicated Wine environment. Your own ~/.wine is "
+                "never used.")
+CREATE_TITLE = "Create the prefix if it does not exist"
+CREATE_NOTE = "On by default. The prefix is created first, then the installer runs."
+PREFIX_MISSING = ("Prefix does not exist: press Create now, or turn on "
+                  "'Create the prefix if it does not exist'")
+PREFIX_INCOMPLETE = ("Prefix was not completely created (its creation stopped, timed out or "
+                     "failed): use a new name, or delete the folder")
+WINE_MISSING = ("Wine was not found. Install it with your package manager (for example the "
+                "'wine' package), then press Check again.")
+
+
+def prefix_state(path: Path) -> str:
+    """A library row's state: "incomplete", "ready" or "not created yet". Reads names only."""
+    from gitfurl.prefixes import incomplete_marker
+
+    if not path.is_dir():
+        return "not created yet"
+    return "incomplete" if incomplete_marker(path) is not None else "ready"
+
+
+def library_rows(extra=()) -> list[tuple[str, Path, str]]:
+    """The library's prefixes as (name, path, state), sorted: the folders in the games folder
+    and the `extra` names typed but not created yet."""
+    from gitfurl.prefixes import list_prefixes, prefixes_root
+
+    here = prefixes_root()
+    return [(n, here / n, prefix_state(here / n))
+            for n in sorted(set(list_prefixes()) | set(extra))]
+
+
+class CreateRefused(Exception):
+    """Why Create now does nothing: a dialog title and its text. Nothing was changed."""
+
+    def __init__(self, title: str, text: str):
+        super().__init__(text)
+        self.title = title
+
+
+def prefix_create_plan(name: str, runtime: str, tool: str | None, proton_dir: str | None,
+                       addons: bool) -> tuple[dict, dict, str]:
+    """(prefixes.plan_create's plan, the extra environment, the approval text) for Create now,
+    with the checks in the classic window's order after the busy, root and games-folder
+    guards. Raises CreateRefused. Reads nothing but names; starts nothing."""
+    from gitfurl.prefixes import plan_create, validate_prefix_name, wineboot_env
+    from gitfurl.runner import runtime_env
+
+    try:
+        validate_prefix_name(name)
+    except ValueError as exc:
+        raise CreateRefused("Prefix name", str(exc)) from None
+    if not tool:
+        raise CreateRefused("Runtime not found",
+                            f"{'umu-run' if runtime == 'proton' else 'Wine'} is not on PATH. "
+                            "Nothing was changed.")
+    try:
+        extra_env = runtime_env(runtime, proton_dir)
+    except ValueError as exc:
+        raise CreateRefused("Proton", str(exc)) from None
+    extra_env = {**extra_env, **wineboot_env(runtime, addons)}
+    plan = plan_create(name, tool, extra_env=extra_env)
+    boot = boot_line(runtime, addons)
+    text = (f"Create a new dedicated prefix at:\n{plan['path']}\n"
+            + "".join(f"{ln}\n" for ln in plan_lines(plan["path"]))
+            + f"\nCommand: {' '.join(plan['argv'])}\nRuntime: {runtime}\n\n"
+            + (f"{boot}\n\n" if boot else "") + f"{MENU_LINE}.\n\n"
+            "Your ~/.wine is not used or changed."
+            + (RUNTIME_DOWNLOAD_NOTE if runtime == "proton" else ""))
+    return plan, extra_env, text
+
+
+def create_end_text(state: str, value) -> tuple[str, str]:
+    """(text, tone) after Create now: tone "ok", "warn" (stopped) or "fail"."""
+    from gitfurl.prefixes import PrefixStopped
+
+    if state == "error" and isinstance(value, PrefixStopped):
+        return f"Stopped: {value}", "warn"
+    if state == "error":
+        return f"Failed: {value}", "fail"
+    return (f"The prefix tool exited with status {value}."
+            + ("" if value == 0 else " Check that Wine works; run doctor."),
+            "ok" if value == 0 else "fail")
+
+
+def delete_result_text(plan, res) -> str:
+    """The status after a prefix was deleted: the headline, then what was removed and left."""
+    lines = res.lines(plan)
+    if res.log_path is not None:
+        lines.append(f"Local log: {res.log_path}")
+    return "\n".join([res.headline(plan), *lines])
+
+
+def delete_end_text(state: str, value, plan) -> tuple[str, bool]:
+    """(text, all gone) after Delete prefix ran."""
+    from gitfurl.prefix_delete import DeleteRefused
+
+    if state == "error":
+        return (f"Not deleted: {value}. Nothing was deleted." if isinstance(value, DeleteRefused)
+                else f"Failed: {value}"), False
+    return delete_result_text(plan, value), value.folder_gone and not value.left
+
+
+def delete_refused_text(exc) -> str:
+    return f"{exc}.\n\nNothing was deleted."

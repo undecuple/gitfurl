@@ -239,10 +239,10 @@ class ApprovalTests(QtBase):
 class RailTests(QtBase):
     def test_tabs_switch_pages(self):
         self.assertEqual([t.text() for t in self.win.nav.values()],
-                         ["Build", "History", "Settings"])
+                         ["Build", "Library", "History", "Settings"])
         self.assertIs(self.win.stack.currentWidget(), self.win.pages["build"])
         self.assertTrue(self.win.nav["build"].isChecked())
-        for key in ("history", "settings", "build"):
+        for key in ("library", "history", "settings", "build"):
             self.win.nav[key].click()
             self.assertIs(self.win.stack.currentWidget(), self.win.pages[key])
             self.assertEqual([k for k, t in self.win.nav.items() if t.isChecked()], [key])

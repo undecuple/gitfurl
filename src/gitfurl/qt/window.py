@@ -52,7 +52,18 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from gitfurl import __version__, activity, discdelete, installprefs, media, route, theme, viewprefs
+from gitfurl import (
+    __version__,
+    activity,
+    discdelete,
+    installprefs,
+    media,
+    prefix_delete,
+    prefixes,
+    route,
+    theme,
+    viewprefs,
+)
 from gitfurl import planview as core
 from gitfurl import scan as scanmod
 from gitfurl import summary as whatmod
@@ -72,12 +83,14 @@ from gitfurl.qt.common import (  # noqa: F401 - mono_box and BOX_LINES for tests
     scroll_page,
 )
 from gitfurl.qt.history_page import HistoryPage
+from gitfurl.qt.library_page import LibraryPage
 from gitfurl.qt.house import HouseView
 from gitfurl.qt.planbox import PlanView
 from gitfurl.qt.prompt import SetupAsksDialog
 from gitfurl.qt.settings_page import SettingsPage, short_home
 from gitfurl.qt.style import S, stylesheet
 from gitfurl.runner import describe_result, logs_root
+from gitfurl.safety import ROOT_MESSAGE, running_as_root
 
 WIDE = 1100  # from this window width, Check and Build sit side by side
 
@@ -92,6 +105,8 @@ WINE_STOP_TEXT = ("Stop sends a polite stop to the installer gitfurl started and
                   "runtime's own container, may keep running. The run is reported as "
                   "cancelled and the log is kept.")
 EMPTY_LEAD = "Pick a setup.exe to start building"
+PREFIX_STOP_LEAD = ("Stop ends the prefix creation. The new folder is kept and marked incomplete, "
+                    "so gitfurl will not use it.")
 # Closing while a run goes on: the classic window's question, then what this window does.
 QUIT_TITLE = "Quit while running?"
 QUIT_TEXT = ("Something is still running. Closing gitfurl now stops watching it and the log "
@@ -111,6 +126,7 @@ DISC_LEAD = ("gitfurl detaches it when you choose another installer, press Detac
              "window.")
 DELETE_TITLE = "Delete the disc image?"
 NAV = (("build", "Build", theme.WORKSHOP_BLUE, 2),  # the rail's tabs: key, word, block, knobs
+       ("library", "Library", theme.WORKSHOP_ORANGE, 2),
        ("history", "History", theme.WORKSHOP_LIME, 2),
        ("settings", "Settings", theme.WORKSHOP_YELLOW, 1))
 
@@ -246,6 +262,10 @@ class BookletWindow(QMainWindow):
         self.done_prefix: str | None = None  # the prefix of a finished run of this installer
         self.page = model.Booklet()
         self.run: dict | None = None
+        self.task: dict | None = None  # the Library's Create now or Delete prefix, while it runs
+        self.make_prefix = prefixes.create_prefix  # Create now (tests replace it)
+        self.plan_delete = prefix_delete.plan_delete_prefix
+        self.perform_delete = prefix_delete.perform_delete_prefix
         self.last: dict | None = None  # the finished run: what, result text, log, timeline
         self.house_state = model.house_for([])
         self.narrow = False
@@ -317,13 +337,13 @@ class BookletWindow(QMainWindow):
         lay.addWidget(self.games_note)
         self.scroll.setWidget(body)
         pl.addWidget(self.scroll, 1)
-        self.pages = {"build": page, "history": self._history_page(),
-                      "settings": self._settings_page()}
+        self.pages = {"build": page, "library": self._library_page(),
+                      "history": self._history_page(), "settings": self._settings_page()}
         for widget in self.pages.values():
             self.stack.addWidget(widget)
         self.setCentralWidget(root)
-        for seq, key in (("Ctrl+1", "build"), ("Ctrl+2", "history"), ("Ctrl+3", "settings"),
-                         ("Ctrl+,", "settings")):
+        for seq, key in (("Ctrl+1", "build"), ("Ctrl+2", "library"), ("Ctrl+3", "history"),
+                         ("Ctrl+4", "settings"), ("Ctrl+,", "settings")):
             QShortcut(QKeySequence(seq), self, activated=lambda k=key: self.show_page(k))
         self.show_page("build")
 
@@ -536,6 +556,25 @@ class BookletWindow(QMainWindow):
         if entered is not None:
             entered()
 
+    def busy(self) -> bool:
+        """A run, or the Library's Create now or Delete prefix, is in progress."""
+        return self.run is not None or self.task is not None
+
+    def _library_page(self) -> QWidget:
+        self.library = LibraryPage(create=self.create_now, delete=self.delete_prefix,
+                                   use=self.use_prefix, last_run=self.show_last_run,
+                                   stop=self.task_stop_clicked,
+                                   runtime=lambda: "Proton" if self.opts.runtime == "proton"
+                                   else "Wine", busy=self.busy)
+        self.entered["library"] = self.library_entered
+        return self.library.widget
+
+    def library_entered(self) -> None:
+        self.library.reload()
+        page = self.page
+        if page.installer is not None and page.create and not self.opts.create_prefix:
+            self.library.suggest(page.prefix)
+
     def _history_page(self) -> QWidget:
         self.history = HistoryPage()
         self.entered["history"] = self.history.reload  # read the log folder when shown
@@ -544,7 +583,7 @@ class BookletWindow(QMainWindow):
     def _settings_page(self) -> QWidget:
         self.settings = SettingsPage(apply=self.apply_settings,
                                      tell=lambda title, text: self.notice(title, text),
-                                     busy=lambda: self.run is not None,
+                                     busy=self.busy,
                                      games_saved=self.games_changed)
         return self.settings.widget
 
@@ -570,7 +609,7 @@ class BookletWindow(QMainWindow):
             app = QApplication.instance()
             if app is not None:
                 app.setStyleSheet(stylesheet())
-        if self.run is None:
+        if not self.busy():
             for key in ("detailed_log", "scan", "show_changes", "find_program"):
                 self.switches[key].setChecked(getattr(install, key))
 
@@ -580,6 +619,19 @@ class BookletWindow(QMainWindow):
         waits a bounded time for the worker thread to end; if it has not ended, the window
         stays open and says so. With Remember window size on (saved in Settings), keep this
         size for the next start. Nothing is written otherwise."""
+        task = self.task
+        if task is not None:
+            if not self.confirm(TextDialog(self, QUIT_TITLE, QUIT_TEXT, QUIT_STOP_LINE,
+                                           ok="Quit", cancel="Keep running")):
+                event.ignore()
+                return
+            if task["control"] is not None:
+                task["control"].request_stop()
+            if not task["worker"].wait(QUIT_WAIT_MS):
+                event.ignore()
+                self.notice("Quit while running?", "The prefix is still being created or "
+                            "deleted; nothing was closed. Try again in a moment.")
+                return
         run = self.run
         if run is not None:
             if not self.confirm(TextDialog(self, QUIT_TITLE, QUIT_TEXT, QUIT_STOP_LINE,
@@ -616,6 +668,7 @@ class BookletWindow(QMainWindow):
         inner = QWidget(objectName="advancedinner")
         lay = QVBoxLayout(inner)
         lay.setSpacing(S["xs"])
+        self._switch(lay, core.CREATE_TITLE, core.CREATE_NOTE, "create_prefix")
         lay.addWidget(label("Install into an existing prefix"))
         self.prefix_pick = QComboBox()
         self.prefix_pick.currentIndexChanged.connect(self._prefix_picked)
@@ -708,7 +761,7 @@ class BookletWindow(QMainWindow):
         """Install folder's Browse: a folder inside the chosen prefix's drive C:
         (planview.pick_destination, as the classic window)."""
         page = self.page
-        if self.run is not None or not page.prefix:
+        if self.busy() or not page.prefix:
             return
         from gitfurl.extract import default_destination
 
@@ -765,7 +818,7 @@ class BookletWindow(QMainWindow):
         return ok
 
     def detach_clicked(self):
-        if self.run is None and self.detach_disc():
+        if not self.busy() and self.detach_disc():
             self.set_installer("")
 
     def use_installer(self, path: str):
@@ -793,7 +846,7 @@ class BookletWindow(QMainWindow):
         self.set_installer(str(self.disc.attached.setup))
 
     def choose_installer(self):
-        if self.run is not None:
+        if self.busy():
             return
         path, _ = QFileDialog.getOpenFileName(
             self, "Choose the installer or a disc image", str(Path.home()),
@@ -831,14 +884,15 @@ class BookletWindow(QMainWindow):
         self.dest_wine.setVisible(page.route == "wine")
         browse_ok, browse_why = (core.destination_browse_state(prefixes_root() / page.prefix)
                                  if page.prefix else (False, core.DEST_NO_BROWSE))
-        self.dest_browse.setEnabled(browse_ok and self.run is None)
+        self.dest_browse.setEnabled(browse_ok and not self.busy())
         self.dest_browse.setToolTip(browse_why)
         self.summary.setText(build_text(page.summary) or ("Pick an installer first; the plan shows here."
                                               if page.installer is None else ""))
-        busy = self.run is not None
+        busy = self.busy()
         self._fill_options(page, busy, scan_ok, scan_reason, on_disc)
         self.install.setEnabled(page.ready and not busy)
-        why = ("A run is in progress." if busy else
+        why = ("A run is in progress." if self.run is not None else
+               "The Library is busy (a prefix is being created or deleted)." if busy else
                "Done. Choose another installer for the next game." if page.done else
                "" if page.ready or page.installer is None else
                "Build it is off until the checks pass.")
@@ -955,6 +1009,144 @@ class BookletWindow(QMainWindow):
         """On a narrow window, What happened takes the place of the Check section."""
         self.check_col.setVisible(not (self.narrow and self.what.isVisibleTo(self)))
 
+    # --- the Library: Create now and Delete prefix ------------------------------------------
+    def _task_allowed(self, title: str, nothing: str, busy_text: str | None = None) -> bool:
+        """The classic window's guards before Create now or Delete prefix, in its order."""
+        if self.busy():
+            if busy_text:
+                self.notice(title, busy_text)
+            return False
+        if running_as_root():
+            self.notice("Not as root", f"{ROOT_MESSAGE} {nothing}")
+            return False
+        stop = core.games_blocked_text(nothing)
+        if stop:
+            self.notice("Games folder", stop)
+            return False
+        return True
+
+    def create_now(self, name: str) -> None:
+        """Create now: the plan (prefixes.plan_create through planview.prefix_create_plan),
+        the approval (Cancel is the default), then wineboot through prefixes.create_prefix on
+        the worker thread, in its own process group, with Stop."""
+        if not self._task_allowed("Create prefix", "Nothing was changed."):
+            return
+        runtime = self.opts.runtime
+        tool = self.which("umu-run" if runtime == "proton" else "wine")
+        try:
+            _plan, extra_env, text = core.prefix_create_plan(
+                name, runtime, tool, self.opts.proton_path.strip() or None,
+                self.opts.wine_addons)
+        except core.CreateRefused as exc:
+            self.notice(exc.title, str(exc))
+            return
+        lead = (f'Create the prefix "{name}" with {"Proton" if runtime == "proton" else "Wine"}?'
+                " Nothing else is changed.")
+        if not self.confirm(TextDialog(self, "Create prefix?", lead, text, ok="Create")):
+            return
+        control = route.NativeControl()  # a flag: wineboot's own loop checks it
+        make = self.make_prefix
+
+        def work(_emit):
+            return make(name, tool, extra_env=extra_env, should_stop=lambda: control.cancelled)
+
+        def done(state, value):
+            text, tone = core.create_end_text(state, value)
+            self.library.show_status(text, tone)
+            self._fill_prefixes()
+
+        self.library.show_status(f"Creating the prefix {name} (this can take a minute)\u2026",
+                                 "")
+        self._begin_task("prefix", work, done, control, proton=runtime == "proton")
+
+    def delete_prefix(self, name: str) -> None:
+        """Delete prefix: prefix_delete's plan (it refuses what is not safe), the plan in the
+        approval (Cancel is the default), then the deletion on the worker thread; it checks
+        everything again just before deleting."""
+        if not self._task_allowed("Delete prefix", "Nothing was deleted.",
+                                  "Something is running in this window. Wait until it ends. "
+                                  "Nothing was deleted."):
+            return
+        try:
+            plan = self.plan_delete(name)
+        except prefix_delete.DeleteRefused as exc:
+            self.notice("Cannot delete this prefix", core.delete_refused_text(exc))
+            return
+        text = prefix_delete.window_text(plan)
+        lead, _sep, rest = text.partition("\n\n")
+        if not self.confirm(TextDialog(self, "Delete prefix?", lead, rest, ok="Delete")):
+            return
+        perform = self.perform_delete
+
+        def done(state, value):
+            text, ok = core.delete_end_text(state, value, plan)
+            self.library.show_status(text, "ok" if ok else "warn")
+            if self.opts.existing_prefix == name and not (prefixes_root() / name).is_dir():
+                self.opts.existing_prefix = ""
+            if self.done_prefix == name:
+                self.done_prefix = None
+            self._fill_prefixes()
+
+        self.library.show_status(f"Deleting the prefix {name}\u2026", "")
+        self._begin_task("delete", lambda _emit: perform(plan, how="window"), done)
+
+    def _begin_task(self, kind, fn, done, control=None, proton=False):
+        worker = Worker(fn)
+        self.task = {"kind": kind, "worker": worker, "done": done, "control": control,
+                     "proton": proton, "stopping": False}
+        worker.ended.connect(self._task_ended)
+        self.library.set_running(True, control is not None)
+        self.refresh()
+        worker.start()
+
+    def _task_ended(self, state, value):
+        task, self.task = self.task, None
+        task["worker"].wait()
+        self.library.set_running(False)
+        task["done"](state, value)
+        self.library.reload()
+        self.refresh()
+
+    def task_stop_clicked(self) -> None:
+        """Stop the prefix creation (Cancel is the default)."""
+        task = self.task
+        if task is None or task["control"] is None or task["stopping"]:
+            return
+        text = core.PREFIX_STOP_TEXT_PROTON if task["proton"] else core.PREFIX_STOP_TEXT
+        if not self.confirm(TextDialog(self, "Stop creating the prefix?", PREFIX_STOP_LEAD,
+                                       text, ok="Stop", cancel="Keep running")) \
+                or self.task is not task:
+            return
+        task["stopping"] = True
+        self.library.stop_btn.setEnabled(False)
+        self.library.show_status("Stopping the prefix creation\u2026", "warn")
+        task["control"].request_stop()  # sets the flag; wineboot's loop ends its group
+
+    def use_prefix(self, name: str) -> None:
+        """Use in Build: install into this existing prefix."""
+        if self.busy():
+            return
+        self.opts.existing_prefix = name
+        self.done_prefix = None
+        self._fill_prefixes()
+        self.show_page("build")
+        self.refresh()
+
+    def show_last_run(self, name: str, path) -> None:
+        """A prefix's last saved timeline and its run log, read-only."""
+        try:
+            text = tlmod.read_text(path)
+        except OSError as exc:
+            text = f"The timeline could not be read ({exc.strerror or exc})."
+        log_path = tlmod.log_for(path)
+        try:
+            log = core.read_log_tail(log_path) if log_path else "This run wrote no log."
+        except OSError as exc:
+            log = f"The run log could not be read: {exc.strerror or exc}"
+        self.confirm(TextDialog(self, f"Last run: {name}", f"The last run of {name}, read from "
+                                f"{short_home(path)}.", cancel="Close",
+                                tabs=[("Timeline", text), ("Run log", log)]))
+
     # --- dialogs ---------------------------------------------------------------------------
     def confirm(self, dialog: TextDialog) -> bool:
         """True only when the approve button was pressed (tests replace this)."""
@@ -965,7 +1157,7 @@ class BookletWindow(QMainWindow):
 
     # --- the run ---------------------------------------------------------------------------
     def install_clicked(self):
-        if self.run is not None:
+        if self.busy():
             return
         stop = core.games_blocked_text("Nothing was run.")
         if stop:  # the games folder chosen in Settings cannot be used now (as in the classic)
@@ -1095,7 +1287,7 @@ class BookletWindow(QMainWindow):
         tl = extras["tl"] or self._timeline(page, plan.prefix)
         extras["tl"] = tl
         tool = self.which("umu-run" if opts.runtime == "proton" else "wine")
-        create = not plan.prefix.is_dir()
+        create = not plan.prefix.is_dir() and opts.create_prefix
         track = extras["changes"] or extras["find"]
         detailed = opts.detailed_log
 
