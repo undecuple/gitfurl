@@ -1,5 +1,5 @@
-"""The window's view settings: text size, motion, window size, language and which window
-plain `gitfurl` opens.
+"""The window's view settings: text size, motion, window size, language, which window
+plain `gitfurl` opens and whether the booklet window tells you when a run ends.
 
 They live in one small JSON file, $XDG_CONFIG_HOME/gitfurl/view.json (mode 0600), written only
 when the user changes a view setting or closes the window with "Remember window size" on.
@@ -36,6 +36,7 @@ class ViewPrefs:
 
     language: str = "en"
     window: str = "booklet"  # what plain `gitfurl` opens: "booklet" (Qt) or "classic" (Tk)
+    notify_end: bool = True  # the booklet window tells you when a run ends while you are away
 
     @property
     def scale(self) -> float:
@@ -62,7 +63,7 @@ def clean(raw) -> ViewPrefs:
     p = ViewPrefs()
     if isinstance(raw.get("text_size"), str) and raw["text_size"] in TEXT_SIZES:
         p = replace(p, text_size=raw["text_size"])
-    for key in ("reduced_motion", "remember_size"):
+    for key in ("reduced_motion", "remember_size", "notify_end"):
         if isinstance(raw.get(key), bool):
             p = replace(p, **{key: raw[key]})
     language = raw.get("language")

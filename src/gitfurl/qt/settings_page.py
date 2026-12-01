@@ -33,6 +33,10 @@ ENV_NOT_YET = ("Checked when you open this page: each tool's version, read with 
                "time limit.")
 RESET_NOTE = ("Return the four switches above to their original defaults (all off) and save "
               "that now. The plan and approval are still required.")
+NOTIFY_TITLE = "Tell me when a run ends"
+NOTIFY_NOTE = ("When a run ends while this window is not the one in front: a desktop "
+               "notification, or the taskbar entry asks for attention where there is none. "
+               "Never for a plan you only looked at.")
 SIZES = (("smaller", "Smaller"), ("normal", "Normal"), ("larger", "Larger"))
 
 
@@ -170,6 +174,7 @@ class SettingsPage:
         self.motion = self._check(window, "Reduce motion",
                                   "The classic window's page glide. This window has no motion "
                                   "to reduce.")
+        self.notify = self._check(window, NOTIFY_TITLE, NOTIFY_NOTE)
         # Which window plain gitfurl opens: the same words as the classic window's row
         window.addWidget(label(viewprefs.WINDOW_TITLE, "settingname"))
         win_row = QHBoxLayout()
@@ -241,6 +246,7 @@ class SettingsPage:
         self.lang_note.setText(tr(view.language, "language_note"))
         self.remember.setChecked(view.remember_size)
         self.motion.setChecked(view.reduced_motion)
+        self.notify.setChecked(view.notify_end)
         self.window_radio[view.window].setChecked(True)
         self.detailed.setChecked(inst.detailed_log)
         self.scan.setChecked(inst.scan)
@@ -260,6 +266,7 @@ class SettingsPage:
         lang = next((k for k, r in self.lang_radio.items() if r.isChecked()), "en")
         view = replace(viewprefs.load(), text_size=size, remember_size=self.remember.isChecked(),
                        reduced_motion=self.motion.isChecked(),
+                       notify_end=self.notify.isChecked(),
                        window="classic" if self.window_radio["classic"].isChecked()
                        else "booklet",
                        language=lang)
