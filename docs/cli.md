@@ -54,6 +54,7 @@ The **Route** column says where an option has an effect: **both**, **native** (g
 | `--link-names` | When the setup expects archives under other names, use one clear mapping (`other-01.bin` for `fg-01.bin`). Setup route: Setup runs from a folder of links that gitfurl removes afterwards. Native route: the archives are read under their own names. The route check counts them as named either way. | off | both |
 | `--accept-bad-index-crc` | Read a FreeArc index or footer whose CRC-32 is wrong, with a warning. Each file's CRC is still checked. | off | native |
 | `--keep-bad-file-crc` | Keep a file whose CRC-32 does not match instead of removing it, and list it. Its size must still match. Only for an installer you trust. | off | native |
+| `--verify-md5-list` | Inno Setup installers: check each written file that the setup's own MD5 list (a `.md5` file among its own files, read in memory) names against that list instead of the archive's CRC-32; a mismatch is handled like a bad CRC-32. Refused when the setup ships no list, or when its list names none of the files this run writes. | off | native |
 | `--dest WINPATH` | The install folder: a new folder on the prefix's drive C:, for example `'C:\Games\My Game'`. Not in `C:\windows`, `C:\users` or `C:\ProgramData`. Native route: gitfurl unpacks into it, creates missing folders above it and follows no link. Setup route (Inno Setup only; refused for other installers): passed with `/DIR=`, so with `--unattended` Setup installs there, and in Setup's wizard it is the suggested folder you can still change. | `C:\Games\PREFIX`; Setup's own default in its wizard | both |
 | `--apply-setup-entries` | After a complete unpack, also add the registry values and menu entries the setup declares that gitfurl can apply exactly, without Wine. | off | native |
 | `--runtime wine\|proton` | Run Setup with Wine, or with Proton through `umu-run`. `proton` makes the automatic route Setup. | `wine` | Setup |
@@ -97,6 +98,7 @@ Files only: the FreeArc archives beside the installer go into `C:\Games\PREFIX` 
 | `--yes` | Approve without typing `yes`. | off | native |
 | `--accept-bad-index-crc` | As for `install`. | off | native |
 | `--keep-bad-file-crc` | As for `install`. | off | native |
+| `--verify-md5-list` | As for `install`. | off | native |
 | `--dest WINPATH` | As for `install`. | `C:\Games\PREFIX` | native |
 
 With either CRC option on, `extract` also writes a log and a timeline.
@@ -311,6 +313,12 @@ This reads an index or footer whose CRC-32 is wrong, with a warning. Each file i
     gitfurl cli install setup.exe --prefix mygame2 --create-prefix --accept-bad-index-crc --keep-bad-file-crc
 
 Warning: gitfurl cannot tell a damaged file from an archive with wrong checksums. With `--keep-bad-file-crc` every kept file is listed with its stored and computed CRC-32, and `--cleanup` is skipped so the installer stays. Both options are off by default and last for one run.
+
+**Every file fails its CRC-32, but the setup ships its own MD5 list.** Some installers' archive indexes hold CRC-32 values that describe no file, while the setup carries a list of MD5s for its own file check. The plan says so when it sees such a list. Then:
+
+    gitfurl cli install setup.exe --prefix mygame --accept-bad-index-crc --verify-md5-list
+
+gitfurl reads the list from the setup's own data in memory (nothing is run or written for it), and checks each file it names by its path below the install folder (letter case and slashes ignored; when every path in the list starts with the same folder and leaving it out names more of the planned files, it is left out, and the plan says so) against its MD5 instead of the CRC-32. A file that does not match is removed, or kept and listed with `--keep-bad-file-crc`, as for a bad CRC-32; a file the list does not name is checked by its CRC-32. The result says "N of M files match the setup's own MD5 list", with how many written files it does not name and how many files it names were not written, so not verified.
 
 **Answer Setup's questions in advance** (Inno Setup, run without its wizard).
 

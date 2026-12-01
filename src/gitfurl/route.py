@@ -203,7 +203,8 @@ def choose_route(installer: Path, prefix_name: str, det: Detection, requested: s
                  env: dict[str, str] | None = None,
                  setup_options: tuple[str, ...] | list[str] = (), links=None, *,
                  accept_bad_index_crc: bool = False,
-                 keep_bad_file_crc: bool = False, dest: str | None = None) -> RouteChoice:
+                 keep_bad_file_crc: bool = False, dest: str | None = None,
+                 verify_md5_list: bool = False) -> RouteChoice:
     """Pick the route. Writes nothing and runs nothing.
 
     `setup_options` are the options the user gave that only a Setup run uses (for example
@@ -264,7 +265,8 @@ def choose_route(installer: Path, prefix_name: str, det: Detection, requested: s
     try:
         plan = plan_extract(installer, prefix_name, env,
                             accept_bad_index_crc=accept_bad_index_crc,
-                            keep_bad_file_crc=keep_bad_file_crc, dest=dest)
+                            keep_bad_file_crc=keep_bad_file_crc, dest=dest,
+                            verify_md5_list=verify_md5_list)
     except ExtractRefused as exc:
         reasons = [f"the archives cannot be unpacked by gitfurl: {exc}"]
         if inno:
@@ -674,6 +676,8 @@ def run_native(plan: NativeInstallPlan, cancel=None, on_line=None, detailed_log:
                 return {"files": result.files, "bytes_written": result.bytes_written,
                         "crc_errors": len(result.crc_errors),
                         "crc_kept": len(result.crc_kept),
+                        "md5_errors": len(result.md5_errors),
+                        "md5_kept": len(result.md5_kept),
                         "seconds": round(clock() - t0, 1)}
 
             try:
@@ -810,6 +814,16 @@ def _tl_unpack_end(tl, xplan, result) -> None:
            "the files that did not match were removed again" if result.crc_errors else
            "the files that did not match were kept, as you chose" if result.crc_kept else
            "every CRC-32 matched the archive's index")
+    if result.md5_used:
+        tl.add("files", result.md5_line(),
+               "each file the setup's own MD5 list names was checked against it instead of "
+               "its CRC-32 (--verify-md5-list)")
+    if result.md5_kept:
+        tl.add("note", f"Warning: {len(result.md5_kept)} files kept although their MD5 does "
+               "not match the setup's own list", "you chose --keep-bad-file-crc for this run")
+    if result.md5_errors:
+        tl.add("skip", f"{len(result.md5_errors)} files removed again",
+               "their MD5 did not match the setup's own list")
     if result.crc_kept:
         tl.add("note", f"Warning: {len(result.crc_kept)} files kept although their CRC-32 "
                "does not match the archive",

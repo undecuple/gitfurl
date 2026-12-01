@@ -108,11 +108,12 @@ def native(status: int, extract, target: str, prefix: str, entries=(),
                             f"Files written so far are kept in {short_place(target)}.",
                             "delete the prefix in the Library, or unpack again into a new one.",
                             WARN, folder, stock)
-    if extract.crc_errors:
-        n = len(extract.crc_errors)
+    failed = extract.crc_errors + getattr(extract, "md5_errors", [])
+    if failed:
+        n = len(failed)
         return WhatHappened(
             f"Unpacked, but {_plural(n, 'file', 'files')} may be damaged: "
-            f"{_names(extract.crc_errors)} did not match {'its' if n == 1 else 'their'} "
+            f"{_names(failed)} did not match {'its' if n == 1 else 'their'} "
             "checksums and were removed.", place,
             "check the download or disc. If you trust it, try again with 'Keep files whose "
             "CRC-32 does not match' in Advanced.", WARN, folder, stock)
@@ -127,15 +128,16 @@ def native(status: int, extract, target: str, prefix: str, entries=(),
         return WhatHappened("The unpack finished but wrote no files.", place,
                             "see Details; the archives may hold nothing for this setup.",
                             WARN, folder, stock)
-    checks = (f"{_plural(len(extract.crc_kept), 'file', 'files')} did not match "
-              "their checksums and were kept" if extract.crc_kept else "all checksums OK")
+    kept = extract.crc_kept + getattr(extract, "md5_kept", [])
+    checks = (f"{_plural(len(kept), 'file', 'files')} did not match "
+              "their checksums and were kept" if kept else "all checksums OK")
     _values, menus = recorded_entries(entries)
     shortcuts = (f"gitfurl added {_plural(menus, 'menu entry', 'menu entries')}"
                  if menus else "there are no shortcuts")
     return WhatHappened(
         f"The game files are unpacked: {_plural(extract.files, 'file', 'files')}, {checks}.",
         place, f"start the game's program from Open folder. Setup was not run, so {shortcuts}.",
-        WARN if extract.crc_kept else OK, folder, stock)
+        WARN if kept else OK, folder, stock)
 
 
 def wine(result, prefix: str, cancelled: bool = False, target: str | None = None,

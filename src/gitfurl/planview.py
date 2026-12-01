@@ -424,8 +424,11 @@ def native_cleanup_allowed(outcome, stopped: bool) -> bool:
 
 def kept_bad_crc(outcome) -> int:
     """Files a native run kept although their CRC-32 does not match (the opt-in)."""
-    kept = getattr(getattr(outcome.result, "result", None), "crc_kept", None)
-    return len(kept) if isinstance(kept, list) else 0
+    result = getattr(outcome.result, "result", None)
+    kept = getattr(result, "crc_kept", None)
+    md5 = getattr(result, "md5_kept", None)
+    return (len(kept) if isinstance(kept, list) else 0) + (len(md5) if isinstance(md5, list)
+                                                            else 0)
 
 
 def native_end_text(outcome, cleanup_line: str | None, notes) -> tuple[str, str]:

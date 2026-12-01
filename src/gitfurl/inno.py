@@ -58,6 +58,10 @@ swapped slice of the right size is caught by the file's checksum. Nothing from t
 run, loaded or passed to a program; the helper DLLs inside the header block are skipped,
 never written.
 
+The setup's own MD5 list (read_md5_list, for extract.py's --verify-md5-list): a stored [Files]
+entry whose name ends in .md5 is decoded in memory only (its chunk up to the end of that file;
+nothing is written), checked against its SHA-1 or SHA-256, and read as md5sum-style lines.
+
 Written from a clean-room format specification.
 """
 
@@ -3659,3 +3663,180 @@ def _write_all(plan: InnoExtractPlan, fd: int, root: int, cancel, on_progress
         tree.close()
         os.close(root)
     return res
+
+
+# --- the setup's own MD5 list (read in memory, for extract.py's --verify-md5-list) -----------
+
+MD5_LIST_CAP = 16 << 20  # bytes of one MD5 list file
+MD5_LISTS_MAX = 8  # list files read from one setup
+_MD5_LINE = re.compile(r"([0-9A-Fa-f]{32}) [ *](.+)")
+
+
+@dataclass(frozen=True)
+class Md5List:
+    """The MD5s a setup ships for its own files, by path relative to {app} (normalised with
+    md5_key). Paths and hashes are the setup's text: paths are compared, never shown."""
+
+    hashes: dict  # md5_key(path) -> frozenset of lower-case hex MD5s
+    lines: int  # hash lines read (one per file in the list)
+    lists: int  # list files read
+    folder_dropped: bool = False  # the one first folder every path shared was left out
+
+    def without_first_folder(self) -> Md5List | None:
+        """This list with the first folder left out of every path, when every path has one
+        and it is the same for all (a list written from the folder above the install
+        folder); else None."""
+        firsts = {k.split("/", 1)[0] for k in self.hashes}
+        if len(firsts) != 1 or any("/" not in k for k in self.hashes):
+            return None
+        out: dict[str, set[str]] = {}
+        for k, v in self.hashes.items():
+            out.setdefault(k.split("/", 1)[1], set()).update(v)
+        return Md5List({k: frozenset(v) for k, v in out.items()}, self.lines, self.lists,
+                       True)
+
+
+def md5_key(path: str) -> str:
+    """A path for comparison: forward slashes, no leading './' or '/', letter case folded."""
+    parts = [p for p in path.replace("\\", "/").split("/") if p not in ("", ".")]
+    return "/".join(parts).casefold()
+
+
+def md5_list_entries(s: Setup) -> list[int]:
+    """Indexes of the [Files] entries that are MD5 lists: stored in the setup (or its slice
+    files), not encrypted, with a name ending in .md5, at most MD5_LIST_CAP bytes. One per
+    file location."""
+    out, seen = [], set()
+    for idx, fe in enumerate(s.files):
+        name = (fe.dest or fe.source).replace("\\", "/").rsplit("/", 1)[-1]
+        if fe.kind != FILE_STORED or not name.casefold().endswith(".md5") or fe.location < 0 \
+                or fe.location in seen:
+            continue
+        loc = s.locations[fe.location]
+        if loc.encrypted or loc.size > MD5_LIST_CAP:
+            continue
+        seen.add(fe.location)
+        out.append(idx)
+    return out[:MD5_LISTS_MAX]
+
+
+def read_stored_file(installer: Path, s: Setup, index: int, cap: int | None = None) -> bytes:
+    """The bytes of one [Files] entry stored in the setup, decoded in memory: its chunk is
+    read from the start up to the end of this file (nothing is written, and no other file of
+    the chunk is kept), the call filter undone, and the result checked against the file's own
+    SHA-1 or SHA-256. `cap` (default MD5_LIST_CAP) bounds the file's size. Raises InnoError
+    with a plain reason."""
+    cap = MD5_LIST_CAP if cap is None else cap
+    fe = s.files[index]
+    if fe.kind != FILE_STORED or fe.location < 0:
+        raise InnoError("that file is not stored in the setup")
+    loc = s.locations[fe.location]
+    if loc.encrypted:
+        raise InnoError("that file is encrypted with the installer password")
+    if loc.size > cap:
+        raise InnoError(f"that file is larger than {_size(cap)}")
+    if s.compression not in COMPRESSION:
+        raise InnoError(f"the files are compressed with {METHOD_OTHER}")
+    f = _F[s.format]
+    full = loc.offset + loc.size
+    if full > DICT_CAP or loc.offset > max(loc.chunk_size, 1) * MAX_DECODE_RATIO:
+        # the decoder's dictionary is at most `full` (_lzma_dict), so this caps its memory
+        raise InnoError("that file lies further inside its data chunk than gitfurl decodes")
+    fd = -1
+    if s.slice_layout:
+        problem = _stem_problem(installer.stem)
+        if problem:
+            raise InnoError(problem)
+        numbers, _cut = _slice_numbers([loc], MAX_SLICES)
+        slices = _resolve_slices(installer.parent, installer.stem, s.slices_per_disk, numbers,
+                                 f)
+        sizes = {n: size for n, (_, size) in slices.items()}
+        problem = _span_problem(loc, sizes, f)
+        if problem:
+            raise InnoError(problem)
+        try:
+            inp = _SliceInput(_Slices(slices, f), loc.first_slice, loc.last_slice, loc.start,
+                              loc.chunk_size)
+        except _DataError as exc:
+            raise InnoError(str(exc)) from exc
+    else:
+        fd, _ = _open(installer)
+        pos = s.offset1 + loc.start
+        try:
+            if _pread(fd, 4, pos) != CHUNK_MAGIC:
+                raise InnoError("a data chunk does not start with its magic bytes; the setup "
+                                "is damaged")
+        except BaseException:
+            os.close(fd)
+            raise
+        inp = _FileInput(fd, pos + 4, loc.chunk_size)
+    try:
+        stream = _Stream(_ChunkReader(inp, s.compression, loc.compressed, full))
+        while stream.pos < loc.offset:
+            stream.pull(min(CHUNK, loc.offset - stream.pos))
+        data = bytearray()
+        while len(data) < loc.size:
+            data += stream.pull(min(CHUNK, loc.size - len(data)))
+        if loc.call_filter:
+            for at in range(0, len(data), FILTER_BLOCK):
+                part = data[at:at + FILTER_BLOCK]
+                unfilter_calls(part, at)
+                data[at:at + FILTER_BLOCK] = part
+        h = hashlib.sha1() if len(loc.digest) == 20 else hashlib.sha256()
+        h.update(data)
+        if h.digest() != loc.digest:
+            raise InnoError("that file does not match its checksum in the setup")
+        return bytes(data)
+    except _DataError as exc:
+        raise InnoError(str(exc)) from exc
+    finally:
+        inp.close()
+        if fd >= 0:
+            os.close(fd)
+
+
+def parse_md5_list(data: bytes) -> tuple[dict[str, set[str]], int]:
+    """({md5_key(path): MD5s}, lines read) from md5sum-style text: 'HASH *path' or
+    'HASH  path', one per line (UTF-8, with or without a byte-order mark, else Windows-1252;
+    UTF-16 with a byte-order mark). Other lines (comments, blank lines) are skipped."""
+    if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        text = data.decode("utf-16", "replace")
+    else:
+        try:
+            text = data.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            text = data.decode("cp1252", "replace")
+    out: dict[str, set[str]] = {}
+    lines = 0
+    for raw in text.splitlines():
+        m = _MD5_LINE.fullmatch(raw.strip("\r\n﻿").rstrip())
+        if not m:
+            continue
+        key = md5_key(m.group(2))
+        if not key:
+            continue
+        out.setdefault(key, set()).add(m.group(1).lower())
+        lines += 1
+    return out, lines
+
+
+def read_md5_list(installer: Path, s: Setup | None = None) -> Md5List | None:
+    """The setup's own MD5 list(s), merged, or None when it ships none (or none holds a hash
+    line). Reads the setup's data in memory only; nothing is written. Raises InnoError when a
+    list cannot be read (damaged data, a method gitfurl does not handle)."""
+    installer = Path(installer)
+    if s is None:
+        s = read_setup(installer)
+    hashes: dict[str, set[str]] = {}
+    lines = lists = 0
+    for idx in md5_list_entries(s):
+        got, n = parse_md5_list(read_stored_file(installer, s, idx))
+        if not n:
+            continue
+        lists += 1
+        lines += n
+        for key, values in got.items():
+            hashes.setdefault(key, set()).update(values)
+    if not lines:
+        return None
+    return Md5List({k: frozenset(v) for k, v in hashes.items()}, lines, lists)

@@ -288,7 +288,11 @@ def native_success(res) -> tuple[bool, str]:
         return False, "the unpack did not complete"
     if result.stopped:
         return False, "the unpack was stopped"
-    if result.error or result.crc_errors or result.crc_kept:
+    md5_errors, md5_kept = getattr(result, "md5_errors", []), getattr(result, "md5_kept", [])
+    if result.error or result.crc_errors or result.crc_kept or md5_errors or md5_kept:
+        if md5_errors or md5_kept:
+            return False, ("files whose MD5 does not match the setup's list were kept"
+                           if md5_kept else "not every file matched the setup's MD5 list")
         return False, ("files whose CRC-32 does not match were kept" if result.crc_kept else
                        "not every file's CRC-32 matched")
     return True, ""
