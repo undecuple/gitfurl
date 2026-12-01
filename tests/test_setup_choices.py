@@ -440,7 +440,8 @@ class NativeTests(Base):
                       "gitfurl", out)
         code, out, _ = run_cli("install", str(self.setup), "--prefix", "p1", "--dry-run",
                                "--route", "native")
-        self.assertIn("for information only: on this route the answers change nothing", out)
+        self.assertIn("on this route only the language is used: archives that Setup's own "
+                      "entries mark for another language are left out", out)
         self.assertIn("gitfurl unpacks every archive; it cannot tell", out)
 
     def test_code_strings_that_name_components_and_archives(self):

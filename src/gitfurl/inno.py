@@ -1975,6 +1975,16 @@ class PostInstall:
     filename: str
     checked: bool  # the script's default (no unchecked flag)
     silent: bool | None  # runs in a silent install (RunEntry.silent_runs)
+    cond: Conditions = Conditions()
+
+
+LANG_UNSURE = " (language condition not understood)"
+
+
+def lang_state(cond: Conditions, lang: str) -> bool | None:
+    """Is an entry for `lang` (a case-folded [Languages] name)? True without a Languages
+    condition; None when the condition is not understood."""
+    return evaluate(cond.languages, {lang}) if cond.languages else True
 
 
 @dataclass
@@ -2027,6 +2037,42 @@ class Choices:
     def shown_tasks(self, comps: set[str], lang: str) -> list[Item]:
         return [t for t in self.tasks if not t.cond.check and self._lang_ok(t.cond, lang)
                 and (not t.cond.components or bool(evaluate(t.cond.components, comps)))]
+
+    # -- the chosen language's entries --
+
+    @staticmethod
+    def for_language(items: list, lang: str) -> list:
+        """The entries Setup shows in `lang`: those whose Languages condition is not false
+        (one not understood is kept), components and tasks once per name (a setup may define
+        the same name once per language; the first one shown wins)."""
+        out, seen = [], set()
+        for i in items:
+            if lang_state(i.cond, lang) is False:
+                continue
+            key = getattr(i, "key", None)
+            if key is not None:
+                if key in seen:
+                    continue
+                seen.add(key)
+            out.append(i)
+        return out
+
+    def hidden_count(self, lang: str) -> int:
+        """Components, tasks and postinstall entries that are only for other languages."""
+        if len(self.languages) < 2:
+            return 0
+        return sum(1 for i in (*self.components, *self.tasks, *self.postinstall)
+                   if lang_state(i.cond, lang) is False)
+
+    def hidden_line(self, lang: str) -> str:
+        """'Showing Setup's entries for English; 7 entries for other languages are hidden.',
+        or '' when none is hidden."""
+        n = self.hidden_count(lang)
+        if not n:
+            return ""
+        return (f"Showing Setup's entries for {_clean(self.language_name(lang), 40)}; "
+                f"{_n(n, 'entry', 'entries')} for other languages "
+                f"{'is' if n == 1 else 'are'} hidden.")
 
     # -- defaults and answers --
 
@@ -2113,10 +2159,12 @@ class Choices:
             t = self.type_of(c.setup_type)
             parts.append(f"type {_clean(t.name if t else c.setup_type, 40)}")
         if self.components:
-            on = [_clean(i.name, 40) for i in self.components if i.key in c.components]
+            on = [_clean(i.name, 40) for i in self.for_language(self.components, c.language)
+                  if i.key in c.components]
             parts.append("components " + (", ".join(on) or "none"))
         if self.tasks:
-            on = [_clean(i.name, 40) for i in self.tasks if i.key in c.tasks]
+            on = [_clean(i.name, 40) for i in self.for_language(self.tasks, c.language)
+                  if i.key in c.tasks]
             off = [_clean(i.name, 40) for i in self.shown_tasks(c.components, c.language)
                    if i.key not in c.tasks]
             parts.append("tasks " + (", ".join(on) or "none")
@@ -2135,6 +2183,9 @@ class Choices:
                 f"{_clean(x.display or x.name, 40)} ({_clean(x.name, 40)})"
                 + (f" [{mark}]" if x.name.casefold() == c.language else "")
                 for x in self.languages))
+            hidden = self.hidden_line(c.language)
+            if hidden:
+                out.append(f"  {hidden}")
         if self.types:
             out.append("  setup type: " + "; ".join(
                 f"{_clean(t.description or t.name, 60)} ({_clean(t.name, 40)}"
@@ -2146,25 +2197,30 @@ class Choices:
             out.append("  components" + ("" if free else
                                          " (set by the setup type; a custom type lets you "
                                          "pick them)") + ":")
-            for i in self.components:
-                out.append(_item_line(i, i.key in c.components))
+            for i in self.for_language(self.components, c.language):
+                out.append(_item_line(i, i.key in c.components)
+                           + (LANG_UNSURE if lang_state(i.cond, c.language) is None else ""))
         if self.tasks:
             out.append("  tasks:")
             shown = {t.key for t in self.shown_tasks(c.components, c.language)}
             group = ""
-            for i in self.tasks:
+            for i in self.for_language(self.tasks, c.language):
                 if i.group and i.group != group:
                     out.append(f"    {_clean(i.group, 80)}")
                     group = i.group
                 line = _item_line(i, i.key in c.tasks)
-                if i.key not in shown and not i.cond.check:
+                if lang_state(i.cond, c.language) is None:
+                    line += LANG_UNSURE
+                elif i.key not in shown and not i.cond.check:
                     line += " (not offered with these components)"
                 out.append(line)
-        if self.postinstall:
+        post = self.for_language(self.postinstall, c.language)
+        if post:
             out.append("  after the install, Setup offers to run (postinstall):")
-            for p in self.postinstall:
+            for p in post:
                 out.append(f"    [{'x' if p.checked else ' '}] {_clean(p.description, 80)} "
-                           f"({_clean(p.filename, 80)})")
+                           f"({_clean(p.filename, 80)})"
+                           + (LANG_UNSURE if lang_state(p.cond, c.language) is None else ""))
         if self.default_dir:
             out.append(f"  install folder: {_clean(self.default_dir, 120)} (DefaultDirName)")
         out.extend(f"  not seen: {u}" for u in self.unseen)
@@ -2192,7 +2248,9 @@ class Choices:
             put("/TYPE", [t.name])
         if self.components:
             if self.components_free(c.setup_type):
-                put("/COMPONENTS", [i.name for i in self.components if i.key in c.components])
+                put("/COMPONENTS", [i.name for i in self.for_language(self.components,
+                                                                      c.language)
+                                    if i.key in c.components])
             else:
                 notes.append("the components are not passed: the setup type picks them")
         shown = self.shown_tasks(c.components, c.language)
@@ -2335,7 +2393,7 @@ def choices(s: Setup) -> Choices:
     if any("checkedonce" in t.flags for t in tasks):
         unseen.append("checkedonce tasks are checked, as for a first install")
     post = [PostInstall(r.description or r.filename, r.filename, "unchecked" not in r.flags,
-                        r.silent_runs())
+                        r.silent_runs(), r.cond)
             for r in s.run if "post-install" in r.flags]
     unseen.append(UNSEEN_CODE)
     ch = Choices(list(s.languages), types, comps, tasks, post, s.default_dir, unseen)
@@ -2629,8 +2687,16 @@ def summarise(s: Setup, folder: Path | None = None) -> list[str]:
         lines.append(f"  {_n(conditional, 'file entry depends', 'file entries depend')} on "
                      "components, tasks, languages or a [Code] check")
     runs = silent_run(s)
-    if runs:
-        lines.append("[Run] entries a silent install would run (in order):")
+    other = 0
+    if len(s.languages) > 1:  # the script's first language; Setup's choices show the chosen one
+        first = s.languages[0].name.casefold()
+        other = sum(1 for r, _rs, _red in runs if lang_state(r.cond, first) is False)
+        runs = [x for x in runs if lang_state(x[0].cond, first) is not False]
+    if runs or other:
+        lines.append("[Run] entries a silent install would run (in order)"
+                     + (f", for {_clean(s.languages[0].display or s.languages[0].name, 40)} "
+                        f"(the script's first language; {_n(other, 'entry', 'entries')} for "
+                        "other languages hidden)" if other else "") + ":")
         shown = 0
         for r, runs_silent, redist in runs:
             if runs_silent is False:
@@ -2646,6 +2712,8 @@ def summarise(s: Setup, folder: Path | None = None) -> list[str]:
                 how.append("opened by the shell" + (f" ({_clean(r.verb, 20)})" if r.verb else ""))
             if r.cond.conditional:
                 how.append("conditional")
+            if other and lang_state(r.cond, first) is None:
+                how.append("language condition not understood")
             if runs_silent is None:
                 how.append("post-install and unchecked: probably not run (unverified)")
             line = f"  - {what} ({', '.join(how)})"

@@ -38,7 +38,7 @@ import os
 import re
 import shlex
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 
@@ -320,6 +320,32 @@ def setup_unpacked(installer: Path, det: Detection, links=None):
 
 # --- the native plan ------------------------------------------------------------------------
 
+def native_language(choice: RouteChoice, picked) -> RouteChoice:
+    """The native route's choice with the archives that the setup's own entries tie to other
+    languages than the chosen one left out (setup_choices.language_cut), and the plan's
+    language line. `picked` is a setup_choices.Picked (None: unchanged). The installer itself
+    is never left out, and when every archive would be, none is. Reads nothing; an archive left
+    out is never opened or written (extract.ExtractPlan.leaving_out)."""
+    xplan = choice.extract
+    if choice.route != ROUTE_NATIVE or xplan is None or picked is None or xplan.selection:
+        return choice
+    from gitfurl.setup_choices import language_cut
+
+    own = Path(xplan.installer).name
+    candidates = [ap.path.name for ap in xplan.archives if ap.path.name != own]
+    cut = language_cut(picked, candidates)
+    if cut is None:
+        return choice
+    # like with like: the installer itself (in xplan.archives only when it is a FreeArc
+    # archive) is never a candidate, and nothing is left out when every candidate would be
+    if cut.left_out and len(cut.left_out) == len(candidates):
+        cut.keep_all("every archive is marked for another language than "
+                     f"{cut.language}, so gitfurl leaves out none of them")
+    files = {ap.path.name: len(ap.files) for ap in xplan.archives}
+    why = {name.casefold(): cut.why(name) for name in cut.left_out}
+    return replace(choice, extract=xplan.leaving_out(why, cut.text(files), tuple(cut.kept)))
+
+
 @dataclass
 class NativeInstallPlan:
     installer: Path
@@ -356,8 +382,12 @@ class NativeInstallPlan:
             from gitfurl.setup_choices import native_notes
 
             lines.extend(self.choices.lines())
+            if self.extract.selection:
+                lines.append(f"  {self.extract.selection}")
+                lines.extend(f"  note: {n}" for n in self.extract.selection_notes)
             lines.extend(f"  note: {n}" for n in native_notes(
-                self.choices, [ap.path.name for ap in self.extract.archives]))
+                self.choices, [ap.path.name for ap in self.extract.archives],
+                bool(self.extract.left_out)))
         if self.extract.keep_bad_file_crc:
             from gitfurl.extract import KEEP_BAD_CRC_WARNING
 
@@ -589,6 +619,10 @@ def run_native(plan: NativeInstallPlan, cancel=None, on_line=None, detailed_log:
             if plan.choices is not None:
                 log.write(f"{plan.choices.record()} ({clean(plan.choices.how, 120)}; "
                           f"{'applied' if plan.choices.applied else 'not used'})\n")
+            if xplan.selection:
+                log.write(f"language: {xplan.selection}\n")
+            for gone in xplan.left_out:
+                log.write(f"left out, not opened or written: archive {gone.text()}\n")
             for warning in xplan.warnings:
                 log.write(f"warning: {warning}\n")
             from gitfurl.runner import _setup_name_lines
@@ -710,6 +744,13 @@ def _tl_unpack_start(tl, xplan, stem: Path, log_path: Path):
            ("the folder you chose: " if xplan.dest_chosen else "")
            + f"a new folder in the prefix ({shown(str(xplan.dest), 200)}); it must not exist "
            "yet, and no file is overwritten")
+    if xplan.left_out:
+        tl.add("skip", shown(xplan.selection, 280),
+               "not opened and not written: " + "; ".join(shown(g.text(), 120)
+                                                         for g in xplan.left_out))
+    elif xplan.selection:
+        tl.add("note", shown(xplan.selection, 280),
+               "; ".join(xplan.selection_notes) or "every archive is unpacked")
     tl.add("start", "Started the unpack with gitfurl's own reader",
            f"{n} archive{'s' if n != 1 else ''}, {xplan.file_count} files, "
            f"{size_text(xplan.total_size)} to write; no Windows program runs")

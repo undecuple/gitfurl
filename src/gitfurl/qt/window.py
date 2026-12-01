@@ -1156,7 +1156,7 @@ class BookletWindow(QMainWindow):
             self.choices_drawn = state.version
             clear(self.choice_rows)
             self.choice_controls = {}
-            applied = state.applied
+            applied = state.live  # the language row is live on the native route
             for r in state.rows():
                 pad = 18 * r.indent
                 if r.kind in ("heading", "text"):

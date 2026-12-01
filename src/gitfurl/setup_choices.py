@@ -15,18 +15,34 @@ programs to start. gitfurl skips that wizard (on the native route Setup never ru
   files     extract-inno: the same for the [Files] entries Inno Setup stores itself.
   wizard    Wine/Proton route without --unattended: Setup shows its own wizard and asks
             itself; gitfurl shows the questions for information only.
-  native    native route without --apply-setup-entries: the answers would change nothing
-            (gitfurl unpacks every FreeArc archive; Setup's own entries are not applied), so
-            the questions are shown for information only.
+  native    native route without --apply-setup-entries: only the language is used (below);
+            the setup type, components and tasks change nothing (Setup's own entries are not
+            applied), so they are shown for information only.
+
+The language on the native route (both native modes; language_cut): a FreeArc archive beside
+the installer is left out when the setup's own entries tie it to other languages only: every
+external [Files] entry whose source is exactly {src}\\<archive name>, and every [Run] entry
+that names the archive (exact name, letter case ignored) in its file name or parameters,
+cannot run in the chosen language but can in another: its Languages condition is false
+(Choice.decide), or its Components condition (without "not") is false even with every
+component the wizard offers in that language (components carry Languages conditions too).
+It is kept when any such entry can run in the chosen language, or whatever the language;
+when a Languages condition is not understood; when the setup's [Code] also names it, or its [Code] could not be read for names; when
+an external [Files] entry with a wildcard also matches it; and when every archive would be
+left out. Nothing is guessed from file or folder names or from what is inside the archives.
+The language is the user's answer (--language, the window's card), else the script's first
+language (the first entry of its [Languages]); the system locale is not read.
 
 Not seen, and said so: custom wizard pages and questions built by the setup's [Code]; which
-files of a FreeArc archive belong to which component (the script's [Code] picks the archives,
-so gitfurl unpacks every archive); [Run] postinstall entries are listed but never run by
-gitfurl on the native route. Nothing here runs or writes anything; asking reads the terminal.
+files of a FreeArc archive belong to which component or language (the script's [Code] picks
+the archives, so gitfurl unpacks every archive the language does not leave out); [Run]
+postinstall entries are listed but never run by gitfurl on the native route. Nothing here
+runs or writes anything; asking reads the terminal.
 """
 
 from __future__ import annotations
 
+import fnmatch
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -49,14 +65,17 @@ MODE_TEXT = {
     MODE_SWITCHES: ("the answers are passed to Setup with Inno's own switches. Uncheck optional "
                     "tasks to skip them; custom script steps may ignore these choices"),
     MODE_ENTRIES: ("the answers decide which of the setup's registry entries and shortcuts "
-                   "that name components, tasks or languages are added"),
+                   "that name components, tasks or languages are added, and the language "
+                   "leaves out archives that Setup's own entries mark for another language"),
     MODE_FILES: ("the answers decide which of Inno Setup's own files that name components, "
                  "tasks or languages are extracted"),
     MODE_WIZARD: ("for information only: Setup shows its own wizard and asks these itself "
                   "(choose tasks here to use a silent install)"),
-    MODE_NATIVE: ("for information only: on this route the answers change nothing (gitfurl "
-                  "unpacks every archive and does not apply Setup's own entries). Setup's "
-                  "script, including any redistributable or hosts-file steps, does not run"),
+    MODE_NATIVE: ("on this route only the language is used: archives that Setup's own "
+                  "entries mark for another language are left out. The setup type, components "
+                  "and tasks change nothing (gitfurl does not apply Setup's own entries). "
+                  "Setup's script, including any redistributable or hosts-file steps, does "
+                  "not run"),
 }
 
 
@@ -89,6 +108,17 @@ class Picked:
     def switches(self) -> list[str]:
         return self.choices.switches(self.choice)[0] if self.mode == MODE_SWITCHES else []
 
+    def language(self) -> str:
+        """The chosen language as Setup's wizard shows it."""
+        return clean(self.choices.language_name(self.choice.language), 40)
+
+    def language_source(self) -> str:
+        if self.choice.language != self.choices.defaults().language or self.how in (
+                "asked", "given on the command line", "chosen in the window"):
+            return "your answer"
+        return ("the script's first language; choose another in Setup's choices or with "
+                "--language")
+
     def entry_choice(self):
         """The Choice for setup_entries / plan_inno_extract, or None when not applied."""
         return self.choice if self.mode in (MODE_ENTRIES, MODE_FILES) else None
@@ -99,7 +129,11 @@ class Picked:
 
         out = [f"{HEADING} ({self.how}): {MODE_TEXT[self.mode]}"]
         out.append(f"  {self.record()}" if self.applied else
+                   f"  shown, only the language is used: {self.record()[len('choices: '):]}"
+                   if self.mode == MODE_NATIVE else
                    f"  the script's defaults: {self.record()[len('choices: '):]}")
+        if self.mode in (MODE_NATIVE, MODE_ENTRIES) and len(self.choices.languages) > 1:
+            out.append(f"  language used: {self.language()} ({self.language_source()})")
         if self.mode == MODE_SWITCHES:
             args, notes = self.choices.switches(self.choice)
             out.append("  switches: " + (" ".join(args) if args else "none needed"))
@@ -110,7 +144,10 @@ class Picked:
                    if sec in SECTIONS[self.mode]]
             out.append("  entries that name components, tasks or languages: "
                        + (", ".join(eff) if eff else "none, so the answers change nothing"))
-        for p in self.choices.postinstall:
+        hidden = self.choices.hidden_line(self.choice.language)
+        if hidden:
+            out.append(f"  {hidden}")
+        for p in self.choices.for_language(self.choices.postinstall, self.choice.language):
             what = (POSTINSTALL_NATIVE if self.mode in (MODE_ENTRIES, MODE_FILES, MODE_NATIVE)
                     else ("runs in a silent install" if p.silent else
                           "does not run in a silent install") if self.mode == MODE_SWITCHES
@@ -305,7 +342,12 @@ def pick(installer: Path, mode: str, *, answers: dict | None = None, yes: bool =
                      "or language, so the answers change nothing here")
     if answers:
         choice, how = ch.answer(**answers), "given on the command line"
-        if mode not in APPLIED:
+        if mode == MODE_NATIVE:
+            choice = native_choice(ch, choice.language)
+            if set(answers) - {"language"}:
+                notes.append("only the language is used on this route; the other answers "
+                             "given are not")
+        elif mode not in APPLIED:
             notes.append("the answers given are not used on this route")
     elif mode not in APPLIED:
         choice, how = ch.defaults(), "shown"
@@ -322,15 +364,170 @@ def pick(installer: Path, mode: str, *, answers: dict | None = None, yes: bool =
     return Picked(ch, choice, mode, how, setup, notes)
 
 
-def native_notes(picked: Picked, archives: list[str]) -> list[str]:
+def native_choice(ch, language: str | None = None):
+    """The Choice the native route shows: the script's defaults, with `language` (a
+    case-folded [Languages] name; None or "" for the script's first) when the setup offers
+    it."""
+    base = ch.defaults()
+    keys = [x.name.casefold() for x in ch.languages]
+    if not language or language == base.language or language not in keys:
+        return base
+    return ch.resolve(language, base.setup_type)
+
+
+def native_notes(picked: Picked, archives: list[str], left_out: bool = False) -> list[str]:
     """The honest notes for the native route's FreeArc archives: their contents are chosen by
     the script's [Code], so they cannot be filtered by component."""
     ch = picked.choices
     if not ch.components or not archives:
         return []
     tie = _ties(ch, archives, picked.setup.code.strings if picked.setup is not None else [])
+    note = FREEARC_NOTE.replace("every archive", "every archive the language does not leave "
+                                "out") if left_out else FREEARC_NOTE
     return [(f"the components look tied to the archives ({tie}); " if tie else
-             "the script's [Code] picks the archives; ") + FREEARC_NOTE]
+             "the script's [Code] picks the archives; ") + note]
+
+
+# --- the language on the native route --------------------------------------------------------
+
+CODE_DECIDES = ("gitfurl can't tell which files belong to which language (the choice is made "
+                "in Setup's own code), so it unpacks all of them")
+_NAME_SPLIT = re.compile(r"[\s\"'\\/=,;]+")
+
+
+def _words(text: str) -> set[str]:
+    """The case-folded names in an entry's field: split at spaces, quotes, slashes and the
+    separators of a command line, so {src}\\data.bin gives "data.bin"."""
+    return {t.casefold() for t in _NAME_SPLIT.split(text or "") if t}
+
+
+def and_list(names: list[str]) -> str:
+    """'A', 'A and B', 'A, B and C'."""
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+@dataclass
+class LanguageCut:
+    """What the chosen language changes on the native route (language_cut)."""
+
+    language: str  # the chosen language as Setup shows it
+    offered: list[str]  # every language of the setup, as Setup shows them
+    left_out: dict[str, str] = field(default_factory=dict)  # archive name -> its languages
+    kept: list[str] = field(default_factory=list)  # tied archives kept, with the reason
+    marked: bool = False  # an entry ties some archive to a language
+
+    def keep_all(self, why: str) -> None:
+        self.kept.append(why)
+        self.left_out = {}
+
+    def why(self, name: str) -> str:
+        return f"marked for {self.left_out[name]} by the installer"
+
+    def text(self, files: dict[str, int] | None = None) -> str:
+        """The plan's line. `files`: each archive's number of files (by its name)."""
+        files = files or {}
+        if self.left_out:
+            names = list(self.left_out)
+            count = sum(files.get(n, 0) for n in names)
+            many = "file" if count == 1 else "files"
+            if len(names) == 1:
+                return (f"Language: {self.language}. Leaving out {count} {many} (archive "
+                        f"{clean(names[0], 80)}) marked for {self.left_out[names[0]]} by the "
+                        "installer.")
+            return (f"Language: {self.language}. Leaving out {count} {many} ({len(names)} "
+                    "archives: " + ", ".join(f"{clean(n, 80)} for {v}"
+                                             for n, v in self.left_out.items())
+                    + ") marked for other languages by the installer.")
+        if not self.marked:
+            return f"This installer offers {and_list(self.offered)}. {CODE_DECIDES}."
+        return (f"Language: {self.language}. No archive is left out (see the notes), so "
+                "gitfurl unpacks all of them." if self.kept else
+                f"Language: {self.language}. No archive is marked only for other languages "
+                "by the installer, so gitfurl unpacks all of them.")
+
+
+def language_cut(picked: Picked, archives: list[str]) -> LanguageCut | None:
+    """Which of `archives` (file names beside the installer, the installer itself not among
+    them) the setup's own entries tie to other languages than the chosen one; None when the
+    setup offers one language or its data was not read. Reads nothing more than the setup
+    data already read; never looks inside an archive."""
+    from gitfurl.inno import FILE_EXTERNAL, Conditions, evaluate
+
+    ch, setup = picked.choices, picked.setup
+    if setup is None or len(ch.languages) < 2:
+        return None
+    cut = LanguageCut(picked.language(),
+                      [clean(x.display or x.name, 40) for x in ch.languages])
+    code = setup.code
+    code_words = set().union(*(_words(s) for s in code.strings)) if code.strings else set()
+    external = []  # (source below {src}, case-folded, its conditions)
+    for fe in setup.files:
+        low = fe.source.casefold()
+        if fe.kind == FILE_EXTERNAL and low.startswith(("{src}\\", "{src}/")):
+            external.append((low[6:], fe.cond))
+    keys = [x.name.casefold() for x in ch.languages]
+    chosen = picked.choice.language
+
+    def comps_for(lang: str) -> set[str]:
+        # every component the wizard can offer in `lang` (a component whose Languages
+        # condition is not understood counts as offered): more than any answer can select
+        return {c.key for c in ch.components
+                if not c.cond.languages or evaluate(c.cond.languages, {lang}) is not False}
+
+    offered = {k: comps_for(k) for k in keys}
+
+    def possible(cond, lang: str) -> bool | None:
+        """Can the entry run in `lang`? None: its Languages condition is not understood.
+        Only language decides: the chosen components and tasks are never looked at (they
+        change nothing on the native route), so Choice.decide gets the Languages condition
+        alone."""
+        if cond.languages:
+            got = (picked.choice.decide(Conditions(languages=cond.languages))[0]
+                   if lang == chosen else evaluate(cond.languages, {lang}))
+            if not got:
+                return got
+        # Components: only an expression without "not" (more components can only make it
+        # true), evaluated with every component the language offers; false means no answer
+        # in that language selects it. Not understood counts as "can run".
+        expr = cond.components
+        if expr and not re.search(r"(?i)\bnot\b", expr) \
+                and evaluate(expr, offered[lang]) is False:
+            return False
+        return True
+
+    for name in archives:
+        key = name.casefold()
+        conds = [c for src, c in external if src == key]
+        conds += [r.cond for r in setup.run if key in _words(r.filename) | _words(r.parameters)]
+        if not conds:
+            continue  # no entry names it: not tied
+        table = [{k: possible(c, k) for k in keys} for c in conds]
+        if not any(len(set(row.values())) > 1 or None in row.values() for row in table):
+            continue  # every entry runs (or not) whatever the language
+        cut.marked = True
+        shown = clean(name, 80)
+        if any(row.get(chosen) is None for row in table):
+            cut.kept.append(f"{shown} is kept: an entry that names it has a Languages condition "
+                            "gitfurl does not understand")
+            continue
+        if any(row.get(chosen) for row in table):
+            continue
+        if key in code_words:
+            cut.kept.append(f"{shown} is kept: the script's [Code] also names it, and gitfurl "
+                            "can't see what that code does with it")
+            continue
+        if code.present and not code.walked:
+            cut.kept.append(f"{shown} is kept: the script's [Code] could not be read for the "
+                            "names it uses")
+            continue
+        if any(any(ch_ in src for ch_ in "*?") and fnmatch.fnmatchcase(key, src)
+               for src, _c in external):
+            cut.kept.append(f"{shown} is kept: a [Files] entry with a wildcard also matches it")
+            continue
+        langs = [clean(x.display or x.name, 40) for x, k in zip(ch.languages, keys)
+                 if any(row[k] for row in table)]
+        cut.left_out[name] = and_list(langs) if langs else "another language"
+    return cut
 
 
 def _base(name: str) -> str:
@@ -384,14 +581,20 @@ def window_rows(ch, choice=None) -> list[Row]:
         rows.append(Row("radio", "language", "Language", c.language,
                         [(x.name.casefold(), clean(x.display or x.name, 40))
                          for x in ch.languages]))
+        hidden = ch.hidden_line(c.language)
+        if hidden:
+            rows.append(Row("text", "hidden", hidden))
     if ch.types:
         rows.append(Row("radio", "type", "Setup type", c.setup_type,
                         [(t.name.casefold(), clean(t.description or t.name, 60))
                          for t in ch.types]))
+    from gitfurl.inno import LANG_UNSURE, lang_state
+
     for what, items, on, shown in (
-            ("c", ch.components, c.components,
+            ("c", ch.for_language(ch.components, c.language), c.components,
              {i.key for i in ch.shown_components(c.language)}),
-            ("t", ch.tasks, c.tasks, {i.key for i in ch.shown_tasks(c.components, c.language)})):
+            ("t", ch.for_language(ch.tasks, c.language), c.tasks,
+             {i.key for i in ch.shown_tasks(c.components, c.language)})):
         if not items:
             continue
         free = what == "t" or ch.components_free(c.setup_type)
@@ -416,10 +619,13 @@ def window_rows(ch, choice=None) -> list[Row]:
                                 i.level, ok))
                 continue
             rows.append(Row("check", f"{what}:{i.key}", _label(i)
-                            + (" (fixed)" if i.fixed else ""), i.key in on, [], i.level, ok))
-    for p in ch.postinstall:
+                            + (" (fixed)" if i.fixed else "")
+                            + (LANG_UNSURE if lang_state(i.cond, c.language) is None else ""),
+                            i.key in on, [], i.level, ok))
+    for p in ch.for_language(ch.postinstall, c.language):
         rows.append(Row("text", "p", f"After the install, Setup offers: "
-                        f"{clean(p.description, 80)}"))
+                        f"{clean(p.description, 80)}"
+                        + (LANG_UNSURE if lang_state(p.cond, c.language) is None else "")))
     rows.extend(Row("text", "u", f"Not seen: {u}") for u in ch.unseen)
     return rows
 

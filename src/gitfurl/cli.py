@@ -778,7 +778,8 @@ def _choice_options(command) -> None:
         "Without them a terminal is asked each question; --yes or no terminal takes the "
         "script's defaults. Names not given keep the default; !name deselects")
     g.add_argument("--language", metavar="NAME", help="the setup's language (its [Languages] "
-                   "name)")
+                   "name); on the native route it also leaves out archives the setup's own "
+                   "entries mark for other languages")
     g.add_argument("--type", dest="setup_type", metavar="NAME", help="the setup type")
     g.add_argument("--components", metavar="A,!B", help="components to select or deselect")
     g.add_argument("--tasks", metavar="X,!Y", help="tasks to check or uncheck")
@@ -1413,7 +1414,7 @@ def _native_unused(args) -> list[str]:
 def _native_install(args, installer, det, choice, links=None, picked=None) -> int:
     """The native route: Setup is not run; gitfurl unpacks the archives itself after one
     approval of the whole plan (scan, prefix creation, unpack, listings, cleanup)."""
-    from gitfurl.route import NativeInstallPlan, native_stops
+    from gitfurl.route import NativeInstallPlan, native_language, native_stops
 
     dry = args.dry_run
     if not dry and running_as_root():
@@ -1423,6 +1424,8 @@ def _native_install(args, installer, det, choice, links=None, picked=None) -> in
         print("error: a real run needs an explicit --prefix NAME (see 'gitfurl prefix list').",
               file=sys.stderr)
         return 1
+    # the chosen language leaves out archives the setup's own entries mark for others
+    choice = native_language(choice, picked)
     xplan = choice.extract
     prefix_name = xplan.prefix_name
     try:

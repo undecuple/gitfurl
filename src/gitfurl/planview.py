@@ -366,8 +366,10 @@ def native_plan_for(installer, choice, *, create_ok: bool, memory_on: bool, wine
     command line builds them. Reads files and free space only; starts nothing.
     setup_entries: the setup's registry entries and shortcuts switch is on. choices: the
     Setup's choices card (a setup_choices.Picked)."""
-    from gitfurl.route import NativeInstallPlan, native_stops
+    from gitfurl.route import NativeInstallPlan, native_language, native_stops
 
+    # the chosen language leaves out archives the setup's own entries mark for others
+    choice = native_language(choice, choices)
     xplan = choice.extract
     missing = not xplan.prefix.is_dir()
     create = missing and create_ok
@@ -1180,6 +1182,8 @@ class ChoicesState:
         self.loaded = None  # (Setup, Choices) or None
         self.values: dict = {}
         self.version = 0
+        # the native plan's language line (ExtractPlan.selection), shown under the card's note
+        self.language_text = ""
 
     def follow(self, installer: str, mode: str) -> bool:
         """Follow the chosen installer and the route's mode; True when the rows changed."""
@@ -1212,6 +1216,14 @@ class ChoicesState:
         return self.mode in sc.APPLIED
 
     @property
+    def live(self) -> bool:
+        """The card's answers are used: every row (applied), or on the native route the
+        language row only (the other rows come disabled, see rows())."""
+        from gitfurl import setup_choices as sc
+
+        return self.applied or self.mode == sc.MODE_NATIVE
+
+    @property
     def silent_ok(self) -> bool:
         """"Choose tasks here (silent)" can be pressed."""
         from gitfurl import setup_choices as sc
@@ -1229,7 +1241,10 @@ class ChoicesState:
         from gitfurl import setup_choices as sc
 
         text = sc.MODE_TEXT[self.mode]
-        return text[:1].upper() + text[1:] + "." if self.loaded else NO_QUESTIONS
+        if not self.loaded:
+            return NO_QUESTIONS
+        return text[:1].upper() + text[1:] + "." + (
+            f" {self.language_text}" if self.language_text else "")
 
     def choice(self):
         """The answered gitfurl.inno.Choice, or None when there is nothing to answer."""
@@ -1249,6 +1264,9 @@ class ChoicesState:
         setup, ch = self.loaded
         if self.applied:
             return sc.Picked(ch, self.choice(), self.mode, "chosen in the window", setup)
+        if self.mode == sc.MODE_NATIVE:
+            choice = sc.native_choice(ch, self.values.get("language"))
+            return sc.Picked(ch, choice, self.mode, "shown; the language is used", setup)
         return sc.Picked(ch, ch.defaults(), self.mode, "shown", setup)
 
     def rows(self):
@@ -1258,6 +1276,11 @@ class ChoicesState:
         if self.loaded is None:
             return []
         ch = self.loaded[1]
+        if self.mode == sc.MODE_NATIVE:
+            rows = sc.window_rows(ch, sc.native_choice(ch, self.values.get("language")))
+            for r in rows:
+                r.enabled = r.enabled and r.key == "language"
+            return rows
         return sc.window_rows(ch, self.choice() if self.applied else ch.defaults())
 
 

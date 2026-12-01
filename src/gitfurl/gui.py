@@ -2111,12 +2111,14 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             native = native_choice() if prefix_error is None else None
             choices_panel.update(installer_var.get().strip(), window_mode(
                 native is not None, entries_var.get(), unattended_var.get()))
+            choices_panel.show_language("")
             if native is not None:
                 plan, stops, mem_lines = native_plan_for(
                     validate_installer(installer_var.get().strip()), native,
                     create_ok=create_var.get(), memory_on=memory_var.get(),
                     wine=wine_path["value"], setup_entries=entries_var.get(),
                     choices=choices_panel.picked())
+                choices_panel.show_language(plan.extract.selection)
         except Exception as exc:  # noqa: BLE001 - shown in the checklist; nothing runs
             native, preview_error = None, f"The plan could not be made: {exc}"
         if preview_error is not None:

@@ -61,6 +61,13 @@ class ChoicesPanel(ChoicesState):
         self.wizard.configure(state="normal" if self.wizard_ok else "disabled")
         self.note.configure(text=self.note_text())
 
+    def show_language(self, text: str) -> None:
+        """The native plan's language line (ExtractPlan.selection; "" for none) under the
+        note."""
+        if text != self.language_text:
+            self.language_text = text
+            self.note.configure(text=self.note_text())
+
     # -- widgets --
 
     def _changed(self) -> None:
@@ -88,7 +95,7 @@ class ChoicesPanel(ChoicesState):
         self.controls = {}
         if self.loaded is None:
             return
-        applied = self.applied
+        applied = self.live  # the language row is live on the native route
         for r in self.rows():
             pad = 18 * r.indent
             if r.kind in ("heading", "text"):
