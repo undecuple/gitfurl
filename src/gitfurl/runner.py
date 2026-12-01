@@ -778,8 +778,12 @@ def run_with_prefix(plan: InstallPlan, wine: str, create_if_missing: bool,
     (prefixes.run_in_group); the result is then a cancelled run that never started, with a
     note in control.notes, and the prefix folder is kept with its incomplete marker.
     """
+    from gitfurl.gamesfolder import blocked
     from gitfurl.prefixes import create_prefix
 
+    stop = blocked(env)
+    if stop:  # the chosen games folder cannot be used: never run on another disk
+        raise RuntimeError(f"{stop} Nothing was run")
     if plan.portable:  # refuse before a prefix is created for a run that cannot happen
         from gitfurl.portable import check_portable_supported, find_bwrap
 

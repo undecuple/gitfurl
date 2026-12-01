@@ -325,6 +325,11 @@ def create_prefix(name: str, wine: str, env: dict[str, str] | None = None, run=N
     """
     import subprocess
 
+    from gitfurl.gamesfolder import blocked
+
+    stop = blocked(env)
+    if stop:  # never make the prefix on another disk than the one chosen
+        raise RuntimeError(f"{stop} Nothing was created")
     plan = plan_create(name, wine, env, extra_env)
     path: Path = plan["path"]
     if path.exists():

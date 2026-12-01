@@ -166,7 +166,7 @@ def location_problem(p: Path, env=None, uid: int | None = None) -> str | None:
     uid = os.getuid() if uid is None else uid
     home = _home(env)
     default = Path(os.path.normpath(default_prefixes_root(env)))
-    if p == default:
+    if same_folder(p, default):
         return None  # the default folder: choosing it means "no setting"
     if p == Path("/"):
         return "this is the top of the file system (/)"
@@ -207,6 +207,19 @@ def location_problem(p: Path, env=None, uid: int | None = None) -> str | None:
             return (f"it is inside a hidden folder of your home ({home / first}); only your "
                     f"data folder ({data}) is allowed among those")
     return None
+
+
+def same_folder(a, b) -> bool:
+    """Whether two paths name the same folder, links resolved on both sides (an XDG data
+    folder that is a link, a saved path that reaches the default through one)."""
+    if os.path.normpath(a) == os.path.normpath(b):
+        return True
+    try:
+        if os.path.exists(a) and os.path.exists(b):
+            return os.path.samefile(a, b)
+    except OSError:
+        pass
+    return os.path.realpath(a) == os.path.realpath(b)
 
 
 def default_root(env=None) -> Path:
@@ -291,7 +304,7 @@ def check(path, env=None, *, mountinfo: Path | None = None, statvfs=os.statvfs,
             problems.append(f"{candidate} cannot be used: {why}")
             return Check(p, False, tuple(problems), tuple(notes))
     default = Path(os.path.normpath(default_prefixes_root(env)))
-    is_default = p == default or given == default
+    is_default = same_folder(p, default) or same_folder(given, default)
     if is_default and not os.path.lexists(p):
         return Check(default, True, notes=("this is the default folder; gitfurl makes it when "
                                            "it first needs it",), is_default=True)
@@ -456,12 +469,30 @@ def save(path, env=None, **check_kw) -> tuple[Check | None, str | None]:
     return c, installprefs.save_games_folder(str(c.path), target)
 
 
+def blocked(env=None) -> str | None:
+    """Why a run that creates or changes something must stop now, or None: the folder saved
+    in Settings cannot be used (its drive is not connected, it is gone or read-only). gitfurl
+    never puts a game on another disk than the one chosen; --games-folder for one run, or
+    saving "Use the default", is the way out. Read-only views use current() and show it."""
+    where = current(env)
+    if not where.problem:
+        return None
+    return (f"The games folder you chose, {where.saved}, cannot be used now: {where.problem}. "
+            "Connect the drive, or choose 'Use the default' in Settings, or pass "
+            "--games-folder for this run.")
+
+
 def protected_roots(env=None) -> list[Path]:
-    """The folders a cleanup must never delete or contain: the games folder in use and the
-    default one (it may still hold prefixes)."""
+    """The folders a cleanup must never delete or contain: the games folder in use, the
+    default one (it may still hold prefixes) and the saved one even when it cannot be used now
+    (as stored, and resolved)."""
     from gitfurl.prefixes import default_prefixes_root
 
-    return list(dict.fromkeys((current(env).root, default_prefixes_root(env))))
+    roots = [current(env).root, default_prefixes_root(env)]
+    chosen = saved(env)
+    if chosen is not None:
+        roots += [chosen, Path(os.path.realpath(chosen))]
+    return list(dict.fromkeys(roots))
 
 
 # ---- words for plans, the Library and the doctor --------------------------------------------
@@ -492,7 +523,7 @@ def old_prefixes(env=None) -> list[str]:
 
     where = current(env)
     default = default_prefixes_root(env)
-    if not where.chosen or where.root == default or not default.is_dir():
+    if not where.chosen or same_folder(where.root, default) or not default.is_dir():
         return []
     try:
         return sorted(e.name for e in os.scandir(default) if e.is_dir(follow_symlinks=False))

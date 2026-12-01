@@ -2666,6 +2666,8 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         if running_as_root():
             messagebox.showerror("Not as root", f"{ROOT_MESSAGE} Nothing was deleted.")
             return
+        if games_blocked("Nothing was deleted."):
+            return
         try:
             plan = plan_delete_prefix(name)
         except DeleteRefused as exc:
@@ -2761,11 +2763,20 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         refresh_plan()
         refresh_footer()
 
+    def games_blocked(nothing: str) -> bool:
+        """Show why the chosen games folder stops this action; True when it does."""
+        stop = gamesfolder.blocked()
+        if stop:
+            messagebox.showerror("Games folder", f"{stop}\n\n{nothing}")
+        return bool(stop)
+
     def create_clicked():
         if busy["on"]:
             return
         if running_as_root():
             messagebox.showerror("Not as root", f"{ROOT_MESSAGE} Nothing was changed.")
+            return
+        if games_blocked("Nothing was changed."):
             return
         name = selected_prefix()
         try:
@@ -2816,6 +2827,8 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             return
         if running_as_root():
             messagebox.showerror("Not as root", f"{ROOT_MESSAGE} Nothing was run.")
+            return
+        if games_blocked("Nothing was run."):
             return
         route_cache.clear()  # Run decides from the files as they are now, not from the preview
         try:

@@ -481,6 +481,131 @@ class CliTests(Base):
         self.assertIn(f"games folder: {text}", format_report(report))
 
 
+class UnusableFolderTests(Base):
+    """A saved folder that cannot be used now: runs stop, read-only views explain."""
+
+    def setUp(self):
+        super().setUp()
+        gamesfolder.save(self.games, self.env)
+        self.games.rmdir()  # the drive is not connected
+        self.default = default_prefixes_root(self.env)
+
+    def run_cli(self, *argv):
+        return CliTests.run_cli(self, *argv)
+
+    def test_the_message(self):
+        self.assertEqual(
+            gamesfolder.blocked(),
+            f"The games folder you chose, {self.games}, cannot be used now: {self.games} does "
+            "not exist (is its drive connected?). Connect the drive, or choose 'Use the "
+            "default' in Settings, or pass --games-folder for this run.")
+
+    def test_cli_runs_stop_even_with_yes_and_create_nothing(self):
+        installer = self.base / "setup.exe"
+        installer.write_bytes(b"MZ" + b"\0" * 64)
+        for argv in (("install", str(installer), "--prefix", "p", "--yes", "--create-prefix",
+                      "--route", "wine", "--no-memory-limit"),
+                     ("install", str(installer), "--prefix", "p", "--yes", "--create-prefix"),
+                     ("extract", str(installer), "--prefix", "p", "--yes"),
+                     ("extract-inno", str(installer), "--prefix", "p", "--yes"),
+                     ("prefix", "create", "p", "--yes"),
+                     ("prefix", "delete", "p", "--yes")):
+            with self.subTest(argv=argv[:2]):
+                code, _out, err = self.run_cli(*argv)
+                self.assertEqual(code, 1)
+                self.assertIn("The games folder you chose", err)
+                self.assertIn("Nothing was run.", err)
+        self.assertFalse(self.default.exists())
+        self.assertFalse(self.games.exists())
+
+    def test_library_level_backstops(self):
+        from gitfurl.prefixes import create_prefix
+        from gitfurl.runner import build_plan, run_with_prefix
+
+        ran = []
+        with self.assertRaises(RuntimeError) as cm:
+            create_prefix("p", "wine", run=lambda *a, **k: ran.append(a))
+        self.assertIn("cannot be used now", str(cm.exception))
+        installer = self.base / "setup.exe"
+        installer.write_bytes(b"MZ" + b"\0" * 64)
+        plan = build_plan(installer, "p")
+        with self.assertRaises(RuntimeError):
+            run_with_prefix(plan, "wine", True, run=lambda *a, **k: ran.append(a))
+        self.assertEqual(ran, [])
+        self.assertFalse(self.default.exists())
+
+    def test_read_only_views_still_work_and_say_why(self):
+        installer = self.base / "setup.exe"
+        installer.write_bytes(b"MZ" + b"\0" * 64)
+        code, out, err = self.run_cli("install", str(installer), "--dry-run", "--route", "wine",
+                                      "--no-memory-limit")
+        self.assertEqual(code, 0, err)
+        self.assertIn("cannot be used now", out)
+        code, out, _ = self.run_cli("prefix", "list")
+        self.assertEqual(code, 0)
+        self.assertIn("cannot be used now", out)
+        code, out, _ = self.run_cli("settings", "games-folder")
+        self.assertEqual(code, 0)
+        self.assertIn("cannot be used now", out)
+
+    def test_games_folder_option_is_the_way_out(self):
+        other = self.base / "drive" / "other"
+        prefix = other / "game"
+        (prefix / "drive_c").mkdir(parents=True)
+        (prefix / "system.reg").write_text("WINE REGISTRY Version 2\n")
+        code, _out, err = self.run_cli("--games-folder", str(other), "prefix", "delete", "game",
+                                       "--yes")
+        self.assertEqual(code, 0, err)
+        self.assertFalse(prefix.exists())
+        self.assertTrue(other.is_dir())
+        self.assertIsNotNone(gamesfolder.blocked())  # still blocked without the option
+
+    def test_saving_the_default_is_the_way_out(self):
+        gamesfolder.save(None, self.env)
+        self.assertIsNone(gamesfolder.blocked())
+
+    def test_cleanup_refuses_a_folder_that_holds_the_unusable_folder(self):
+        roots = gamesfolder.protected_roots(self.env)
+        self.assertIn(self.games, roots)
+        installer = self.base / "drive" / "setup.exe"
+        installer.write_bytes(b"MZ")
+        with self.assertRaises(ValueError) as cm:
+            plan_cleanup(installer, "folder", roots)
+        self.assertIn(str(self.games), str(cm.exception))
+
+    def test_saved_folder_is_protected_resolved_too(self):
+        real = self.base / "real"
+        real.mkdir()
+        (self.base / "alias").symlink_to(real)
+        installprefs.save_games_folder(str(self.base / "alias" / "g"),
+                                       installprefs.path_for(self.env))
+        roots = gamesfolder.protected_roots(self.env)
+        self.assertIn(self.base / "alias" / "g", roots)
+        self.assertIn(real / "g", roots)
+
+
+class SymlinkedDataTests(Base):
+    def test_default_through_a_linked_data_folder_is_the_default(self):
+        real = self.base / "realdata"
+        (real / "gitfurl" / "prefixes" / "old").mkdir(parents=True)
+        link = self.home / "linkdata"
+        link.symlink_to(real)
+        self.env["XDG_DATA_HOME"] = str(link)
+        os.environ["XDG_DATA_HOME"] = str(link)
+        for path in (real / "gitfurl" / "prefixes", link / "gitfurl" / "prefixes"):
+            with self.subTest(path=str(path)):
+                c = self.check(path)
+                self.assertTrue(c.ok, c.problems)
+                self.assertTrue(c.is_default)
+        _c, problem = gamesfolder.save(real / "gitfurl" / "prefixes", self.env)
+        self.assertIsNone(problem)
+        self.assertIsNone(gamesfolder.saved(self.env))  # saved as "no setting"
+        self.assertEqual(gamesfolder.current(self.env).source, "default")
+        gamesfolder.use_for_this_run(real / "gitfurl" / "prefixes")
+        self.assertEqual(gamesfolder.old_prefixes(self.env), [])  # not a second folder
+        self.assertIsNone(gamesfolder.old_note(self.env))
+
+
 class WindowTests(unittest.TestCase):
     def test_settings_row_checks_then_saves_only_on_save(self):
         from tests.test_gui_polish import run_window
@@ -533,6 +658,42 @@ class WindowTests(unittest.TestCase):
         self.assertIn("default folder", r["default_text"])
         self.assertTrue(r["still"].endswith("/drive-games"))  # not before Save
         self.assertIsNone(r["cleared"])
+
+    def test_run_and_create_stop_when_the_chosen_folder_cannot_be_used(self):
+        from tests.test_gui_polish import run_window
+
+        r = run_window('''
+            import os
+            from pathlib import Path
+            from unittest.mock import patch
+            from gitfurl import gamesfolder
+
+            home = Path(os.environ["HOME"])
+            games = home / "usb-games"
+            games.mkdir()
+            gamesfolder.save(games)
+            games.rmdir()  # the drive is not connected
+            ui["refresh_list"]()
+            result["note"] = ui["games_note_var"].get()
+            ui["installer_var"].set(os.environ["TEST_INSTALLER"])
+            ui["prefix_var"].set("newgame")
+            shown = []
+            with patch("tkinter.messagebox.showerror", lambda t, m, **k: shown.append(m)):
+                ui["create_btn"]._activate()
+                ui["run_clicked"]()
+            result["shown"] = shown
+            result["default"] = sorted(os.listdir(home / "d" / "gitfurl" / "prefixes"))
+            result["games"] = games.exists()
+            finish(root)
+        ''', start="details")
+        self.assertEqual(len(r["shown"]), 2, r["shown"])
+        for message, nothing in zip(r["shown"], ("Nothing was changed.", "Nothing was run.")):
+            self.assertIn("The games folder you chose", message)
+            self.assertIn("cannot be used now", message)
+            self.assertTrue(message.endswith(nothing), message)
+        self.assertEqual(r["default"], ["alpha", "beta"])  # nothing created
+        self.assertFalse(r["games"])
+        self.assertIn("cannot be used now", r["note"])
 
 
 if __name__ == "__main__":

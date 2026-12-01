@@ -313,9 +313,25 @@ def _games_folder_command(args) -> int:
     return 0
 
 
+def _changes_something(args) -> bool:
+    """Whether this command would create, run or delete something (not a dry run)."""
+    if getattr(args, "dry_run", False):
+        return False
+    if args.command in ("install", "extract", "extract-inno"):
+        return True
+    return args.command == "prefix" and args.prefix_command in ("create", "delete")
+
+
 def _main(args) -> int:
     if args.command == "settings":
         return _games_folder_command(args)
+    if _changes_something(args):
+        from gitfurl.gamesfolder import blocked
+
+        stop = blocked()
+        if stop:
+            print(f"error: {stop} Nothing was run.", file=sys.stderr)
+            return 1
     if args.command == "doctor":
         print(format_report(run_doctor()))
         return 0
