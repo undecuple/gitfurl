@@ -40,6 +40,20 @@ NETWORK_FS = {"nfs", "nfs4", "cifs", "smb3", "smbfs", "fuse.sshfs", "sshfs", "9p
               "fuse.rclone", "ceph", "glusterfs", "fuse.glusterfs", "fuse.davfs2", "davfs",
               "afs", "fuse.s3fs"}
 MEMORY_FS = {"tmpfs", "ramfs"}
+# File systems whose files live on another computer, in plain words for the plan's note about
+# an installer on such a mount (remote_mount()). Read from the mount table only.
+REMOTE_FS = {
+    "nfs": "NFS", "nfs4": "NFS", "cifs": "an SMB share", "smb3": "an SMB share",
+    "smbfs": "an SMB share", "9p": "a 9p share", "ceph": "Ceph", "glusterfs": "GlusterFS",
+    "afs": "AFS", "davfs": "WebDAV", "sshfs": "sshfs", "fuse.sshfs": "sshfs",
+    "fuse.rclone": "rclone", "fuse.s3fs": "s3fs", "fuse.davfs2": "WebDAV",
+    "fuse.curlftpfs": "FTP (curlftpfs)", "fuse.smbnetfs": "an SMB share",
+    "fuse.glusterfs": "GlusterFS", "fuse.ceph-fuse": "Ceph", "fuse.ceph": "Ceph",
+    "fuse.gvfsd-fuse": "a GVfs mount",
+}
+# GVfs (/run/user/UID/gvfs) also serves local things: a phone, a camera, an archive, a disc.
+GVFS_LOCAL = ("mtp:", "gphoto2:", "afc:", "archive:", "cdda:", "burn:", "trash:", "recent:",
+              "computer:", "admin:")
 SYSTEM_DIRS = ("/usr", "/etc", "/nix", "/boot", "/proc", "/sys", "/dev", "/run", "/bin",
                "/sbin", "/lib", "/lib64", "/root", "/var/lib", "/var/log", "/gnu")
 # General-purpose folders in your home: the folder itself is refused (a folder inside is fine).
@@ -269,6 +283,23 @@ def mount_for(path: Path, mountinfo: Path | None = None) -> tuple[str, str, str]
             if best is None or len(point) >= len(best[0]):
                 best = (point, tail[0], _unescape(tail[1]))
     return best
+
+
+def remote_mount(path, mountinfo: Path | None = None) -> str | None:
+    """The kind of network or remote FUSE mount that holds `path` (resolved first), in plain
+    words ("sshfs", "an SMB share", "NFS", "a GVfs mount"), or None for a local one or when the
+    mount table cannot be read. The deepest mount wins (mount_for()). No program is run."""
+    real = os.path.realpath(path)
+    mount = mount_for(Path(real), mountinfo)
+    if mount is None:
+        return None
+    point, fstype, _source = mount
+    kind = REMOTE_FS.get(fstype)
+    if kind and fstype == "fuse.gvfsd-fuse":
+        first = real[len(point.rstrip("/")) + 1:].split("/", 1)[0]
+        if first.startswith(GVFS_LOCAL):
+            return None
+    return kind
 
 
 def removable(source: str, sysfs: Path | None = None) -> bool:

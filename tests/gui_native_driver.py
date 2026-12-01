@@ -130,6 +130,20 @@ def scenario(root, ui, name):
         assert "add the registry entries" in messages[-1], messages[-1][-1500:]
         settle(root)
         assert not ui["busy"]["on"] and not started.is_set()
+    elif name == "network":
+        # The installer's folder is on sshfs (a faked mount table): both approvals say so.
+        answers["Unpack this installer?"] = False
+        ui["run_clicked"]()
+        assert dialogs[-1] == "Unpack this installer?", dialogs
+        assert NETWORK_NOTE in messages[-1], messages[-1][-1500:]
+        ui["setup_var"].set(True)
+        ui["refresh_plan"]()
+        settle(root)
+        answers["Run this installer?"] = False
+        ui["run_clicked"]()
+        assert dialogs[-1] == "Run this installer?", dialogs
+        assert NETWORK_NOTE in messages[-1], messages[-1][-1500:]
+        assert not started.is_set()
     elif name == "destination":
         check_destination(root, ui, plan_text, texts)
     elif name == "choices_reset":
@@ -410,8 +424,20 @@ def check_choices_reset(root, ui):
     assert not ui["setup_var"].get()
 
 
+NETWORK_NOTE = "This installer is on a network mount (sshfs). Reading it may be slow"
+
+
 def main() -> int:
     name, installer = sys.argv[1], sys.argv[2]
+    if name == "network":
+        from gitfurl import gamesfolder
+
+        table = Path(installer).parent.parent / "mountinfo"
+        point = os.path.realpath(Path(installer).parent).replace(" ", "\\040")
+        table.write_text("22 1 0:21 / / rw,relatime shared:1 - btrfs /dev/nvme0n1p2 rw\n"
+                         f"40 22 0:40 / {point} rw,relatime shared:9 - fuse.sshfs "
+                         "otherpc:/srv/games rw\n")
+        gamesfolder.MOUNTINFO = table
     if name == "stop":
         real = route.perform_native
         route.perform_native = lambda *a, **kw: real(*a, run=waiting_run, **kw)

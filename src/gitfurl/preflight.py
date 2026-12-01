@@ -29,6 +29,7 @@ class Preflight:
     mem_bytes: int | None  # measured: MemAvailable
     cpu_threads: int  # measured
     unpacked: object = None  # extract.Unpacked: read from the archives' own indexes, or None
+    network: str | None = None  # network_note(): the installer is on a network mount, or None
 
     def lines(self) -> list[str]:
         def gb(n):
@@ -71,6 +72,8 @@ class Preflight:
         if self.mem_bytes is not None and self.mem_bytes < LOW_MEMORY_BYTES:
             out.append("advisory, estimate: under 2 GB of memory is available; heavy decompression "
                        "may be slow or fail. You can still go ahead.")
+        if self.network:
+            out.append(self.network)
         return out
 
     def describe(self) -> str:
@@ -124,10 +127,29 @@ def memory_available(meminfo: str = "/proc/meminfo") -> int | None:
     return None
 
 
+def network_note(installer: Path, mountinfo: Path | None = None) -> str | None:
+    """One plan line when the installer, or the folder it is in, is on a network or remote
+    FUSE mount (sshfs, an SMB share, NFS, GVfs, ...), else None. Information only: it never
+    blocks a run. Read from the local mount table; nothing is run and nothing connects."""
+    from gitfurl.gamesfolder import remote_mount
+
+    installer = Path(installer)
+    kind = remote_mount(installer, mountinfo)
+    if kind:
+        return (f"This installer is on a network mount ({kind}). Reading it may be slow, and "
+                "the run stops if the connection drops; copying it to this PC first is faster.")
+    kind = remote_mount(installer.absolute().parent, mountinfo)
+    if kind:
+        return (f"This installer's folder is on a network mount ({kind}). Reading the files "
+                "beside it may be slow, and the run stops if the connection drops; copying the "
+                "folder to this PC first is faster.")
+    return None
+
+
 def measure(installer: Path, prefix: Path, meminfo: str = "/proc/meminfo",
-            unpacked=None) -> Preflight:
+            unpacked=None, mountinfo: Path | None = None) -> Preflight:
     """`unpacked`: route.setup_unpacked(installer, det), for a Setup run (the native route
-    checks its own space and stops on it)."""
+    checks its own space and stops on it). `mountinfo`: the mount table, for tests."""
     where = nearest_existing(prefix)
     try:
         free = shutil.disk_usage(where).free
@@ -135,4 +157,4 @@ def measure(installer: Path, prefix: Path, meminfo: str = "/proc/meminfo",
         free = None
     size, complete = folder_size(installer.parent)
     return Preflight(free, where, size, complete, memory_available(meminfo), os.cpu_count() or 0,
-                     unpacked)
+                     unpacked, network_note(installer, mountinfo))
