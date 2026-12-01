@@ -4,7 +4,7 @@ Xvfb).
 `xvfb-run -a python tests/gui_disc_driver.py IMAGE MOUNTPOINT OTHER`: IMAGE is a synthetic
 UDF image, MOUNTPOINT a folder holding setup.exe that the faked udisksctl "mounts", OTHER an
 ordinary installer. Declining the approval attaches nothing; approving it attaches the disc
-and puts its Setup into the installer field; choosing OTHER detaches the disc; choosing the
+and puts its Setup into the installer field; Run with cleanup on is refused and deletes nothing; choosing OTHER detaches the disc; choosing the
 disc again and closing the window detaches it too, as does a window that ends without
 on_close. Only the outside is patched: the approval dialog, the message boxes, the file
 dialog and udisksctl/findmnt (tests/test_media.FakeUdisks).
@@ -19,6 +19,7 @@ from gui_stop_driver import button
 from test_media import FakeUdisks
 
 from gitfurl import gui
+from gitfurl.cleanup import DISC_REFUSAL as REFUSAL
 
 answers: list[bool] = []
 asked: list[str] = []
@@ -48,6 +49,15 @@ def main() -> int:
             browse._click(None)
             assert fake.mounted, fake.calls
             assert ui["installer_var"].get() == str(mountpoint / "setup.exe")
+            # Cleanup never touches a disc: Run refuses before anything runs or is asked.
+            ui["cleanup_var"].set("installer")
+            calls, n_asked = list(fake.calls), len(asked)
+            ui["run_clicked"]()
+            assert errors == ["Cleanup not allowed: " + REFUSAL + ". Nothing was run."], errors
+            assert fake.calls == calls and fake.mounted and len(asked) == n_asked
+            assert (mountpoint / "setup.exe").exists()
+            errors.clear()
+            ui["cleanup_var"].set("none")
             chosen["path"] = other
             browse._click(None)
             assert not (fake.mounted or fake.looped), fake.calls

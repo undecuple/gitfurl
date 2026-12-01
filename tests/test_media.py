@@ -12,7 +12,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
-from gitfurl import cli, media
+from gitfurl import cleanup, cli, media
 
 SECTOR = media.SECTOR
 HERE = Path(__file__).resolve().parent
@@ -57,7 +57,8 @@ class Probe(unittest.TestCase):
     def test_describe_names_attach_mount_and_detach(self):
         text = "\n".join(media.probe(image(self.dir / "a.iso", [b"NSR02"])).describe())
         self.assertIn("read-only", text)
-        for step in ("attach:", "mount:", "detach:", "unmounts", "removes the loop device"):
+        for step in ("attach:", "mount:", "detach:", "unmounts", "removes the loop device",
+                     "cleanup: off"):
             self.assertIn(step, text)
         self.assertIn("UDF", text)
 
@@ -257,6 +258,34 @@ class Cli(unittest.TestCase):
                 run_cli("install", str(self.iso), "--prefix", "p", "--yes")
         self.assertFalse(fake.mounted or fake.looped)
 
+    def test_cleanup_on_a_disc_is_refused_before_attaching(self):
+        for mode in ("installer", "folder"):
+            with FakeUdisks(self.iso, self.mnt) as fake, \
+                    mock.patch.object(cli, "_command", return_value=0) as command:
+                code, _, err = run_cli("install", str(self.iso), "--prefix", "p",
+                                       "--cleanup", mode, "--yes")
+            self.assertEqual(code, 1)
+            self.assertIn("Cleanup is off for a Setup on a disc: the disc is read-only and is "
+                          "detached afterwards. Nothing was attached or run.", err)
+            self.assertEqual(fake.calls, [])
+            command.assert_not_called()
+            self.assertTrue(self.iso.exists())
+
+    def test_cleanup_of_a_setup_on_a_read_only_mount_is_refused(self):
+        """The Setup itself on a read-only mount (a disc mounted some other way)."""
+        setup = self.mnt / "setup.exe"
+        for extra in (["--dry-run"], ["--yes"]):
+            with mock.patch.object(cli, "on_read_only_mount", lambda path: True), \
+                    mock.patch.object(cli, "_real_install") as real, \
+                    mock.patch.object(cleanup.Path, "unlink") as unlink:
+                code, _, err = run_cli("install", str(setup), "--prefix", "p",
+                                       "--cleanup", "installer", *extra)
+            self.assertEqual(code, 1)
+            self.assertIn(cleanup.DISC_REFUSAL + ". Nothing was run.", err)
+            real.assert_not_called()
+            unlink.assert_not_called()
+            self.assertTrue(setup.exists())
+
     def test_games_folder_stop_comes_before_attaching(self):
         self.blocked.return_value = "The games folder you chose cannot be used now."
         with FakeUdisks(self.iso, self.mnt) as fake, \
@@ -301,6 +330,26 @@ class Cli(unittest.TestCase):
         self.assertEqual(code, 0)
         command.assert_called_once()
         udisks.assert_not_called()
+
+
+class CleanupOnDisc(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.setup = self.dir / "setup.exe"
+        self.setup.write_bytes(b"MZ")
+
+    def test_plan_refuses_on_a_read_only_mount(self):
+        with mock.patch.object(cleanup.os, "statvfs",
+                               lambda p: mock.Mock(f_flag=os.ST_RDONLY)):
+            for mode in ("installer", "folder"):
+                with self.assertRaisesRegex(ValueError, "^Cleanup is off for a Setup on a disc"):
+                    cleanup.plan_cleanup(self.setup, mode)
+            self.assertEqual(cleanup.plan_cleanup(self.setup, "none").files, [])
+
+    def test_plan_is_unchanged_on_a_writable_folder(self):
+        self.assertFalse(cleanup.on_read_only_mount(self.setup))
+        self.assertEqual(cleanup.plan_cleanup(self.setup, "installer").files,
+                         [self.setup.resolve()])
 
 
 class Window(unittest.TestCase):

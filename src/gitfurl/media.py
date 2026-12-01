@@ -44,6 +44,7 @@ class DiscImage:
             "disc's root is used",
             "  detach: gitfurl unmounts it and removes the loop device it made when it is "
             "done with the disc, also after an error. Nothing is written to the image.",
+            "  cleanup: off; the disc is read-only and is detached afterwards",
         ]
 
 

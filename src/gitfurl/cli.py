@@ -13,7 +13,7 @@ from gitfurl import summary
 from gitfurl.media import AttachedDisc, DiscError
 from gitfurl.media import probe as probe_disc
 from gitfurl.activity import CliProgress, wine_progress_text
-from gitfurl.cleanup import MODES, perform_cleanup, plan_cleanup
+from gitfurl.cleanup import DISC_REFUSAL, MODES, on_read_only_mount, perform_cleanup, plan_cleanup
 from gitfurl.detect import describe as describe_detection
 from gitfurl.detect import detect
 from gitfurl.doctor import format_report, run_doctor
@@ -378,6 +378,9 @@ def _on_disc(args, image) -> int:
     if running_as_root():
         print(f"error: {ROOT_MESSAGE}", file=sys.stderr)
         return 1
+    if getattr(args, "cleanup", "none") != "none":
+        print(f"error: {DISC_REFUSAL}. Nothing was attached or run.", file=sys.stderr)
+        return 1
     if not args.yes:
         refused = _confirm("Type 'yes' to attach the disc read-only: ", "Nothing was attached.")
         if refused is not None:
@@ -396,6 +399,11 @@ def _on_disc(args, image) -> int:
 
 
 def _command(args) -> int:
+    if getattr(args, "cleanup", "none") != "none" and \
+            on_read_only_mount(Path(args.installer).expanduser()):
+        # A Setup on a disc (attached here or mounted some other way): also in a dry run.
+        print(f"error: {DISC_REFUSAL}. Nothing was run.", file=sys.stderr)
+        return 1
     if args.command == "doctor":
         print(format_report(run_doctor()))
         return 0

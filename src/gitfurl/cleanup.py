@@ -17,6 +17,18 @@ USER_DIRS = ("Downloads", "Desktop", "Documents", "Music", "Pictures", "Videos",
              "Templates", "Games", "Projects")
 SYSTEM_DIRS = ("/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc", "/nix", "/var", "/opt",
                "/boot", "/proc", "/sys", "/dev", "/run")
+# Without the final full stop: callers add their own ending ("... Nothing was run.").
+DISC_REFUSAL = ("Cleanup is off for a Setup on a disc: the disc is read-only and is detached "
+                "afterwards")
+
+
+def on_read_only_mount(path: Path) -> bool:
+    """Whether path lies on a read-only file system (a disc gitfurl attached, or any other
+    read-only mount). Unknown counts as not read-only; the delete then reports problems."""
+    try:
+        return bool(os.statvfs(path).f_flag & os.ST_RDONLY)
+    except OSError:
+        return False
 
 
 @dataclass
@@ -61,6 +73,8 @@ def plan_cleanup(installer: Path, mode: str, protect: list[Path] | None = None) 
     plan = CleanupPlan(mode)
     if mode == "none":
         return plan
+    if on_read_only_mount(installer):
+        raise ValueError(DISC_REFUSAL)  # before anything is listed; nothing is deleted
     installer = installer.resolve()
     for sysdir in SYSTEM_DIRS:
         if installer == Path(sysdir) or Path(sysdir) in installer.parents:

@@ -20,7 +20,7 @@ from gitfurl import approval
 from gitfurl import media
 from gitfurl import summary as whatmod
 from gitfurl import scan as scanmod
-from gitfurl.cleanup import MODES, perform_cleanup, plan_cleanup
+from gitfurl.cleanup import DISC_REFUSAL, MODES, on_read_only_mount, perform_cleanup, plan_cleanup
 from gitfurl.detect import describe as describe_detection
 from gitfurl.detect import detect
 from gitfurl.doctor import dependency_previews, run_doctor
@@ -1091,6 +1091,20 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                 messagebox.showwarning("Disc not detached", text, parent=root)
             else:  # the window is gone
                 print(f"gitfurl: disc not detached: {text}", file=sys.stderr)
+
+    def disc_cleanup_refused() -> bool:
+        """Cleanup never touches a disc: refuse it (with a message) before anything runs when
+        the installer is the Setup on the disc gitfurl attached, or on another read-only
+        mount."""
+        if cleanup_var.get() == "none":
+            return False
+        attached, path = disc["attached"], installer_var.get().strip()
+        on_disc = attached is not None and path == str(attached.setup)
+        if not (on_disc or (path and on_read_only_mount(Path(path).expanduser()))):
+            return False
+        messagebox.showerror("Cleanup not allowed", f"{DISC_REFUSAL}. Nothing was run.",
+                             parent=root)
+        return True
 
     def disc_note() -> str:
         """For the run approval: the installer is the Setup on an attached disc image."""
@@ -2485,6 +2499,8 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             return
         if games_blocked("Nothing was run."):
             return
+        if disc_cleanup_refused():
+            return
         route_cache.clear()  # Run decides from the files as they are now, not from the preview
         try:
             native = native_choice()
@@ -3064,6 +3080,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                     "plan_checklist_rows": lambda: {k: (bool(f.winfo_manager()), m.cget("text"))
                                                     for k, (f, _mk, m) in check_rows.items()},
                     "run_clicked": run_clicked,
+                    "cleanup_var": cleanup_var,
                     "stop_clicked": stop_clicked,
                     "status_var": status_var,
                     "head_var": head_var,
