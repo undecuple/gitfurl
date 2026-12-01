@@ -137,15 +137,24 @@ def unattended_for(installer, prefix: str, enabled: bool, now=None, choices=None
     """The UnattendedPlan for the window, or None when off. Reads the installer's headers
     only. Raises ValueError when the installer is not Inno Setup. `choices` (a
     setup_choices.Picked) adds Inno's switches for the answers in the Setup's choices card."""
-    if not enabled:
-        return None
-    from gitfurl.unattended import plan_unattended
+    return setup_plans_for(installer, prefix, enabled, now, choices)[0]
 
-    plan = plan_unattended(prefix, detect(installer), now)
-    if choices is not None and choices.switches():
-        plan = replace(plan, choice_args=tuple(choices.switches()),
-                       choices_line=choices.record())
-    return plan
+
+def setup_plans_for(installer, prefix: str, unattended: bool, now=None, choices=None,
+                    dest: str = ""):
+    """(UnattendedPlan or None, WizardFolder or None, `choices` with the chosen folder) for a
+    Setup run from the window: the unattended switch, the Install folder row's text `dest`
+    (empty or C:\\Games\\<prefix>: the route's default) and the Setup's choices card, as
+    unattended.setup_folder_plans builds them for the command line. Reads the installer's
+    headers only. Raises ValueError."""
+    from gitfurl.unattended import dest_from_window, folder_of, setup_folder_plans
+
+    plans = setup_folder_plans(prefix, detect(installer), unattended=unattended,
+                               dest=dest_from_window(dest, prefix), now=now, choices=choices)
+    target, chosen = folder_of(*plans)
+    if choices is not None and chosen:
+        choices = replace(choices, folder=target)
+    return (*plans, choices)
 
 
 def memory_limit_problem(enabled: bool, avail=None, meminfo: str = "/proc/meminfo") -> str | None:
@@ -186,10 +195,13 @@ def describe_plan(installer: str, prefix: str, runtime: str = "wine",
                   proton_path: str | None = None, portable: bool = False,
                   scan: bool = False, memory_limit: bool = False, unattended: bool = False,
                   now=None, wine_addons: bool = False,
-                  link_names: bool = False, choices=None) -> tuple[str, str | None]:
+                  link_names: bool = False, choices=None,
+                  dest: str = "") -> tuple[str, str | None]:
     """Return (preview text, error). No side effects: the scan is described, never run; the
     memory limit lines read files only; with link_names the staging folder and its links are
-    described, never made. `choices`: the Setup's choices card (a setup_choices.Picked)."""
+    described, never made. `choices`: the Setup's choices card (a setup_choices.Picked).
+    `dest`: the Install folder row (passed to Setup with /DIR=; see setup_plans_for); a
+    chosen folder that exists already is the error."""
     if not installer.strip():
         return "", "Choose an installer file."
     if not prefix.strip():
@@ -197,11 +209,13 @@ def describe_plan(installer: str, prefix: str, runtime: str = "wine",
     try:
         scan_plan = scanmod.build_scan_plan(validate_installer(installer.strip()),
                                             scanmod.find_clamscan()) if scan else None
+        unattended_plan, wizard, choices = setup_plans_for(
+            validate_installer(installer.strip()), prefix.strip(), unattended, now, choices,
+            dest)
         plan = build_plan(validate_installer(installer.strip()), prefix.strip(),
                           runtime=runtime, proton_path=proton_path, portable=portable,
                           scan=scan_plan, memory_limit=memory_limit,
-                          unattended=unattended_for(validate_installer(installer.strip()),
-                                                    prefix.strip(), unattended, now, choices),
+                          unattended=unattended_plan, wizard_folder=wizard,
                           wine_addons=wine_addons)
         portable_lines = []
         if portable:
@@ -220,6 +234,9 @@ def describe_plan(installer: str, prefix: str, runtime: str = "wine",
             plan = staged_plan(plan, staging)
     except ValueError as exc:
         return "", str(exc)
+    folder_stop = setup_folder_stop(plan)
+    if folder_stop:
+        return "", folder_stop
     text = (
         f"command:     {plan.preview()}\n"
         f"prefix:      {plan.prefix}\n"
@@ -237,6 +254,8 @@ def describe_plan(installer: str, prefix: str, runtime: str = "wine",
         text += "\n".join(link_lines) + "\n"
     if plan.unattended is not None:
         text += "\n".join(plan.unattended.describe(plan.prefix)) + "\n"
+    if plan.wizard_folder is not None:
+        text += "\n".join(plan.wizard_folder.describe(plan.prefix)) + "\n"
     if choices is not None:
         text += "\n".join(choices.lines()) + "\n"
     if scan_plan is not None:
@@ -244,6 +263,16 @@ def describe_plan(installer: str, prefix: str, runtime: str = "wine",
     text += "\n".join(describe_memory(memory_limit, memory_availability() if memory_limit
                                       else None)[0])
     return text.rstrip(), None
+
+
+def setup_folder_stop(plan) -> str | None:
+    """Why the chosen install folder cannot be passed to Setup now (it exists already), in the
+    window's words, or None. Reads lstat and folder listings only."""
+    from gitfurl.unattended import folder_of, setup_folder_problem
+
+    target, chosen = folder_of(plan.unattended, plan.wizard_folder)
+    problem = setup_folder_problem(plan.prefix, target, chosen) if target else None
+    return f"{problem[0].upper()}{problem[1:]}." if problem else None
 
 
 WINE_ADDONS_TITLE = "Let Wine offer Mono and Gecko when it creates a prefix"
@@ -291,12 +320,13 @@ SETUP_ENTRIES_NOTE = ("Off by default. After a complete unpack, gitfurl also wri
                       "can do so exactly, without running Wine. The plan lists each one and "
                       "each skipped entry. On the Wine/Proton route Setup writes its own.")
 
-DEST_TITLE = "Destination (native route)"
-DEST_NOTE = "A new folder on the prefix's drive C: (default C:\\Games\\<prefix>)."
+DEST_TITLE = "Install folder"
+DEST_NOTE = "A new folder on drive C: for either route; default C:\\Games\\<prefix>, must not exist yet."
 DEST_NO_BROWSE = ("Browse is off: the prefix does not exist yet (it is created first). Type "
                   "the Windows path instead (default C:\\Games\\<prefix>); it is checked again "
                   "once the prefix exists.")
-DEST_WINE = ("Not used on the Wine/Proton route: Setup runs and picks its own folder.")
+DEST_WINE = ("Setup route, Inno Setup only: passed to Setup (its wizard shows it as the "
+             "default); left at C:\\Games\\<prefix>, the wizard keeps its own.")
 
 
 def destination_browse_state(prefix_path: Path) -> tuple[bool, str]:
@@ -349,7 +379,7 @@ def pick_destination(prefix_path: Path, current: str, prefix_name: str, ask):
     if not ok:
         return None, why
     drive_c = Path(prefix_path) / "drive_c"
-    picked = ask(title="Choose the folder to unpack into (inside the prefix's drive C:)",
+    picked = ask(title="Choose the folder to install into (inside the prefix's drive C:)",
                  initialdir=str(drive_c), mustexist=True)
     if not picked:
         return None, None
@@ -510,6 +540,8 @@ def native_plan_for(installer, choice, *, create_ok: bool, memory_on: bool, wine
                          wine=wine if create else None, scope_problem=scope_problem,
                          memory_check=memory_on, meminfo=meminfo)
     scan_lines = scanmod.describe_scan_plan(scan_plan, db_info) if scan_plan is not None else []
+    if choices is not None and xplan.dest_chosen:
+        choices = replace(choices, folder=xplan.target)
     entries = None
     if setup_entries:
         from gitfurl.setup_entries import plan_setup_entries
@@ -1638,13 +1670,13 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     dest_row = row(c, DEST_TITLE, DEST_NOTE, dest_widget, stacked=True)
 
     def refresh_dest(native: bool, prefix_ok: bool) -> None:
-        """The Destination row's Browse button and note for the current route and prefix."""
-        if not native:
-            ok, why = False, DEST_WINE
-        elif not prefix_ok:
+        """The Install folder row's Browse button and note for the current route and prefix."""
+        if not prefix_ok:
             ok, why = False, DEST_NO_BROWSE
         else:
             ok, why = destination_browse_state(selected_prefix_path())
+        if not native and ok:
+            why = DEST_WINE
         dest_widgets["browse"].state(["!disabled"] if ok else ["disabled"])
         for child in dest_row.winfo_children()[-1:]:  # the title and note frame
             for lab in child.winfo_children()[-1:]:
@@ -2586,7 +2618,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         return window_words(describe_detection(det, choice))
 
     def with_dest(choice):
-        """The route choice with the Destination row's folder (native route only). Cheap: the
+        """The route choice with the Install folder row's folder (native route only). Cheap: the
         archives' indexes are not read again. Raises extract.DestinationRefused."""
         if choice is None or choice.route != "native" or choice.extract is None:
             return choice
@@ -2667,7 +2699,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                                       portable_var.get(), scan_var.get(), memory_var.get(),
                                       unattended_var.get(), wine_addons=addons_var.get(),
                                       link_names=link_var.get(),
-                                      choices=choices_panel.picked())
+                                      choices=choices_panel.picked(), dest=dest_var.get())
             preview = text or (err or "")
             rows = plan_checklist(installer_problem(installer_var.get()), prefix_error, exists,
                                   create_var.get(), runtime, bool(tool), err,
@@ -2676,7 +2708,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             finished_here = False
         try:
             _d, routed, _e = current_route() if prefix_error is None else (None, None, None)
-        except Exception:  # noqa: BLE001 - only the Destination row's note depends on it
+        except Exception:  # noqa: BLE001 - only the Install folder row's note depends on it
             routed = None
         needs_wine = routed is not None and (
             (routed.route == "native" and not exists and create_var.get())
@@ -2949,7 +2981,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                                   proton_dir(), portable_var.get(), scan_var.get(),
                                   memory_var.get(), unattended_var.get(), now,
                                   wine_addons=addons_var.get(), link_names=link_var.get(),
-                                  choices=picked)
+                                  choices=picked, dest=dest_var.get())
         err = err or memory_limit_problem(memory_var.get())
         if err:
             messagebox.showerror("Cannot run", err)
@@ -2966,14 +2998,18 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         except ValueError as exc:
             messagebox.showerror("Cannot scan", f"{exc}. Nothing was run.")
             return
+        try:  # the same folder and switches as in the approved text
+            unattended_plan, wizard, _picked = setup_plans_for(
+                validate_installer(installer_var.get().strip()), selected_prefix(),
+                unattended_var.get(), now, picked, dest_var.get())
+        except ValueError as exc:
+            messagebox.showerror("Cannot run", f"{exc}. Nothing was run.")
+            return
         plan = build_plan(validate_installer(installer_var.get().strip()), selected_prefix(),
                           runtime=runtime_var.get(), proton_path=proton_dir(),
                           portable=portable_var.get(), scan=scan_plan,
-                          memory_limit=memory_var.get(),
-                          unattended=unattended_for(validate_installer(installer_var.get().strip()),
-                                                    selected_prefix(), unattended_var.get(), now,
-                                                    picked),
-                          wine_addons=addons_var.get())
+                          memory_limit=memory_var.get(), unattended=unattended_plan,
+                          wizard_folder=wizard, wine_addons=addons_var.get())
         try:  # the same staging folder as in the approved text (same time stamp)
             staging, _lines, links = window_links(
                 validate_installer(installer_var.get().strip()), selected_prefix(),

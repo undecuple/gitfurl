@@ -324,7 +324,8 @@ class CliTests(Base):
                   "desktopicon, musicfix (not quicklaunch); language English")
         self.assertIn(record, out)  # the plan shown before the approval
         logs = self.state / "gitfurl" / "logs"
-        log = next(p for p in logs.glob("p1-*.log")).read_text()
+        log = next(p for p in logs.glob("p1-*.log")
+                   if not p.name.endswith(".setup.log")).read_text()  # not Setup's own log
         self.assertIn(record, log)
         timeline = next(logs.glob("p1-*.timeline.txt")).read_text()
         self.assertIn("Setup's choices: answered", timeline)

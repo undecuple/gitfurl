@@ -51,13 +51,13 @@ The **Route** column says where an option has an effect: **both**, **native** (g
 | `--link-names` | When the setup expects archives under other names, use one clear mapping (`other-01.bin` for `fg-01.bin`). Setup route: Setup runs from a folder of links that gitfurl removes afterwards. Native route: the archives are read under their own names. The route check counts them as named either way. | off | both |
 | `--accept-bad-index-crc` | Read a FreeArc index or footer whose CRC-32 is wrong, with a warning. Each file's CRC is still checked. | off | native |
 | `--keep-bad-file-crc` | Keep a file whose CRC-32 does not match instead of removing it, and list it. Its size must still match. Only for an installer you trust. | off | native |
-| `--dest WINPATH` | Unpack into this new folder on the prefix's drive C:, for example `'C:\Games\My Game'`. Not in `C:\windows`, `C:\users` or `C:\ProgramData`; missing folders above it are created; no link is followed. | `C:\Games\PREFIX` | native |
+| `--dest WINPATH` | The install folder: a new folder on the prefix's drive C:, for example `'C:\Games\My Game'`. Not in `C:\windows`, `C:\users` or `C:\ProgramData`. Native route: gitfurl unpacks into it, creates missing folders above it and follows no link. Setup route (Inno Setup only; refused for other installers): passed with `/DIR=`, so with `--unattended` Setup installs there, and in Setup's wizard it is the suggested folder you can still change. | `C:\Games\PREFIX`; Setup's own default in its wizard | both |
 | `--apply-setup-entries` | After a complete unpack, also add the registry values and menu entries the setup declares that gitfurl can apply exactly, without Wine. | off | native |
 | `--runtime wine\|proton` | Run Setup with Wine, or with Proton through `umu-run`. `proton` makes the automatic route Setup. | `wine` | Setup |
 | `--proton-path DIR` | The Proton folder you already have. Never downloaded. | `$PROTONPATH` | Setup |
 | `--wine-addons` | When gitfurl creates the prefix with the wine runtime, let Wine show its Mono and Gecko dialogs. | off | Setup |
 | `--portable`, `--offline` | Run Setup in bwrap with an isolated network namespace and reduced host writes. Wine only; not with `--link-names`. Prefix creation runs outside bwrap. Makes the automatic route Setup; does not apply to explicit native extraction. | off | Setup |
-| `--unattended` | Inno Setup only: run without the wizard (`/VERYSILENT` and friends), into `C:\Games\PREFIX`, and read Inno's log afterwards. Makes the automatic route Setup. | off | Setup |
+| `--unattended` | Inno Setup only: run without the wizard (`/VERYSILENT` and friends), into `C:\Games\PREFIX` (or the `--dest` folder), and read Inno's log afterwards. Makes the automatic route Setup. | off | Setup |
 | `--language NAME` | Inno Setup: the language to pick (its `[Languages]` name). On a terminal gitfurl otherwise asks; with `--yes` or no terminal it takes the script's default. See [Setup's choices](user-guide.md#setups-choices-inno-setup). | asked | Setup with `--unattended`; native with `--apply-setup-entries` |
 | `--type NAME` | Inno Setup: the setup type, for example `full` or `custom`. | asked | as `--language` |
 | `--components A,!B` | Inno Setup: components to select (`A`) or deselect (`!B`); the others keep the script's default. | asked | as `--language` |
@@ -78,7 +78,7 @@ The **Route** column says where an option has an effect: **both**, **native** (g
 | `--cleanup none\|installer\|folder` | After a complete run, delete the installer, or every file in its folder. Skipped after an error, a Stop, or a kept CRC mismatch. | `none` | both |
 | `--yes` | Approve without typing `yes`. | off | both |
 
-When an option does not apply to the route taken, the plan says so: `--apply-setup-entries`, `--keep-bad-file-crc` and `--dest` on the Setup route; `--wine-addons`, `--stall-after` and, with `--route native`, the Setup-only options on the native route. Two say nothing: `--find-exe` on the native route (which lists program candidates by itself), and `--accept-bad-index-crc` on the Setup route.
+When an option does not apply to the route taken, the plan says so: `--apply-setup-entries` and `--keep-bad-file-crc` on the Setup route; `--wine-addons`, `--stall-after` and, with `--route native`, the Setup-only options on the native route. Two say nothing: `--find-exe` on the native route (which lists program candidates by itself), and `--accept-bad-index-crc` on the Setup route.
 
 ### `gitfurl cli extract INSTALLER`
 
@@ -235,7 +235,7 @@ Quote a value with `!` so the shell leaves it alone. Without these options, gitf
 
     gitfurl cli install setup.exe --prefix mygame --dest 'C:\Apps\My Game'
 
-Native route only. The folder must be new and on the prefix's drive C:; in the window, use **Browse…** in Options.
+The folder must be new and on the prefix's drive C:; in the window, use the Install folder row and **Browse…** in Options. On the native route gitfurl unpacks into it. On the Setup route it works only for Inno Setup installers: gitfurl passes it to Setup as `/DIR=`, and the plan's "Setup's choices" section shows `install folder: C:\Apps\My Game (your answer; Setup's default is …)`. See [The install folder](user-guide.md#the-install-folder).
 
 **Add the setup's menu entries and registry values after a native unpack.**
 

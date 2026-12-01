@@ -112,8 +112,8 @@ def build_parser() -> argparse.ArgumentParser:
     inst.add_argument("--unattended", action="store_true",
                       help="Wine route only. Inno Setup installers only: run without the installer's wizard and "
                            "windows (Inno's /VERYSILENT switches), install to C:\\Games\\PREFIX "
-                           "in the prefix, and read Inno's log afterwards. The installer still "
-                           "does the unpacking. Default: off")
+                           "in the prefix (or the folder --dest names), and read Inno's log "
+                           "afterwards. The installer still does the unpacking. Default: off")
     inst.add_argument("--setup-answer", action="append", default=[], metavar="BUTTON",
                       type=_setup_answer,
                       help="with --unattended: the answer to give when Setup shows one of its "
@@ -183,14 +183,18 @@ def build_parser() -> argparse.ArgumentParser:
                                   "match, and nothing is overwritten. Only for an installer "
                                   "you trust. This run only. Default: off")
         command.add_argument("--dest", metavar="WINPATH", default=None,
-                             help="native route only: unpack into this new folder on the "
-                                  "prefix's drive C:, for example 'C:\\Games\\My Game' (or "
-                                  "C:/Games/My Game). It must not exist yet; folders above it "
-                                  "are created. Not C:\\ itself, nothing in C:\\windows, "
-                                  "C:\\users or C:\\ProgramData, and in C:\\Program Files (or "
-                                  "its x86 twin) only a folder that is new directly below it. "
-                                  "On the Wine/Proton route Setup picks its folder. Default: "
-                                  "C:\\Games\\PREFIX")
+                             help="the install folder, a new folder on the prefix's drive C:, "
+                                  "for example 'C:\\Games\\My Game' (or C:/Games/My Game). It "
+                                  "must not exist yet. Not C:\\ itself, nothing in "
+                                  "C:\\windows, C:\\users or C:\\ProgramData, and in "
+                                  "C:\\Program Files (or its x86 twin) only a folder that is "
+                                  "new directly below it. Native route: gitfurl unpacks into it "
+                                  "and creates the folders above it. Wine/Proton route (install "
+                                  "only, Inno Setup installers only): passed to Setup with "
+                                  "/DIR=; with --unattended Setup installs there, and with "
+                                  "Setup's wizard it is the folder the wizard suggests. "
+                                  "Default: C:\\Games\\PREFIX (native and --unattended); "
+                                  "Setup's own default in its wizard")
     ixt = sub.add_parser(
         "extract-inno", help="extract the files an Inno Setup installer holds for its program "
                              "folder into a prefix, without running the installer")
@@ -379,30 +383,37 @@ def _main(args) -> int:
     except ValueError as exc:
         print(f"error: {exc}. Nothing was run.", file=sys.stderr)
         return 1
+    if choice.route != ROUTE_NATIVE and args.dest is not None:
+        from gitfurl.unattended import DEST_NOT_INNO, is_inno
+
+        if not is_inno(det):  # before any question is asked
+            print(f"error: --dest: {DEST_NOT_INNO}. Nothing was run.", file=sys.stderr)
+            return 1
     picked = _setup_choices(args, installer, _choices_mode(args, choice))
     if isinstance(picked, int):
         return picked
     if choice.route == ROUTE_NATIVE:
         return _native_install(args, installer, det, choice, links, picked)
+    try:
+        folders = _setup_plans(args, args.prefix or DEFAULT_PREFIX, det, picked)
+    except ValueError as exc:
+        print(f"error: {exc}. Nothing was run.", file=sys.stderr)
+        return 1
+    picked = _with_folder(picked, *folders)
     if args.keep_bad_file_crc:
         print("--keep-bad-file-crc does not apply to the Wine/Proton route: Setup runs and "
               "checks its own files")
-    if args.dest is not None:
-        print("--dest does not apply to the Wine/Proton route: Setup runs and picks its own "
-              "folder")
     if args.apply_setup_entries:
         print("--apply-setup-entries does not apply to the Wine/Proton route: Setup runs and "
               "writes its own registry entries and shortcuts")
     if not args.dry_run:
-        return _real_install(args, det, choice, links, picked)
+        return _real_install(args, det, choice, links, picked, folders)
     try:
         scan_plan = _scan_plan(args, installer)
         plan = build_plan(installer, args.prefix or DEFAULT_PREFIX, runtime=args.runtime,
                           proton_path=args.proton_path, portable=args.portable, scan=scan_plan,
-                          memory_limit=not args.no_memory_limit,
-                          unattended=_unattended_plan(args, args.prefix or DEFAULT_PREFIX,
-                                                      det, picked),
-                          wine_addons=args.wine_addons)
+                          memory_limit=not args.no_memory_limit, unattended=folders[0],
+                          wizard_folder=folders[1], wine_addons=args.wine_addons)
         portable_lines = _portable_lines(plan, installer, shutil.which("wine") or "wine",
                                          full=True) if args.portable else []
         staging = _staging(args, installer, links, args.prefix or DEFAULT_PREFIX)
@@ -434,6 +445,7 @@ def _main(args) -> int:
         print(line)
     if plan.unattended is not None:
         print(_prompt_line(args))
+    folder_stop = _folder_problem(plan)
     if scan_plan is not None:
         from gitfurl.scan import describe_scan_plan
 
@@ -449,6 +461,8 @@ def _main(args) -> int:
                         unpacked=setup_unpacked(installer, det, links)).describe().splitlines():
         print(f"  {line}")
     print("Running an installer can expose files the current user can access.")
+    if folder_stop:
+        print(f"a real run would stop now: {folder_stop}")
     return 0
 
 
@@ -471,20 +485,33 @@ def _link_lines(links, staging) -> list[str]:
     return [*links.lines(), "  Setup runs from the installer's own folder"]
 
 
-def _unattended_plan(args, prefix_name, det, picked=None):
-    """The unattended plan when --unattended is given, else None. Uses the detection of the
-    installer's headers; `picked` (setup_choices.Picked) adds Inno's switches for the answers.
-    Raises ValueError (UnattendedRefused) when it is not Inno Setup."""
-    if not args.unattended:
-        return None
+def _setup_plans(args, prefix_name, det, picked=None):
+    """(UnattendedPlan or None, WizardFolder or None) for a Setup run: --unattended, --dest
+    (passed with /DIR=) and `picked` (setup_choices.Picked, Inno's switches for the answers).
+    Uses the detection of the installer's headers. Raises ValueError (UnattendedRefused,
+    DestinationRefused)."""
+    from gitfurl.unattended import setup_folder_plans
+
+    return setup_folder_plans(prefix_name, det, unattended=args.unattended, dest=args.dest,
+                              choices=picked)
+
+
+def _with_folder(picked, unattended, wizard):
+    """`picked` with the install folder the user chose, for the plan's choices section."""
     from dataclasses import replace
 
-    from gitfurl.unattended import plan_unattended
+    from gitfurl.unattended import folder_of
 
-    plan = plan_unattended(prefix_name, det)
-    if picked is not None and picked.switches():
-        plan = replace(plan, choice_args=tuple(picked.switches()), choices_line=picked.record())
-    return plan
+    target, chosen = folder_of(unattended, wizard)
+    return replace(picked, folder=target) if picked is not None and chosen else picked
+
+
+def _folder_problem(plan) -> str | None:
+    """Why the chosen install folder cannot be passed to Setup now (it exists), or None."""
+    from gitfurl.unattended import folder_of, setup_folder_problem
+
+    target, chosen = folder_of(plan.unattended, plan.wizard_folder)
+    return setup_folder_problem(plan.prefix, target, chosen) if target else None
 
 
 # ---- Setup's own questions (gitfurl.setup_choices) ------------------------------------------
@@ -588,7 +615,9 @@ def _confirm(prompt: str, nothing: str) -> int | None:
 
 
 def _unattended_lines(plan) -> list[str]:
-    return plan.unattended.describe(plan.prefix) if plan.unattended is not None else []
+    if plan.unattended is not None:
+        return plan.unattended.describe(plan.prefix)
+    return plan.wizard_folder.describe(plan.prefix) if plan.wizard_folder is not None else []
 
 
 def _scan_plan(args, installer):
@@ -872,7 +901,7 @@ def _extract_inno_command(args) -> int:
     return 0 if result.ok else 1
 
 
-def _real_install(args, det, choice, links=None, picked=None) -> int:
+def _real_install(args, det, choice, links=None, picked=None, folders=(None, None)) -> int:
     if running_as_root():
         print(f"error: {ROOT_MESSAGE}", file=sys.stderr)
         return 1
@@ -885,9 +914,8 @@ def _real_install(args, det, choice, links=None, picked=None) -> int:
         scan_plan = _scan_plan(args, installer)
         plan = build_plan(installer, args.prefix, runtime=args.runtime,
                           proton_path=args.proton_path, portable=args.portable, scan=scan_plan,
-                          memory_limit=not args.no_memory_limit,
-                          unattended=_unattended_plan(args, args.prefix, det, picked),
-                          wine_addons=args.wine_addons)
+                          memory_limit=not args.no_memory_limit, unattended=folders[0],
+                          wizard_folder=folders[1], wine_addons=args.wine_addons)
         if args.portable and args.runtime != "wine":
             raise ValueError("portable install is only supported with the wine runtime")
         staging = _staging(args, installer, links, args.prefix)
@@ -913,6 +941,10 @@ def _real_install(args, det, choice, links=None, picked=None) -> int:
     if missing and not args.create_prefix:
         print(f"error: prefix does not exist: {plan.prefix}. Create it first with "
               f"'gitfurl prefix create {args.prefix}'. Nothing was run. Or add --create-prefix.", file=sys.stderr)
+        return 1
+    folder_stop = _folder_problem(plan)
+    if folder_stop:
+        print(f"error: {folder_stop}. Nothing was run.", file=sys.stderr)
         return 1
     try:
         if args.wine_debug:
@@ -1167,6 +1199,10 @@ def _native_install(args, installer, det, choice, links=None, picked=None) -> in
 
         scan_lines = describe_scan_plan(scan_plan) if dry else \
             describe_scan_plan(scan_plan, database_info(scan_plan.clamscan))
+    if picked is not None and xplan.dest_chosen:
+        from dataclasses import replace
+
+        picked = replace(picked, folder=xplan.target)
     entries = None
     if args.apply_setup_entries:
         from gitfurl.setup_entries import plan_setup_entries

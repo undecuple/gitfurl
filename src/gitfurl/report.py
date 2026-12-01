@@ -850,6 +850,10 @@ def _collect_from_log(s: Scrubber, text: str, facts: _Facts) -> list[str]:
                     s.known(Path(a).name, "installer")
                     s.known(Path(a).parent.name, "installer-folder")
                     sources.append(a)
+                elif a.upper().startswith("/DIR=") and a[5:8].upper() == "C:\\":
+                    for part in a[8:].split("\\"):  # the install folder, often a name
+                        if part.casefold() not in s.phrases and part.casefold() not in s.words:
+                            s.known(part, "folder")
             names = [Path(a).name for a in argv]
             facts.runtime = "proton (umu-run)" if "umu-run" in names else "wine"
             if "bwrap" in names:

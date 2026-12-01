@@ -17,6 +17,16 @@ Switches used (Inno Setup's "Setup Command Line Parameters"):
 
 A setup script can still show its own windows or ignore these switches; that is not known
 until it runs. Nothing here runs anything: it builds arguments and reads one file afterwards.
+
+The install folder. Unattended, /DIR= is C:\\Games\\<prefix> unless the user chose another
+folder (--dest, the window's Install folder row). With Setup's own wizard, /DIR= is passed only
+for a chosen folder: Inno shows it as the default on its folder page, and the user can still
+change it there. Either way the folder is checked with extract.parse_destination, as on the
+native route, and a folder the user chose must not exist yet (setup_folder_problem): Inno's
+/DIR= into an existing folder does not refuse, it adds Setup's files to what is there and
+replaces files with the same names, and run silently nobody is asked. The default folder keeps
+its earlier behaviour (not checked). Only Inno Setup installers take /DIR=; for any other
+installer a chosen folder is refused (DEST_NOT_INNO).
 """
 
 from __future__ import annotations
@@ -27,6 +37,13 @@ from datetime import datetime
 from pathlib import Path
 
 from gitfurl.detect import CONF_LIKELY, Detection, clean
+from gitfurl.extract import (
+    DEFAULT_PARENT,
+    default_destination,
+    destination_problem,
+    parse_destination,
+    windows_path,
+)
 from gitfurl.prefixes import validate_prefix_name
 
 INNO_SWITCHES = ("/SP-", "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART")
@@ -70,8 +87,57 @@ def log_text(raw: bytes) -> str:
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
+DEST_NOT_INNO = ("a chosen install folder only works with Inno Setup installers on the "
+                 "Wine/Proton route (gitfurl passes it with Inno's /DIR= switch), and no Inno "
+                 "Setup ID was found in this file; leave the folder out and Setup asks for "
+                 "its own")
+EXISTS_FOR_SETUP = ("Setup would add its files to what is there and replace files with the "
+                    "same names; choose a folder that does not exist yet")
+
+
 class UnattendedRefused(ValueError):
     """The unattended route was asked for but cannot be used for this installer."""
+
+
+def is_inno(detection: Detection) -> bool:
+    return any(ev.format == "Inno Setup" and ev.confidence == CONF_LIKELY
+               for ev in detection.evidence)
+
+
+def setup_folder(prefix_name: str, dest: str | None) -> tuple[str, bool]:
+    """(Setup's install folder as a Windows path, chosen): C:\\Games\\<prefix> for None,
+    else `dest` as extract.parse_destination reads it; chosen is False when it is the
+    default. Pure; raises extract.DestinationRefused."""
+    if dest is None:
+        return default_destination(prefix_name), False
+    parts = parse_destination(dest)
+    return windows_path(parts), parts != (DEFAULT_PARENT, prefix_name)
+
+
+def linux_folder(prefix: Path, target: str) -> Path:
+    """The Linux path of a Windows path on drive C: (C: is the prefix's drive_c)."""
+    return prefix / "drive_c" / Path(*target[3:].split("\\"))
+
+
+def setup_folder_problem(prefix: Path, target: str, chosen: bool) -> str | None:
+    """Why a chosen folder cannot be passed to Setup now, or None: it must not exist yet,
+    and the folders above it follow the native route's rules (extract.destination_problem).
+    Not checked for the default folder, nor before the prefix's drive_c exists (it is created
+    with the prefix). Reads lstat and folder listings only."""
+    drive_c = prefix / "drive_c"
+    if not chosen or not drive_c.is_dir() or drive_c.is_symlink():
+        return None
+    problem = destination_problem(prefix, tuple(target[3:].split("\\")), EXISTS_FOR_SETUP)
+    return problem and problem.replace("the destination", "the install folder", 1)
+
+
+def dest_from_window(text: str, prefix_name: str) -> str | None:
+    """The window's Install folder field as --dest: None when it is empty or the default
+    (C:\\Games\\<prefix>), so the route keeps its default behaviour."""
+    text = (text or "").strip()
+    if not text or text == default_destination(prefix_name):
+        return None
+    return text
 
 
 @dataclass(frozen=True)
@@ -82,6 +148,7 @@ class UnattendedPlan:
     # questions (gitfurl.setup_choices), and their one-line record; empty: the defaults
     choice_args: tuple[str, ...] = ()
     choices_line: str = ""
+    dest_chosen: bool = False  # the user chose the folder (--dest), not the default
 
     def args(self) -> list[str]:
         return [*INNO_SWITCHES, *self.choice_args, f"/DIR={self.target}",
@@ -92,14 +159,16 @@ class UnattendedPlan:
 
     def folder(self, prefix: Path) -> Path:
         """The Linux path of the install folder (C: is the prefix's drive_c)."""
-        return prefix / "drive_c" / Path(*self.target[3:].split("\\"))
+        return linux_folder(prefix, self.target)
 
     def describe(self, prefix: Path) -> list[str]:
         return [
             "unattended install (Inno Setup): on",
             "  the installer runs without its wizard or windows; it does the unpacking itself",
             f"  switches: {' '.join(self.args())}",
-            f"  install folder: {self.target} (in the prefix: {self.folder(prefix)})",
+            f"  install folder: {self.target} ("
+            + ("the folder you chose; " if self.dest_chosen else "")
+            + f"in the prefix: {self.folder(prefix)})",
             f"  Inno Setup's log: {self.log_path(prefix)} (read after the run)",
             ("  your answers to Setup's choices are passed with Inno's own switches (above); "
              "a script can still show its own windows or ignore these switches"
@@ -110,19 +179,90 @@ class UnattendedPlan:
 
 
 def plan_unattended(prefix_name: str, detection: Detection,
-                    now: datetime | None = None) -> UnattendedPlan:
-    """The unattended plan, or UnattendedRefused when the installer is not Inno Setup."""
+                    now: datetime | None = None, dest: str | None = None) -> UnattendedPlan:
+    """The unattended plan, or UnattendedRefused when the installer is not Inno Setup.
+    `dest`: the install folder the user chose (a Windows path, see setup_folder); None for
+    C:\\Games\\<prefix>. Raises extract.DestinationRefused for a folder it refuses."""
     validate_prefix_name(prefix_name)
-    inno = [ev for ev in detection.evidence
-            if ev.format == "Inno Setup" and ev.confidence == CONF_LIKELY]
-    if not inno:
+    target, chosen = setup_folder(prefix_name, dest)
+    if not is_inno(detection):
         raise UnattendedRefused(
             "unattended install only works with Inno Setup installers, and no Inno Setup ID "
             "was found in this file (run without the unattended option to use the "
             "installer's own windows)")
     stamp = (now or datetime.now()).strftime("%Y%m%d-%H%M%S")
-    return UnattendedPlan(target=f"C:\\Games\\{prefix_name}",
-                          log_name=f"gitfurl-setup-{stamp}.log")
+    return UnattendedPlan(target=target, log_name=f"gitfurl-setup-{stamp}.log",
+                          dest_chosen=chosen)
+
+
+@dataclass(frozen=True)
+class WizardFolder:
+    """The install folder suggested to Setup's own wizard with /DIR= (Inno shows it as the
+    default on its folder page; the user can still change it there)."""
+
+    target: str
+    chosen: bool = True  # False only when the folder given is the default C:\\Games\\<prefix>
+
+    def args(self) -> list[str]:
+        return [f"/DIR={self.target}"]
+
+    def folder(self, prefix: Path) -> Path:
+        return linux_folder(prefix, self.target)
+
+    def describe(self, prefix: Path) -> list[str]:
+        return [f"install folder: {self.target} (the folder you chose; in the prefix: "
+                f"{self.folder(prefix)})",
+                "  passed to Setup with Inno's /DIR= switch: the wizard shows it as its "
+                "default folder, and you can still change it there"]
+
+    def after_run(self, prefix: Path) -> str:
+        """The line after the run: whether the folder exists (the wizard may have used
+        another one). Reads one stat."""
+        where = "exists" if self.folder(prefix).is_dir() else "does not exist"
+        return (f"Install folder suggested to Setup {self.folder(prefix)} {where} (the wizard "
+                "may have used another folder).")
+
+
+def plan_wizard_folder(prefix_name: str, detection: Detection,
+                       dest: str | None) -> WizardFolder | None:
+    """The folder for Setup's wizard, or None without `dest` (Setup keeps its own default).
+    Raises extract.DestinationRefused for a folder parse_destination refuses, and
+    UnattendedRefused (DEST_NOT_INNO) when the installer is not Inno Setup."""
+    if dest is None:
+        return None
+    validate_prefix_name(prefix_name)
+    target, chosen = setup_folder(prefix_name, dest)
+    if not is_inno(detection):
+        raise UnattendedRefused(DEST_NOT_INNO)
+    return WizardFolder(target, chosen)
+
+
+def setup_folder_plans(prefix_name: str, detection: Detection, *, unattended: bool,
+                       dest: str | None, now: datetime | None = None, choices=None):
+    """(UnattendedPlan or None, WizardFolder or None) for a Setup run on the Wine/Proton
+    route: the one place the command line and the windows turn the unattended switch, the
+    chosen install folder and Setup's choices (a setup_choices.Picked) into Inno's switches.
+    Reads nothing beyond `detection`. Raises ValueError (UnattendedRefused,
+    DestinationRefused)."""
+    if not unattended:
+        return None, plan_wizard_folder(prefix_name, detection, dest)
+    from dataclasses import replace
+
+    plan = plan_unattended(prefix_name, detection, now, dest)
+    if choices is not None and choices.switches():
+        plan = replace(plan, choice_args=tuple(choices.switches()),
+                       choices_line=choices.record())
+    return plan, None
+
+
+def folder_of(unattended, wizard) -> tuple[str | None, bool]:
+    """(the install folder gitfurl passes to Setup, chosen) for setup_folder_plans' result;
+    (None, False) when Setup picks its own."""
+    if unattended is not None:
+        return unattended.target, unattended.dest_chosen
+    if wizard is not None:
+        return wizard.target, wizard.chosen
+    return None, False
 
 
 @dataclass
