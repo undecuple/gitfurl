@@ -14,6 +14,7 @@ from gitfurl import discdelete
 from gitfurl.media import AttachedDisc, DiscError, plain
 from gitfurl.media import probe as probe_disc
 from gitfurl.activity import CliProgress, wine_progress_text
+from gitfurl.completions import SHELLS
 from gitfurl.cleanup import DISC_REFUSAL, MODES, on_read_only_mount, perform_cleanup, plan_cleanup
 from gitfurl.detect import describe as describe_detection
 from gitfurl.detect import detect
@@ -79,8 +80,9 @@ def build_parser() -> argparse.ArgumentParser:
     doc.add_argument("--json", action="store_true",
                      help="print the report as one JSON object (schema gitfurl.doctor/1)")
     inst = sub.add_parser("install", help="preview or run an installer")
-    inst.add_argument("installer", help="path to a local installer file, or a disc image (.iso) holding one")
-    inst.add_argument("--prefix", help="name of a dedicated prefix")
+    _complete_as("file", inst.add_argument(
+        "installer", help="path to a local installer file, or a disc image (.iso) holding one"))
+    _complete_as("prefix", inst.add_argument("--prefix", help="name of a dedicated prefix"))
     inst.add_argument("--dry-run", action="store_true", help="show the plan and change nothing")
     inst.add_argument("--create-prefix", action="store_true",
                       help="create the prefix first if it does not exist")
@@ -180,9 +182,12 @@ def build_parser() -> argparse.ArgumentParser:
                         "without running "
                         "the installer. "
                         "'install' picks this route itself when it can")
-    ext.add_argument("installer", help="the installer, or a disc image (.iso) holding one; FreeArc archives beside it are read")
-    ext.add_argument("--prefix", required=True, help="name of an existing dedicated prefix; "
-                     "files go to C:\\Games\\PREFIX in it (or the folder --dest names)")
+    _complete_as("file", ext.add_argument(
+        "installer", help="the installer, or a disc image (.iso) holding one; FreeArc archives "
+                          "beside it are read"))
+    _complete_as("prefix", ext.add_argument(
+        "--prefix", required=True, help="name of an existing dedicated prefix; files go to "
+                                        "C:\\Games\\PREFIX in it (or the folder --dest names)"))
     ext.add_argument("--dry-run", action="store_true", help="show the plan and change nothing")
     ext.add_argument("--yes", action="store_true", help="approve without prompting")
     ixt = sub.add_parser(
@@ -214,9 +219,12 @@ def build_parser() -> argparse.ArgumentParser:
                                   "Setup's wizard it is the folder the wizard suggests. "
                                   "Default: C:\\Games\\PREFIX (native and --unattended); "
                                   "Setup's own default in its wizard")
-    ixt.add_argument("installer", help="the Inno Setup installer (setup.exe), or a disc image (.iso) holding one")
-    ixt.add_argument("--prefix", required=True, help="name of an existing dedicated prefix; "
-                     "files go to C:\\Games\\PREFIX in it")
+    _complete_as("file", ixt.add_argument(
+        "installer", help="the Inno Setup installer (setup.exe), or a disc image (.iso) "
+                          "holding one"))
+    _complete_as("prefix", ixt.add_argument(
+        "--prefix", required=True, help="name of an existing dedicated prefix; files go to "
+                                        "C:\\Games\\PREFIX in it"))
     ixt.add_argument("--dry-run", action="store_true", help="show the plan and change nothing")
     ixt.add_argument("--yes", action="store_true", help="approve without prompting")
     for command in (inst, ixt):
@@ -243,7 +251,7 @@ def build_parser() -> argparse.ArgumentParser:
     delete = pre_sub.add_parser(
         "delete", help="delete a prefix gitfurl made, with the menu entries gitfurl wrote "
                        "for it; shows the plan first")
-    delete.add_argument("name")
+    _complete_as("prefix", delete.add_argument("name"))
     delete.add_argument("--dry-run", action="store_true", help="show the plan; change nothing")
     delete.add_argument("--yes", action="store_true", help="approve without prompting")
     desk = sub.add_parser(
@@ -256,14 +264,15 @@ def build_parser() -> argparse.ArgumentParser:
     desk.add_argument("--dry-run", action="store_true", help="show the plan; change nothing")
     desk.add_argument("--yes", action="store_true", help="approve without prompting")
     tlog = sub.add_parser("log", help="print the timeline of a prefix's last run (read-only)")
-    tlog.add_argument("prefix", nargs="?", help="the prefix name")
+    _complete_as("prefix", tlog.add_argument("prefix", nargs="?", help="the prefix name"))
     tlog.add_argument("--all", action="store_true",
                       help="list the timelines kept (for this prefix, or for every prefix)")
     rep = sub.add_parser(
         "report", help="a support report of a run, scrubbed of the software's names, file "
                        "names, checksums, your user, host and paths; printed (or written with "
                        "-o), never sent")
-    rep.add_argument("prefix", nargs="?", help="the prefix name (its latest run)")
+    _complete_as("prefix", rep.add_argument("prefix", nargs="?",
+                                            help="the prefix name (its latest run)"))
     rep.add_argument("--run", metavar="STAMP",
                      help="the run with this stamp (YYYYMMDD-HHMMSS, as in the log's name)")
     rep.add_argument("--all-runs", action="store_true", help="every run of the prefix kept")
@@ -278,7 +287,18 @@ def build_parser() -> argparse.ArgumentParser:
     rep.add_argument("--show-removed", action="store_true",
                      help="also list what was removed, by category and count (never the "
                           "values)")
+    comp = sub.add_parser(
+        "completions", help="print a completion script for your shell (fish, bash or zsh) to "
+                            "stdout; it writes no file")
+    comp.add_argument("shell", choices=SHELLS, help="the shell")
     return p
+
+
+def _complete_as(kind: str, action):
+    """Tag an argument for the shell completions (gitfurl.completions): "prefix" completes
+    the prefix names, "file" and "dir" files and folders."""
+    action.complete = kind
+    return action
 
 
 def _setup_answer(value: str) -> str:
@@ -291,6 +311,9 @@ def _setup_answer(value: str) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if argv[:1] == ["_complete"]:  # the shell completions' callback; not in --help
+        return _complete(argv[1:])
     args = build_parser().parse_args(argv)
     if args.games_folder is not None:
         from gitfurl.gamesfolder import clear_run, use_for_this_run
@@ -408,6 +431,19 @@ def _json_main(args) -> int:
     return status
 
 
+def _complete(what: list[str]) -> int:
+    """`gitfurl cli _complete prefixes`: the prefix names, one per line, for the shell
+    completions. Read-only; prints nothing when there is no prefix folder."""
+    if what != ["prefixes"]:
+        print("error: gitfurl cli _complete knows only 'prefixes'", file=sys.stderr)
+        return 2
+    from gitfurl.completions import prefix_names
+
+    for name in prefix_names():
+        print(name)
+    return 0
+
+
 def _main(args) -> int:
     if getattr(args, "json", False):
         return _json_main(args)
@@ -417,6 +453,11 @@ def _main(args) -> int:
 def _main_text(args) -> int:
     if args.command == "settings":
         return _games_folder_command(args)
+    if args.command == "completions":
+        from gitfurl.completions import script
+
+        sys.stdout.write(script(args.shell, build_parser()))
+        return 0
     if _changes_something(args):
         from gitfurl.gamesfolder import blocked
 
