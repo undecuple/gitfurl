@@ -332,10 +332,13 @@ def native_language(choice: RouteChoice, picked) -> RouteChoice:
     from gitfurl.setup_choices import language_cut
 
     own = Path(xplan.installer).name
-    cut = language_cut(picked, [ap.path.name for ap in xplan.archives if ap.path.name != own])
+    candidates = [ap.path.name for ap in xplan.archives if ap.path.name != own]
+    cut = language_cut(picked, candidates)
     if cut is None:
         return choice
-    if cut.left_out and len(cut.left_out) == len(xplan.archives):
+    # like with like: the installer itself (in xplan.archives only when it is a FreeArc
+    # archive) is never a candidate, and nothing is left out when every candidate would be
+    if cut.left_out and len(cut.left_out) == len(candidates):
         cut.keep_all("every archive is marked for another language than "
                      f"{cut.language}, so gitfurl leaves out none of them")
     files = {ap.path.name: len(ap.files) for ap in xplan.archives}

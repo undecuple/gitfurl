@@ -231,8 +231,75 @@ class CardTests(Base):
         self.assertEqual(picked.language_source(), "your answer")
 
 
-if __name__ == "__main__":
-    unittest.main()
+class EdgeTests(Base):
+    """Only the language decides the cut; names match exactly whatever their case or slashes;
+    whatever gitfurl cannot settle keeps the archive."""
+
+    def left(self, choice, language=None):
+        return [g.name for g in self.cut(choice, language)[1].extract.left_out]
+
+    def test_an_unselected_component_does_not_cut_an_archive(self):
+        comps = [("main", "", 1, "Game files"), ("optional", "", 0, "Optional")]
+        choice = self.make(components=comps,
+                           run=[unpack("setup-03.bin", "en", components="optional"),
+                                unpack("setup-03.bin", "russian")])
+        for answer in (["!optional"], ["optional"]):  # --apply-setup-entries keeps them
+            picked = sc.pick(self.setup, sc.MODE_ENTRIES, answers={"components": answer})
+            self.assertEqual(native_language(choice, picked).extract.left_out, (), answer)
+        self.assertEqual(self.left(choice), [])
+
+    def test_the_cut_does_not_follow_a_later_component_answer(self):
+        comps = [("main", "", 1, "Game files"), ("optional", "", 0, "Optional")]
+        choice = self.make(components=comps,
+                           run=[unpack("setup-02.bin", "en", components="optional"),
+                                unpack("setup-03.bin", "russian")])
+        before = sc.pick(self.setup, sc.MODE_ENTRIES, answers={"components": ["optional"]})
+        after = sc.pick(self.setup, sc.MODE_ENTRIES, answers={"components": ["!optional"]})
+        cuts = [[g.name for g in native_language(choice, p).extract.left_out]
+                for p in (before, after)]
+        self.assertEqual(cuts, [["setup-03.bin"], ["setup-03.bin"]])
+
+    def test_neutral_chosen_and_other_entries_keep_the_archive(self):
+        choice = self.make(run=[unpack("setup-03.bin"), unpack("setup-03.bin", "en"),
+                                unpack("setup-03.bin", "russian")])
+        self.assertEqual(self.left(choice), [])
+        self.assertEqual(self.left(choice, "russian"), [])
+
+    def test_names_match_whatever_the_case_and_slashes(self):
+        run = [w.WRun(UNARC, parameters='x "{src}\\Setup-03.BIN"', languages="russian"),
+               w.WRun(UNARC, parameters="x {src}/setup-02.bin", languages="en")]
+        files = [w.WFile("{tmp}\\x.bin", kind="external", source="{src}/SETUP-03.bin",
+                         languages="russian")]
+        choice = self.make(run=run, files=files)
+        self.assertEqual(self.left(choice), ["setup-03.bin"])
+        self.assertEqual(self.left(choice, "russian"), ["setup-02.bin"])
+
+    def test_a_wildcard_files_entry_keeps_the_archive(self):
+        files = [w.WFile("{tmp}\\x.bin", kind="external", source="{src}\\setup-0*.bin",
+                         languages="russian")]
+        choice = self.make(run=[unpack("setup-03.bin", "russian")], files=files)
+        picked, after = self.cut(choice)
+        self.assertEqual(after.extract.left_out, ())
+        self.assertIn("a [Files] entry with a wildcard also matches it",
+                      after.extract.selection_notes[0])
+
+    def test_unreadable_code_keeps_the_archive(self):
+        choice = self.make(run=[unpack("setup-03.bin", "russian")])
+        picked = sc.pick(self.setup, sc.MODE_NATIVE)
+        picked.setup.code.present, picked.setup.code.walked = True, False
+        after = native_language(choice, picked)
+        self.assertEqual(after.extract.left_out, ())
+        self.assertIn("could not be read for the names it uses",
+                      after.extract.selection_notes[0])
+
+    def test_a_language_the_setup_does_not_have_ties_nothing(self):
+        choice = self.make(run=[unpack("setup-03.bin", "german")])
+        self.assertEqual(self.left(choice), [])
+        self.assertEqual(self.left(choice, "russian"), [])
+        # named with one the setup has, the unknown name does not matter
+        choice = self.make(run=[unpack("setup-03.bin", "russian german")])
+        self.assertEqual(self.left(choice), ["setup-03.bin"])
+
 
 
 def paired_spec():
@@ -309,3 +376,7 @@ class PairedEntryTests(Base):
         self.assertIn("Game files RU (text) (fixed)", ru)
         self.assertIn("Showing Setup's entries for Russian; 5 entries for other languages are "
                       "hidden.", ru)
+
+
+if __name__ == "__main__":
+    unittest.main()

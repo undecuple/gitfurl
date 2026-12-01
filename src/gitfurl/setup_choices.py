@@ -477,7 +477,10 @@ def language_cut(picked: Picked, archives: list[str]) -> LanguageCut | None:
     offered = {k: comps_for(k) for k in keys}
 
     def possible(cond, lang: str) -> bool | None:
-        """Can the entry run in `lang`? None: its Languages condition is not understood."""
+        """Can the entry run in `lang`? None: its Languages condition is not understood.
+        Only language decides: the chosen components and tasks are never looked at (they
+        change nothing on the native route), so Choice.decide gets the Languages condition
+        alone."""
         if cond.languages:
             got = (picked.choice.decide(Conditions(languages=cond.languages))[0]
                    if lang == chosen else evaluate(cond.languages, {lang}))
@@ -503,11 +506,11 @@ def language_cut(picked: Picked, archives: list[str]) -> LanguageCut | None:
             continue  # every entry runs (or not) whatever the language
         cut.marked = True
         shown = clean(name, 80)
-        if any(row[chosen] is None for row in table):
+        if any(row.get(chosen) is None for row in table):
             cut.kept.append(f"{shown} is kept: an entry that names it has a Languages condition "
                             "gitfurl does not understand")
             continue
-        if any(row[chosen] for row in table):
+        if any(row.get(chosen) for row in table):
             continue
         if key in code_words:
             cut.kept.append(f"{shown} is kept: the script's [Code] also names it, and gitfurl "
