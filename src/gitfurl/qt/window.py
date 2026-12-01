@@ -740,9 +740,9 @@ class BookletWindow(QMainWindow):
 
     def set_installer(self, path: str):
         """A new installer: its own name, and the CRC opt-ins and the disc image's delete
-        back to off."""
-        if path.strip() != self.installer.strip():
-            self.opts.delete_image = False  # another installer: back to off
+        back to off. The delete goes back to off on every choice, even of the same path: a
+        disc attached again (another image with the same label) must never keep it."""
+        self.opts.delete_image = False
         self.installer = path
         self.title_override = None
         self.opts.accept_bad_index_crc = self.opts.keep_bad_file_crc = False

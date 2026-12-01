@@ -461,6 +461,15 @@ class DeleteImageTests(DiscBase):
         self.attach()
         self.assertFalse(self.win.delete_image_box.isChecked())
 
+    def test_back_to_off_when_a_disc_is_attached_again_at_the_same_place(self):
+        self.attach()
+        self.win.delete_image_box.setChecked(True)
+        self.assertTrue(self.win.opts.delete_image)
+        self.attach()  # the same path again: another image may have the same label
+        self.assertTrue(self.win.delete_image_box.isVisibleTo(self.win))
+        self.assertFalse(self.win.opts.delete_image)
+        self.assertFalse(self.win.delete_image_box.isChecked())
+
     def test_not_offered_for_an_image_chosen_through_a_link(self):
         via = self.base / "via"
         via.symlink_to(self.iso.parent)
