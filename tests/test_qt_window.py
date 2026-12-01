@@ -313,11 +313,11 @@ class SettingsTests(QtBase):
     def test_groups_and_defaults(self):
         texts_on_page = texts(self.page.widget)
         for word in ("Where games go", "Running Setup", "Window", "Games folder",
-                     "Use the classic window", "Setup's own message boxes"):
+                     "Which window gitfurl opens", "Setup's own message boxes"):
             self.assertTrue(any(word in t for t in texts_on_page + [
                 b.text() for b in self.page.widget.findChildren(qw.QCheckBox)]), word)
         self.assertTrue(self.page.size_radio["normal"].isChecked())
-        self.assertTrue(self.page.classic.isChecked())  # plain gitfurl opens the classic one
+        self.assertTrue(self.page.window_radio["booklet"].isChecked())  # the default window
         self.assertIn("gitfurl/prefixes (the default)", self.page.games_now.text())
 
     def test_nothing_is_written_or_applied_before_save(self):
@@ -335,14 +335,14 @@ class SettingsTests(QtBase):
         self.page.load()
         self.page.size_radio["larger"].setChecked(True)
         self.page.remember.setChecked(True)
-        self.page.classic.setChecked(False)
+        self.page.window_radio["classic"].setChecked(True)
         self.page.detailed.setChecked(True)
         self.page.scan.setChecked(True)
         self.page.save_btn.click()
         self.assertTrue(self.page.status.text().startswith("Saved."))
         view, inst = qw.viewprefs.load(self.view), qw.installprefs.load(self.install)
         self.assertEqual((view.text_size, view.remember_size, view.window, view.language),
-                         ("larger", True, "booklet", "es"))
+                         ("larger", True, "classic", "es"))
         self.assertEqual((inst.detailed_log, inst.scan, inst.show_changes), (True, True, False))
         for path in (self.view, self.install):
             self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
@@ -353,7 +353,7 @@ class SettingsTests(QtBase):
         other = qw.BookletWindow(which=fake_which)
         self.addCleanup(other.close)
         self.assertTrue(other.settings.size_radio["larger"].isChecked())
-        self.assertFalse(other.settings.classic.isChecked())
+        self.assertTrue(other.settings.window_radio["classic"].isChecked())
         self.assertTrue(other.settings.scan.isChecked())
         self.assertTrue(other.opts.detailed_log)
 

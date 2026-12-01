@@ -21,12 +21,14 @@ COPY src ./src
 COPY docker/entrypoint.sh /usr/local/bin/gitfurl-entrypoint
 RUN chmod 0755 /usr/local/bin/gitfurl-entrypoint
 
+# GITFURL_UI=tk: the image has no PySide6, so the window is the classic one.
 ENV PYTHONPATH=/app/src \
     PYTHONDONTWRITEBYTECODE=1 \
     HOME=/work/home \
     XDG_DATA_HOME=/work/data \
     XDG_STATE_HOME=/work/state \
-    WINEDEBUG=-all
+    WINEDEBUG=-all \
+    GITFURL_UI=tk
 USER gitfurl
 VOLUME ["/work"]
 ENTRYPOINT ["gitfurl-entrypoint"]

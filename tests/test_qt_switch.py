@@ -10,64 +10,222 @@ from unittest import mock
 
 from gitfurl import app
 from gitfurl.qt import MISSING, art
+from gitfurl.qt import load_problem as qt_load_problem
+from gitfurl.qt import start_problem as qt_start_problem
 from gitfurl.qt.model import House, auto_prefix, house_for, slug, stages_for
 from gitfurl.qt.style import sizes
 
 
+def _pyside6() -> bool:
+    try:
+        import PySide6.QtWidgets  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
 class SwitchTests(unittest.TestCase):
-    def run_app(self, argv, env=None):
-        err = io.StringIO()
-        with mock.patch.dict(sys.modules, {"PySide6": None, "PySide6.QtWidgets": None}), \
-                mock.patch.dict("os.environ", env or {}), \
-                mock.patch("gitfurl.gui.main", side_effect=AssertionError("Tk opened")), \
-                contextlib.redirect_stderr(err):
-            code = app.main(argv)
-        return code, err.getvalue()
+    """Which window plain gitfurl opens (gitfurl.app), one test per row of the table in
+    app.py's docstring. Qt itself is replaced; nothing opens."""
 
-    def test_qt_without_pyside6_is_one_line_and_exit_2(self):
-        for argv, env in ((["--qt"], {}), ([], {"GITFURL_UI": "qt"}), (["--qt-selftest"], {})):
-            code, err = self.run_app(argv, env)
-            self.assertEqual(code, 2)
-            self.assertEqual(err.strip(), MISSING)
-            self.assertEqual(len(err.strip().splitlines()), 1)
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.view = Path(tmp.name) / "gitfurl" / "view.json"
+        # a fresh settings folder, a display, and no GITFURL_UI from the test's environment
+        self.env = {"XDG_CONFIG_HOME": tmp.name, "GITFURL_UI": "", "DISPLAY": ":99",
+                    "QT_QPA_PLATFORM": ""}
 
-    def test_saved_window_choice(self):
-        """Settings' "Use the classic window" off: plain gitfurl opens the Qt window; without
-        PySide6 it says so in one line and opens the classic one; GITFURL_UI=tk wins."""
+    def save_window(self, window):
         from gitfurl import viewprefs
 
-        with tempfile.TemporaryDirectory() as tmp:
-            env = {"XDG_CONFIG_HOME": tmp, "GITFURL_UI": ""}
-            path = Path(tmp) / "gitfurl" / "view.json"
-            self.assertIsNone(viewprefs.save(viewprefs.ViewPrefs(window="booklet"), path))
-            with mock.patch.dict("os.environ", env), \
-                    mock.patch("gitfurl.qt.available", return_value=True), \
-                    mock.patch("gitfurl.qt.main", return_value=0) as qt:
-                self.assertEqual(app.main([]), 0)
-            qt.assert_called_once()
-            err = io.StringIO()
-            with mock.patch.dict("os.environ", env), \
-                    mock.patch("gitfurl.qt.available", return_value=False), \
-                    mock.patch("gitfurl.gui.main", return_value=0) as tk, \
-                    contextlib.redirect_stderr(err):
-                self.assertEqual(app.main([]), 0)
-            tk.assert_called_once()
-            self.assertEqual(len(err.getvalue().strip().splitlines()), 1)
-            with mock.patch.dict("os.environ", {**env, "GITFURL_UI": "tk"}), \
-                    mock.patch("gitfurl.qt.main", side_effect=AssertionError("Qt opened")), \
-                    mock.patch("gitfurl.gui.main", return_value=0) as tk:
-                self.assertEqual(app.main([]), 0)
-            self.assertEqual(viewprefs.load(path).window, "booklet")
-            self.assertIsNone(viewprefs.save(viewprefs.ViewPrefs(), path))
-            with mock.patch.dict("os.environ", env), \
-                    mock.patch("gitfurl.qt.main", side_effect=AssertionError("Qt opened")), \
-                    mock.patch("gitfurl.gui.main", return_value=0) as tk:
-                self.assertEqual(app.main([]), 0)  # the default: the classic window
+        self.assertIsNone(viewprefs.save(viewprefs.ViewPrefs(window=window), self.view))
+
+    def run_app(self, argv, env=(), *, load=None, start=None, qt_main=None, tk=0):
+        """(exit status, stderr, Tk's main mock, Qt's main mock). load/start: what
+        qt.load_problem and qt.start_problem return; qt_main: Qt's main's side effect."""
+        err = io.StringIO()
+        with mock.patch.dict("os.environ", {**self.env, **dict(env)}), \
+                mock.patch("gitfurl.qt.load_problem", return_value=load), \
+                mock.patch("gitfurl.qt.start_problem", return_value=start), \
+                mock.patch("gitfurl.qt.main", side_effect=qt_main, return_value=0) as qt, \
+                mock.patch("gitfurl.gui.main", return_value=tk) as gui, \
+                contextlib.redirect_stderr(err):
+            code = app.main(argv)
+        return code, err.getvalue(), gui, qt
+
+    def assert_booklet(self, result):
+        code, err, gui, qt = result
+        self.assertEqual((code, err), (0, ""))
+        qt.assert_called_once()
+        gui.assert_not_called()
+
+    def assert_classic(self, result, line=None):
+        code, err, gui, qt = result
+        self.assertEqual(code, 0)
+        gui.assert_called_once()
+        if line is None:
+            self.assertEqual(err, "")
+        else:
+            self.assertEqual(err.splitlines(), [line])
+
+    def test_no_argument_opens_the_booklet_window(self):
+        self.assert_booklet(self.run_app([]))
+
+    def test_classic_and_qt_arguments(self):
+        result = self.run_app(["--classic"])
+        self.assert_classic(result)
+        result[3].assert_not_called()
+        self.assert_booklet(self.run_app(["--qt"]))
+        # an argument wins over GITFURL_UI and the saved setting
+        self.save_window("classic")
+        self.assert_booklet(self.run_app(["--qt"], {"GITFURL_UI": "tk"}))
+        self.save_window("booklet")
+        self.assert_classic(self.run_app(["--classic"], {"GITFURL_UI": "qt"}))
+
+    def test_gitfurl_ui(self):
+        self.assert_classic(self.run_app([], {"GITFURL_UI": "tk"}))
+        self.save_window("classic")
+        self.assert_booklet(self.run_app([], {"GITFURL_UI": "qt"}))  # wins over the setting
+        self.assert_classic(self.run_app([], {"GITFURL_UI": "other"}))  # unknown: ignored
+
+    def test_saved_setting(self):
+        from gitfurl import viewprefs
+
+        self.assertEqual(viewprefs.ViewPrefs().window, "booklet")
+        self.save_window("classic")
+        self.assert_classic(self.run_app([]))
+        self.save_window("booklet")
+        self.assert_booklet(self.run_app([]))
+        self.view.write_text('{"window": "other"}')  # unknown: the default
+        self.assert_booklet(self.run_app([]))
+
+    def test_no_pyside6(self):
+        """Not asked for by name: one line, then the classic window. --qt or GITFURL_UI=qt:
+        one line and status 2, no window."""
+        err = io.StringIO()
+        with mock.patch.dict(sys.modules, {"PySide6": None, "PySide6.QtCore": None}), \
+                mock.patch.dict("os.environ", self.env), \
+                mock.patch("gitfurl.gui.main", return_value=0) as gui, \
+                contextlib.redirect_stderr(err):
+            self.assertEqual(qt_load_problem(), "PySide6 is not installed")
+            self.assertEqual(app.main([]), 0)
+        gui.assert_called_once()
+        self.assertEqual(err.getvalue().splitlines(), [
+            "gitfurl: the booklet window could not load (PySide6 is not installed); opening "
+            "the classic window."])
+        for argv, env in ((["--qt"], {}), ([], {"GITFURL_UI": "qt"})):
+            code, err, gui, qt = self.run_app(argv, env, load="PySide6 is not installed")
+            self.assertEqual(code, 2)
+            self.assertEqual(err.splitlines(), [
+                "gitfurl: the booklet window could not load (PySide6 is not installed)."])
+            gui.assert_not_called()
+            qt.assert_not_called()
+
+    def test_no_display_known_before_starting(self):
+        why = "no display: DISPLAY and WAYLAND_DISPLAY are not set"
+        self.assertEqual(qt_start_problem({}), why)
+        self.assertIsNone(qt_start_problem({"DISPLAY": ":1"}))
+        self.assertIsNone(qt_start_problem({"WAYLAND_DISPLAY": "wayland-0"}))
+        self.assertIsNone(qt_start_problem({"QT_QPA_PLATFORM": "offscreen"}))
+        self.assertIn("DISPLAY is not set", qt_start_problem({"QT_QPA_PLATFORM": "xcb"}))
+        code, err, gui, qt = self.run_app([], start=why)
+        self.assert_classic((code, err, gui, qt), "gitfurl: the booklet window could not "
+                            f"start ({why}); opening the classic window.")
+        qt.assert_not_called()
+        code, err, gui, qt = self.run_app(["--qt"], start=why)
+        self.assertEqual(code, 2)
+        gui.assert_not_called()
+
+    def test_qt_failing_to_start(self):
+        """A fatal Qt message while the application is made (on_start_failure): one line with
+        its first line, the classic window, then the process ends with the classic window's
+        status (Qt would abort otherwise)."""
+        def fatal(on_start_failure):
+            on_start_failure("no Qt platform plugin could be initialized.\n\nAvailable: xcb")
+            raise AssertionError("on_start_failure returned")
+
+        with mock.patch("os._exit", side_effect=SystemExit) as exit_:
+            with self.assertRaises(SystemExit):
+                self.run_app([], qt_main=lambda on_start_failure: fatal(on_start_failure), tk=3)
+        exit_.assert_called_once_with(3)
+        with mock.patch("os._exit", side_effect=SystemExit) as exit_:
+            with self.assertRaises(SystemExit):  # asked for by name: status 2, no Tk (tk=3)
+                self.run_app(["--qt"], qt_main=lambda on_start_failure: fatal(on_start_failure),
+                             tk=3)
+        exit_.assert_called_once_with(2)
+
+    def test_fallback_line_for_a_start_failure(self):
+        err = io.StringIO()
+        with mock.patch("os._exit", side_effect=SystemExit), \
+                mock.patch.dict("os.environ", self.env), \
+                mock.patch("gitfurl.qt.load_problem", return_value=None), \
+                mock.patch("gitfurl.qt.start_problem", return_value=None), \
+                mock.patch("gitfurl.qt.main",
+                           side_effect=lambda on_start_failure: on_start_failure("x\ny")), \
+                mock.patch("gitfurl.gui.main", return_value=0) as gui, \
+                contextlib.redirect_stderr(err), self.assertRaises(SystemExit):
+            app.main([])
+        gui.assert_called_once()
+        self.assertEqual(err.getvalue().splitlines(), [
+            "gitfurl: the booklet window could not start (x); opening the classic window."])
+
+    def test_the_classic_windows_errors_are_its_own_and_never_go_back_to_qt(self):
+        code, err, gui, qt = self.run_app([], load="PySide6 is not installed", tk=1)
+        self.assertEqual(code, 1)  # Tk's own status and message; no second try with Qt
+        qt.assert_not_called()
+        gui.assert_called_once()
+        with mock.patch.dict("os.environ", self.env), \
+                mock.patch("gitfurl.qt.main") as qt, \
+                mock.patch("gitfurl.gui.main", side_effect=RuntimeError("Tk broke")):
+            with self.assertRaises(RuntimeError):
+                app.main(["--classic"])
+            with self.assertRaises(RuntimeError):  # also after a fallback
+                with mock.patch("gitfurl.qt.load_problem", return_value="x"), \
+                        contextlib.redirect_stderr(io.StringIO()):
+                    app.main([])
+        qt.assert_not_called()
+
+    def test_a_crash_inside_the_booklet_window_is_not_a_fallback(self):
+        with self.assertRaises(RuntimeError):
+            self.run_app([], qt_main=RuntimeError("inside the window"))
 
     def test_other_arguments_still_point_to_the_cli(self):
-        code, err = self.run_app(["--qt", "x"])
-        self.assertEqual(code, 2)
-        self.assertIn("gitfurl cli", err)
+        for argv in (["--qt", "x"], ["--classic", "x"], ["doctor"]):
+            code, err, gui, qt = self.run_app(argv)
+            self.assertEqual(code, 2)
+            self.assertIn("gitfurl cli", err)
+            gui.assert_not_called()
+            qt.assert_not_called()
+
+    def test_selftest_without_pyside6_is_one_line_and_exit_2(self):
+        err = io.StringIO()
+        with mock.patch.dict(sys.modules, {"PySide6": None, "PySide6.QtCore": None}), \
+                contextlib.redirect_stderr(err):
+            self.assertEqual(app.main(["--qt-selftest"]), 2)
+        self.assertEqual(err.getvalue().strip(), MISSING)
+
+    @unittest.skipUnless(_pyside6(), "needs PySide6")
+    def test_a_real_qt_start_failure_falls_back(self):
+        """Qt itself, in a child process: an unknown platform plugin is a fatal Qt message
+        while the application is made. The classic window is replaced by a print."""
+        import os
+        import subprocess
+
+        script = ("import sys\nfrom unittest import mock\nfrom gitfurl import app\n"
+                  "with mock.patch('gitfurl.gui.main', side_effect=lambda: print('classic') "
+                  "or 5):\n    sys.exit(app.main([]))\n")
+        env = {k: v for k, v in os.environ.items() if k not in ("GITFURL_UI", "WAYLAND_DISPLAY")}
+        env.update(self.env, QT_QPA_PLATFORM="no-such-platform", GITFURL_UI="",
+                   PYTHONPATH=os.pathsep.join(sys.path))
+        done = subprocess.run([sys.executable, "-c", script], env=env, capture_output=True,
+                              text=True, timeout=60)
+        self.assertEqual(done.returncode, 5)  # the classic window's status
+        self.assertEqual(done.stdout, "classic\n")
+        lines = done.stderr.splitlines()
+        self.assertEqual(len(lines), 1, done.stderr)
+        self.assertTrue(lines[0].startswith("gitfurl: the booklet window could not start ("))
+        self.assertTrue(lines[0].endswith("); opening the classic window."))
 
 
 class ModelTests(unittest.TestCase):

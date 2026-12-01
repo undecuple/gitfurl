@@ -29,7 +29,11 @@
           src = pkgs.lib.cleanSource ./.;
           pyproject = true;
           build-system = [ pkgs.python3Packages.setuptools ];
-          dependencies = [ pkgs.python3Packages.tkinter ];
+          # The booklet window (the default) needs PySide6; nixpkgs builds the whole of it,
+          # where pyproject asks only for its Essentials wheel, so that name is dropped from
+          # the runtime check.
+          dependencies = [ pkgs.python3Packages.tkinter pkgs.python3Packages.pyside6 ];
+          pythonRemoveDeps = [ "PySide6-Essentials" ];
           nativeBuildInputs = [ pkgs.copyDesktopItems ];
 
           # The decoder wheel shares the gitfurl namespace. A separate entry on
@@ -55,7 +59,7 @@
 
           # The full suite (including GUI tests) is run upstream in CI.
           doCheck = false;
-          pythonImportsCheck = [ "gitfurl" "gitfurl._codecs" "tkinter" ];
+          pythonImportsCheck = [ "gitfurl" "gitfurl._codecs" "tkinter" "PySide6.QtWidgets" "PySide6.QtSvg" ];
           meta = {
             description = "Run user-supplied Windows installers on Linux";
             homepage = "https://github.com/undecuple/gitfurl";
@@ -94,7 +98,7 @@
         native = pkgs.mkShell {
           packages = with pkgs; [ (python pkgs) ruff xvfb-run xorg-server cargo rustc clippy rustfmt maturin ];
         };
-        # The Qt Widgets window (gitfurl --qt): PySide6; its tests run offscreen. The default
+        # The booklet window (Qt Widgets, PySide6), for its tests; they run offscreen. The default
         # Python's PySide6 comes from the binary cache (Python 3.12's builds QtWebEngine).
         qt = pkgs.mkShell {
           packages = with pkgs; [

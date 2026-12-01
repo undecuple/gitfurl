@@ -407,10 +407,18 @@ class GuiLogicTests(unittest.TestCase):
 
 class AppEntryTests(unittest.TestCase):
     def test_no_args_opens_gui(self):
+        """The booklet window by default (tests/test_qt_switch.py has every case); the classic
+        window with --classic."""
         from gitfurl import app
 
-        with mock.patch("gitfurl.gui.main", return_value=0) as gui:
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.dict("os.environ", {"XDG_CONFIG_HOME": tmp, "GITFURL_UI": ""}), \
+                mock.patch("gitfurl.app.open_booklet", return_value=0) as booklet, \
+                mock.patch("gitfurl.gui.main", return_value=0) as gui:
             self.assertEqual(app.main([]), 0)
+            booklet.assert_called_once_with(False)
+            gui.assert_not_called()
+            self.assertEqual(app.main(["--classic"]), 0)
         gui.assert_called_once()
 
     def test_cli_is_opt_in(self):

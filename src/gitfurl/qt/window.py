@@ -21,7 +21,15 @@ from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import (
+    QSize,
+    Qt,
+    QThread,
+    QtMsgType,
+    QTimer,
+    Signal,
+    qInstallMessageHandler,
+)
 from PySide6.QtGui import (
     QFont,
     QFontDatabase,
@@ -1933,8 +1941,33 @@ def load_fonts() -> None:
         QFontDatabase.addApplicationFont(str(folder / "OpenSans.ttf"))
 
 
-def application() -> QApplication:
-    app = QApplication.instance() or QApplication(sys.argv[:1])
+def make_qapplication(on_start_failure=None) -> QApplication:
+    """The QApplication. With on_start_failure, a fatal Qt message while it is made (no
+    platform plugin, no display, a missing library) goes to on_start_failure(message), which
+    must not return (Qt aborts after it); other messages from that moment are kept and
+    printed once Qt has started. Afterwards Qt's own message handling is back."""
+    app = QApplication.instance()
+    if app is not None or on_start_failure is None:
+        return app or QApplication(sys.argv[:1])
+    kept: list[str] = []
+
+    def during_start(kind, _context, message):
+        if kind == QtMsgType.QtFatalMsg:
+            on_start_failure(message)
+        kept.append(message)
+
+    qInstallMessageHandler(during_start)
+    try:
+        app = QApplication(sys.argv[:1])
+    finally:
+        qInstallMessageHandler(None)
+    for message in kept:
+        print(message, file=sys.stderr)
+    return app
+
+
+def application(on_start_failure=None) -> QApplication:
+    app = make_qapplication(on_start_failure)
     app.setApplicationName("gitfurl")
     QGuiApplication.setDesktopFileName("gitfurl")
     load_fonts()
@@ -1947,10 +1980,10 @@ def application() -> QApplication:
     return app
 
 
-def run() -> int:
+def run(on_start_failure=None) -> int:
     prefs = viewprefs.load()
     style.TEXT_SCALE = prefs.scale  # the saved text size, before the stylesheet is made
-    app = application()
+    app = application(on_start_failure)
     win = BookletWindow()
     install_excepthook(win)
     width, height = (1440, 900)

@@ -1830,7 +1830,13 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                        segmented_for(language_var, list(LANGUAGES.values()),
                                      after=pick_language))
     language_note = language_row.winfo_children()[-1].winfo_children()[-1]  # the row's note
-    label(st, f"View settings are kept in {short_path(viewprefs.prefs_path())} ("
+    window_names = {"booklet": viewprefs.WINDOW_BOOKLET, "classic": viewprefs.WINDOW_CLASSIC}
+    window_var = tk.StringVar(value=window_names[view["prefs"].window])
+    row(c, viewprefs.WINDOW_TITLE, viewprefs.WINDOW_NOTE,
+        segmented_for(window_var, list(window_names.values()),
+                      after=lambda: set_view(window=next(
+                          k for k, v in window_names.items() if v == window_var.get()))))
+    label(st,f"View settings are kept in {short_path(viewprefs.prefs_path())} ("
           "written when you change one).", T["caption"], False, w.MUTED).pack(
         anchor="w", pady=(SP["sm"], 0))
     portable_text = portable_settings_text()  # portable mode (gitfurl.paths), else None

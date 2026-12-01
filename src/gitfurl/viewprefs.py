@@ -19,6 +19,12 @@ TEXT_SIZES = {"smaller": 0.9, "normal": 1.0, "larger": 1.2}
 _GEOMETRY = re.compile(r"^\d{2,5}x\d{2,5}$")  # size only: the desktop decides the place
 MAX_BYTES = 4096
 WINDOWS = ("classic", "booklet")
+# Settings > Window, the same words in both windows
+WINDOW_TITLE = "Window"
+WINDOW_BOOKLET = "Booklet (Qt)"
+WINDOW_CLASSIC = "Classic"
+WINDOW_NOTE = ("Which window gitfurl opens at the next start. gitfurl --classic or --qt "
+               "chooses for one start.")
 
 
 @dataclass(frozen=True)
@@ -29,7 +35,7 @@ class ViewPrefs:
     size: str = ""  # "WIDTHxHEIGHT" when remember_size is on and the window was closed once
 
     language: str = "en"
-    window: str = "classic"  # what plain `gitfurl` opens: "classic" (Tk) or "booklet" (Qt)
+    window: str = "booklet"  # what plain `gitfurl` opens: "booklet" (Qt) or "classic" (Tk)
 
     @property
     def scale(self) -> float:
