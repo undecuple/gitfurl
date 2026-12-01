@@ -1536,6 +1536,8 @@ class BookletWindow(QMainWindow):
         worker.start()
         self.runview.tick(self.run)
         self.tick_timer.start()
+        # the page turns to step 4 once it is laid out
+        QTimer.singleShot(0, lambda: self.scroll.ensureWidgetVisible(self.runview, 0, 0))
 
     def start_native(self, page, opts, extras, scan_result=None, allow_hit=False):
         plan = page.native_plan
