@@ -124,6 +124,16 @@ class DesktopEntryTests(unittest.TestCase):
         # the window's class (gui.APP_CLASS, capitalised by Tk) ties the window to this entry
         self.assertIn("\nStartupWMClass=Gitfurl\n", desktop.entry_text(argv, workdir))
 
+    def test_source_entry_has_no_P_and_runs_from_the_package_folder(self):
+        # -P would drop the working folder (Path=) from sys.path, and with it an uninstalled
+        # checkout: the entry would fail with "No module named gitfurl". Keep it out.
+        argv, workdir = desktop.launch_argv({"PATH": str(self.base / "empty")})
+        self.assertNotIn("-P", argv)
+        self.assertEqual(argv[1:], ["-m", "gitfurl"])
+        package = Path(desktop.__file__).resolve().parent
+        self.assertEqual(Path(workdir), package.parent)
+        self.assertIn("\nPath=" + workdir + "\n", desktop.entry_text(argv, workdir))
+
     def test_a_venv_python_link_is_kept(self):
         venv = self.base / "venv" / "bin"
         venv.mkdir(parents=True)
