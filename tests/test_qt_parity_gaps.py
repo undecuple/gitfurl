@@ -39,9 +39,14 @@ def setUpModule():
 class GapBase(ParityBase):
     def setUp(self):
         super().setUp()
-        scale = style.TEXT_SCALE
-        self.addCleanup(lambda: (setattr(style, "TEXT_SCALE", scale),
-                                 QApplication.instance().setStyleSheet(style.stylesheet())))
+        # A new stylesheet re-polishes every widget of every window the Qt tests made so
+        # far (tens of seconds late in the run): the text size tests check the scale and
+        # that the stylesheet is applied, without applying it.
+        self.addCleanup(setattr, style, "TEXT_SCALE", style.TEXT_SCALE)
+        patcher = mock.patch.object(qw, "apply_stylesheet")
+        self.restyled = patcher.start()
+        self.addCleanup(patcher.stop)
+        self.win.check_env = lambda: None  # Settings' version probes: not needed here
 
     def show_active(self):
         self.win.show()
@@ -66,6 +71,7 @@ class TextSizeTests(GapBase):
         QTest.keyClick(self.win, Qt.Key_Equal, Qt.ControlModifier)
         self.assertEqual(viewprefs.load().text_size, "larger")
         self.assertEqual(style.TEXT_SCALE, viewprefs.TEXT_SIZES["larger"])
+        self.restyled.assert_called_once_with()
         self.assertTrue(settings.size_radio["larger"].isChecked())
         self.assertTrue(self.win.size_actions["larger"].isChecked())
         self.assertEqual(settings.status.text(), "")  # saved already: no "Not saved yet."
@@ -105,6 +111,7 @@ class TextSizeTests(GapBase):
             self.win.set_text_size("larger")
         self.assertEqual(self.titles(), ["View settings"])
         self.assertEqual(style.TEXT_SCALE, 1.0)
+        self.restyled.assert_not_called()
         self.assertTrue(self.win.size_actions["normal"].isChecked())
 
 

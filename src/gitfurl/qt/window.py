@@ -819,9 +819,7 @@ class BookletWindow(QMainWindow):
         """The saved text size, now: the stylesheet again, the menu's radio in step."""
         if style.TEXT_SCALE != view.scale:
             style.TEXT_SCALE = view.scale
-            app = QApplication.instance()
-            if app is not None:
-                app.setStyleSheet(stylesheet())
+            apply_stylesheet()
         self.size_actions[view.text_size].setChecked(True)
 
     def set_text_size(self, size: str) -> None:
@@ -2093,6 +2091,13 @@ def make_qapplication(on_start_failure=None) -> QApplication:
     for message in kept:
         print(message, file=sys.stderr)
     return app
+
+
+def apply_stylesheet() -> None:
+    """The stylesheet again (after the text size changed). Qt re-polishes every widget."""
+    app = QApplication.instance()
+    if app is not None:
+        app.setStyleSheet(stylesheet())
 
 
 def app_icon() -> QIcon:
