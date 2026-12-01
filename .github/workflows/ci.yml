@@ -81,7 +81,7 @@ jobs:
           PYTHONPATH=src python -c "from gitfurl import farc_codecs as f; assert f.cm_available()"
           PYTHONPATH=src python -m pytest -q
 
-  # The Qt window (gitfurl --qt, the `qt` extra): every tests/test_qt_*.py with PySide6
+  # The booklet (Qt) window, the default (PySide6-Essentials): every tests/test_qt_*.py with PySide6
   # installed. Those tests skip without PySide6, so the job first imports it and at the end
   # fails if pytest skipped anything. They run offscreen; none needs an X server.
   qt:
