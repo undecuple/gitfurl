@@ -25,6 +25,7 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ### Changed
 
+- `gitfurl cli doctor` lists the tor and grzip stages with the native decoders (`native decoders: cm, rolz, tor, grzip`), and without the module says that the cm, tor and grzip stages are refused. The release build and the flake check require the full line.
 - Docs: new screenshots of the current window (Library, the prefix page with a synthetic installer chosen, the approval, a run in progress, the result and Settings), taken on 2026-11-30 under a virtual display in a demo home folder with `tools/screenshots.py`; the captions say what the script set by hand.
 - The run approval has a fixed size: the summary lines on top, the full plan below them in a scrolling box about ten lines tall, then the buttons, with Cancel as the default. The "Show full plan" button is gone.
 - Rename the artwork module to `gitfurl.assembly_art` with neutral piece names, remove unused palette colours and the unused wordmark widget, and round negative SVG coordinates symmetrically. Generated artwork is unchanged.

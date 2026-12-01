@@ -85,9 +85,12 @@ def native_decoders() -> str:
     from gitfurl import farc_codecs
 
     stages = [name for name, there in (("cm", farc_codecs.cm_available()),
-                                       ("rolz", farc_codecs.rolz_native())) if there]
+                                       ("rolz", farc_codecs.rolz_native()),
+                                       ("tor", farc_codecs.tor_native()),
+                                       ("grzip", farc_codecs.grzip_native())) if there]
     if not stages:
-        return "not installed (the cm stage is refused; rolz is decoded in Python)"
+        return ("not installed (the cm, tor and grzip stages are refused; rolz is decoded "
+                "in Python)")
     return ", ".join(stages)
 
 

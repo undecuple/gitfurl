@@ -41,7 +41,7 @@ jobs:
         run: |
           ruff check .
           PYTHONPATH=src python -m pytest -q
-      # The native decoder module (gitfurl._codecs: the cm and rolz stages), built the way the
+      # The native decoder module (gitfurl._codecs: the cm, rolz, tor and grzip stages), built the way the
       # native job in ci.yml builds it, so the program can decode the cm stage.
       - name: Rust toolchain (pinned; rustup is on the runner)
         run: |
@@ -65,7 +65,7 @@ jobs:
         run: |
           ./dist/gitfurl cli --version
           ./dist/gitfurl cli doctor | tee doctor.txt
-          grep -qx "native decoders: cm, rolz" doctor.txt || { echo "the native module is not in the program"; exit 1; }
+          grep -qx "native decoders: cm, rolz, tor, grzip" doctor.txt || { echo "the native module is not in the program"; exit 1; }
           # The window should stay open until timeout stops it (exit status 124). The status
           # is taken inside xvfb-run: its own exit status can also report a failed clean-up
           # of its temporary folder (status 5), which says nothing about the program.

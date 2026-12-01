@@ -65,7 +65,7 @@ With `--run` you can preview a plan without installing gitfurl:
 
 ### Nix (source checkout)
 
-In the repository folder: `nix run .` starts the app, `nix build .` builds it, and `nix profile install .` installs it into your profile. The package includes tkinter, the native cm and rolz decoders, the icons and a menu entry. Wine, umu-run and optional tools such as bubblewrap are not included; put the ones you need on PATH. `nix run . -- cli doctor` shows whether the decoders are there.
+In the repository folder: `nix run .` starts the app, `nix build .` builds it, and `nix profile install .` installs it into your profile. The package includes tkinter, the native cm, rolz, tor and grzip decoders, the icons and a menu entry. Wine, umu-run and optional tools such as bubblewrap are not included; put the ones you need on PATH. `nix run . -- cli doctor` shows whether the decoders are there.
 
 ### Use it
 
