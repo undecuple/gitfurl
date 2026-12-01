@@ -32,9 +32,9 @@ Gitfurl is a Linux app with a window and a command line. You give it a Windows i
 
 > **Current release: [v1.6.0](https://github.com/undecuple/gitfurl/releases/tag/v1.6.0).** The Linux x86-64 program includes the native cm and rolz decoders. The release build checked that the program reports both decoders and that its window stays open for 6 seconds on a virtual display. Whether any particular installer works is not known. See [tested setups and known issues](docs/status.md).
 
-![The Library page: a list of Wine prefixes](docs/screenshot.png)
+![The Library page: three Wine prefixes, each with its folder, a Delete button and the word ready](docs/screenshot.png)
 
-*The Library page with demo prefixes (empty folders). No installer was run to make this picture. It was taken before v1.6.0, which changed the colours and added optional guided pages. More pictures are in the [user guide](docs/user-guide.md).*
+*The Library page on 2026-11-30, with three demo prefixes (empty folders) in a demo home folder, on a virtual display. No installer or Wine was run. The footer's "Wine: ok" and "umu-run: missing" were set by the screenshot script. More pictures are in the [user guide](docs/user-guide.md).*
 
 ## Getting started
 

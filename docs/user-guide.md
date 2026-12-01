@@ -24,19 +24,15 @@ Running a Windows installer under Wine by hand works, until it does not. Gitfurl
 - **You want a stricter box.** The repository has a bubblewrap wrapper that runs an installer with no network and an empty home folder. It is a manual script, tested on NixOS only, and it opens no window.
 
 ## Screenshots
-These were made on 2026-11-27 from the code after 1.4.0, so they do not show the 1.6.0 colours. They were taken on a virtual display, in a demo home folder (`/home/demo`) with empty example prefixes. No installer, Wine or other program was run: the screenshot script replaced the tool checks, the memory-limit check and the run itself with stand-ins. The "installer" is a small file that only looks like a Windows program.
+These were made on 2026-11-30 from the code after 1.6.0 with [tools/screenshots.py](../tools/screenshots.py), on a virtual display, in a demo home folder (`/home/demo`) with three empty example prefixes. The installer is a synthetic Inno Setup file built by the test helpers, with one small FreeArc archive of made-up data beside it; it is not a real program. No installer, Wine or other program was run: the screenshot script replaced the tool checks (the Wine, bubblewrap and platform lines, umu-run missing) and the memory-limit check with stand-ins. More pictures are in the sections below.
 
-![A prefix's page with an installer chosen: the checklist, the installer field and the options, with the memory limit on](screenshot-plan.png)
+![A prefix's page with an installer chosen: the installer field, Setup's tasks, the options, Advanced options collapsed and the plan](screenshot-plan.png)
 
-*Before a run: the checklist, the chosen installer and the options. Nothing runs until you approve the plan.*
+*Before a run: the chosen installer, Setup's choices (shown for information on this route), the options, Advanced options collapsed, and the plan. The installer's archive can be unpacked by gitfurl itself, so the plan says Setup is not run. Nothing runs until you approve the plan.*
 
-![A run in progress: the progress bar at 58 percent, with payload read, rate, estimate, data written and the process count, and the Timeline card below it](screenshot-run.png)
+![The Settings page: Wine, bubblewrap, umu-run and platform, the Window card (text size, reduce motion, remember window size, language) and the installation defaults](screenshot-settings.png)
 
-*During a run. The bar and the progress line were set by the screenshot script to show what a run looks like; they are not readings of a real process. In the Timeline card, the first four rows (route, prefix, nothing unpacked, your approval) are gitfurl's own, from the plan; the last three (Setup started, a window opened, the progress row) were added by the script in the run's own wording.*
-
-![The Settings page: Wine, bubblewrap, umu-run and platform, the Window card (text size, reduce motion, remember window size) and the About card](screenshot-settings.png)
-
-*Settings: the platform line, the Wine and bubblewrap versions and the missing umu-run were all set by the screenshot script.*
+*Settings: the Wine and bubblewrap versions, the missing umu-run and the platform line were all set by the screenshot script.*
 
 ## Before you start
 You need:
@@ -124,6 +120,18 @@ Open a prefix, then:
 6. When it ends, gitfurl shows the result: a headline in bold (for example "Unpacked (Setup was not run).") and the details below it, with the exit status and where the log is. The progress line says the run has ended. After an unpack, the checklist marks it done ("Done: the files are in ...") and Run stays off, because gitfurl only unpacks into a new folder: to unpack the same installer again, choose another prefix.
 
 If the prefix does not exist and "Create the prefix if it does not exist" is on (the default), gitfurl creates it first. If creating it fails, the installer is not run.
+
+![The approval dialog: two lines on what runs and where, the full plan in a scrolling box below them, and the Unpack and Cancel buttons](screenshot-approval.png)
+
+*The approval (step 4) for the synthetic installer in the Screenshots section, on 2026-11-30. The dialog keeps its size; the full plan scrolls in its box. The window title ("Unpack this installer?") is not in the picture because the virtual display has no title bars.*
+
+![A run in progress: the build picture, the progress bar at 47.6 percent with the amount written, rate and estimate, the Activity card on data block 2 of 2, and the Timeline below](screenshot-run.png)
+
+*During a run (step 5). This is gitfurl's own unpack of the synthetic archive. The screenshot script held it at the start of the second data block for the picture and had the progress line updated after every file instead of every few seconds; the numbers are what the unpack measured up to that point.*
+
+![The result after the unpack: three plain lines saying the files are unpacked, where they are and what to do next, with Open folder and Details](screenshot-result.png)
+
+*The result (step 6): three plain lines, with Open folder and Details for the full text. The same run as above, after the script let it finish.*
 
 ### Options (all off unless stated)
 - **Create the prefix if it does not exist** (on by default).
