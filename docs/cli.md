@@ -76,6 +76,7 @@ The **Route** column says where an option has an effect: **both**, **native** (g
 | `--allow-scan-hit` | With `--scan`: run even if ClamAV matched a signature. Never overrides a scan error. Refused without `--scan`. | off | both |
 | `--scan-timeout SECONDS` | With `--scan`: stop the scan after this long. | `600` | both |
 | `--cleanup none\|installer\|folder` | After a complete run, delete the installer, or every file in its folder. Skipped after an error, a Stop, or a kept CRC mismatch. | `none` | both |
+| `--delete-image` | Only for a disc image (`.iso`) gitfurl attaches: after a successful install (exit status 0 without a Stop; native: every CRC-32 matching), detach the disc, check that the image is the file that was read, ask a last question and delete only that file. `--yes` alone never deletes it; with `--yes` and `--delete-image` the question is answered yes. A refused or failed delete is a message ("Kept NAME.iso: reason") and does not change the exit status. See [Deleting the disc image](user-guide.md#deleting-the-disc-image). | off | both |
 | `--yes` | Approve without typing `yes`. | off | both |
 
 When an option does not apply to the route taken, the plan says so: `--apply-setup-entries` and `--keep-bad-file-crc` on the Setup route; `--wine-addons`, `--stall-after` and, with `--route native`, the Setup-only options on the native route. Two say nothing: `--find-exe` on the native route (which lists program candidates by itself), and `--accept-bad-index-crc` on the Setup route.

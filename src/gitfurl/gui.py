@@ -17,6 +17,7 @@ from pathlib import Path
 from gitfurl import __version__
 from gitfurl import activity
 from gitfurl import approval
+from gitfurl import discdelete
 from gitfurl import media
 from gitfurl import summary as whatmod
 from gitfurl import scan as scanmod
@@ -1188,6 +1189,86 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     w.PillButton(ir, "Browse...", browse, "plain", F(T["body"]), outer=theme.PAPER_SURFACE
                  ).pack(side="left", padx=(10, 0))
 
+    # Delete the disc image after a successful install: off, shown only while the installer
+    # is the Setup on a disc gitfurl attached, back to off for another installer and after
+    # each approval. Never remembered.
+    delete_image_var = tk.BooleanVar(value=False)
+    disc_row = tk.Frame(c.body, bg=theme.PAPER_SURFACE)
+    disc_row.pack(fill="x")
+    delete_image_box = tk.Checkbutton(
+        disc_row, text=discdelete.LABEL, variable=delete_image_var, anchor="w",
+        bg=theme.PAPER_SURFACE, fg=theme.PAPER_TEXT, activebackground=theme.PAPER_SURFACE,
+        selectcolor=theme.PAPER_INPUT, highlightthickness=0, font=F(T["body"]))
+    delete_for = {"installer": None}
+
+    def disc_options(*_):
+        now = installer_var.get().strip()
+        if now != delete_for["installer"]:
+            delete_for["installer"] = now
+            delete_image_var.set(False)  # another installer: back to off
+        if on_selected_disc() and not discdelete.through_link(disc["attached"].image):
+            # Not offered for an image chosen through a link: it is never deleted.
+            if not delete_image_box.winfo_manager():
+                delete_image_box.pack(fill="x", pady=(6, 0))
+        elif delete_image_box.winfo_manager():
+            delete_image_box.pack_forget()
+
+    installer_var.trace_add("write", disc_options)
+
+    def delete_image_wanted():
+        """The attached disc whose image the user asked to delete after this run, or None."""
+        if not (delete_image_var.get() and on_selected_disc()):
+            return None
+        attached = disc["attached"]
+        return None if discdelete.through_link(attached.image) else attached
+
+    def delete_image_refused(attached, prefix) -> bool:
+        """Before the approval: an image in a place gitfurl protects is refused (a message)."""
+        problem = discdelete.place_problem(attached.image, [prefix])
+        if problem is None:
+            return False
+        messagebox.showerror("Cannot delete the disc image",
+                             f"{discdelete.shown_name(attached.image)} cannot be deleted: "
+                             f"{problem}. Turn the option off to run. Nothing was run.",
+                             parent=root)
+        return True
+
+    def delete_image_confirm(attached):
+        def ask(text):
+            return ask_approval(
+                root, "Delete the disc image?", text,
+                f"{media.plain(attached.image.path)}\n\nOnly this file is deleted: nothing "
+                "beside it, not its folder. Cancel keeps it.", "Delete")
+        return ask
+
+    def delete_image_finish(success: bool, why: str, log_path=None, prefix=None):
+        """After the run, before its timeline ends: discdelete.finish() for the disc chosen
+        at the approval. The outcome is added to the result line, the timeline and the log;
+        it never changes how the run is shown to have ended."""
+        attached, pending["delete_image"] = pending.get("delete_image"), None
+        if attached is None:
+            return
+        pending["disc_hold"] = True
+        try:
+            outcome = discdelete.finish(attached.image, attached, success=success, why_not=why,
+                                        confirm=delete_image_confirm(attached),
+                                        prefixes=[prefix] if prefix is not None else ())
+        except Exception as exc:  # noqa: BLE001 - a message, never a failed run
+            outcome = discdelete.Outcome(False, discdelete.shown_name(attached.image),
+                                         f"an error ({exc})")
+        finally:
+            pending["disc_hold"] = False
+        if attached.device is None and disc["attached"] is attached:  # detached: not in use
+            disc["attached"] = None
+            installer_var.set("")
+        line = outcome.line()
+        status_var.set(f"{status_var.get()}\n{line}".strip())
+        tl = tl_state["tl"]
+        if tl is not None and not tl_state.get("preview"):
+            tl.add("cleanup", line, "you chose to delete the disc image after this run")
+            timeline_tick()
+        discdelete.append_log(log_path, line)
+
     def segmented_for(var, choices, after=None):
         def build(parent):
             f = tk.Frame(parent, bg=parent.cget("bg"))
@@ -1818,7 +1899,8 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         tl = tl_state["tl"]
         if busy["on"] or tl is None or tl.ended or tl_state.get("preview"):
             return  # still running (a second approval after a scan match started it again)
-        if str(root.tk.call("grab", "current")):  # a dialog is open (the scan's second
+        if pending.get("disc_hold") or str(root.tk.call("grab", "current")):  # a dialog
+            # is open (the delete question, or the scan's second
             root.after(200, timeline_finish)  # question): its answer decides the end
             return
         tl.save(logs_root(), tl_state["prefix"])
@@ -2600,6 +2682,9 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         except ValueError as exc:
             messagebox.showerror("Cleanup not allowed", str(exc))
             return
+        delete_disc = delete_image_wanted()
+        if delete_disc is not None and delete_image_refused(delete_disc, plan.prefix):
+            return
         extra = f"\n\nThe prefix does not exist yet and will be created first:\n{plan.prefix}" \
             if missing else ""
         extra += "".join(f"\n{ln}" for ln in plan_lines(plan.prefix))
@@ -2634,11 +2719,18 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             Path(installer_var.get().strip()).name, runtime_var.get(), selected_prefix(), missing,
             plan.unattended is not None, scan_plan is not None, cleanup_var.get() != "none")
         extra += disc_note()
+        if delete_disc is not None:
+            line = discdelete.plan_line(delete_disc.image)
+            summary += f"\n{line[0].upper()}{line[1:]}."
+            extra += f"\n\n{line[0].upper()}{line[1:]}."
         if not ask_approval(root, "Run this installer?", summary, f"{text}{extra}\n\n{WARNING}",
                             "Run installer"):
             return
         pending["cleanup"] = clean
         cleanup_var.set("none")  # one run at a time; choose again for the next
+        pending["delete_image"] = delete_disc
+        pending["delete_prefix"] = plan.prefix
+        delete_image_var.set(False)  # one run at a time; choose again for the next
         if plan.unattended is not None:
             message = ("Preparing the prefix, then running the installer without its windows."
                        if missing else "Installer running without its windows.")
@@ -2689,17 +2781,28 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             messagebox.showerror("Cannot run", "\n\n".join(native_stop_text(s) for s in stops)
                                  + "\n\nNothing was run, created or written.")
             return
+        delete_disc = delete_image_wanted()
+        if delete_disc is not None and delete_image_refused(delete_disc, xplan.prefix):
+            return
         text = native_plan_text(plan, det, memory_lines=mem_lines,
                                 preflight=measure(installer, xplan.prefix).describe(),
                                 wine_addons=addons_var.get())
         summary = approval.native_summary(installer.name, xplan.target, xplan.prefix_name,
                                           plan.create_prefix, scan_plan is not None,
                                           cleanup_var.get() != "none")
-        if not ask_approval(root, "Unpack this installer?", summary, text + disc_note(),
-                            "Unpack"):
+        delete_text = ""
+        if delete_disc is not None:
+            line = discdelete.plan_line(delete_disc.image)
+            summary += f"\n{line[0].upper()}{line[1:]}."
+            delete_text = f"\n\n{line[0].upper()}{line[1:]}."
+        if not ask_approval(root, "Unpack this installer?", summary,
+                            text + disc_note() + delete_text, "Unpack"):
             return
         pending["cleanup"] = clean
         cleanup_var.set("none")  # one run at a time; choose again for the next
+        pending["delete_image"] = delete_disc
+        pending["delete_prefix"] = xplan.prefix
+        delete_image_var.set(False)  # one run at a time; choose again for the next
         start_busy("Creating the prefix, then unpacking (Setup is not run)..."
                    if plan.create_prefix else "Unpacking (Setup is not run)...", "native")
         bar.set(0)
@@ -2749,6 +2852,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             status_var.set(f"Failed: {value}")
             status_label.configure(fg=theme.paper_ink(w.RED))
             pending["cleanup"] = None
+            delete_image_finish(False, "the unpack failed")
             return True
         cleanup_line = None
         clean = pending["cleanup"]
@@ -2780,6 +2884,12 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             res.status if res is not None else value.status,
             res.result if res is not None else None, xplan.target, xplan.prefix_name,
             run_entries(), window_words(value.message or "")))
+        if res is None:
+            delete_image_finish(False, "the unpack did not complete")
+        elif stopped:
+            delete_image_finish(False, "you pressed Stop", res.log_path, xplan.prefix)
+        else:
+            delete_image_finish(*discdelete.native_success(res), res.log_path, xplan.prefix)
         refresh_list()
         refresh_plan()  # the checklist now shows the unpack as done, not as a problem
         return True
@@ -2958,6 +3068,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             status_label.configure(fg=theme.paper_ink(w.AMBER))
             show_what(wine_summary(value, ctx, cancelled=True))
             pending["cleanup"] = None
+            delete_image_finish(False, "the run was stopped", log, pending.get("delete_prefix"))
             return
         if state == "error" and isinstance(value, scanmod.ScanBlocked):
             build_progress.set("attention")
@@ -2968,6 +3079,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             if hit and not (control is not None and control.cancelled) and override(value):
                 return
             pending["cleanup"] = None
+            delete_image_finish(False, "the ClamAV scan stopped the run")
             return
         if state == "error" and kind == "prefix" and isinstance(value, PrefixStopped):
             build_progress.set("attention")
@@ -2978,6 +3090,8 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         if state == "error":
             status_var.set(f"Failed: {value}")
             status_label.configure(fg=theme.paper_ink(w.RED))
+            if kind == "install":
+                delete_image_finish(False, "the run failed")
         elif kind == "prefix":
             build_progress.set("complete" if value == 0 else "failed")
             status_var.set(f"The prefix tool exited with status {value}."
@@ -3009,6 +3123,9 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                            f"Local log: {log} (may contain your user name and paths)")
             status_label.configure(fg=theme.paper_ink(w.CYAN if status == 0 else w.AMBER))
             show_what(wine_summary(value, ctx))
+            delete_image_finish(status == 0 and not (control is not None and control.cancelled),
+                                f"the installer exited with status {status}", log,
+                                pending.get("delete_prefix"))
             if changes is not None:
                 parts = []
                 if ctx and ctx["changes"]:
@@ -3116,6 +3233,9 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                                                     for k, (f, _mk, m) in check_rows.items()},
                     "run_clicked": run_clicked,
                     "cleanup_var": cleanup_var,
+                    "delete_image_var": delete_image_var,
+                    "delete_image_box": delete_image_box,
+                    "delete_image_finish": delete_image_finish,
                     "stop_clicked": stop_clicked,
                     "status_var": status_var,
                     "head_var": head_var,

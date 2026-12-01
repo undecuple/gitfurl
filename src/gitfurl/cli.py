@@ -10,6 +10,7 @@ from pathlib import Path
 
 from gitfurl import __version__
 from gitfurl import summary
+from gitfurl import discdelete
 from gitfurl.media import AttachedDisc, DiscError, plain
 from gitfurl.media import probe as probe_disc
 from gitfurl.activity import CliProgress, wine_progress_text
@@ -153,6 +154,12 @@ def build_parser() -> argparse.ArgumentParser:
     inst.add_argument("--cleanup", choices=MODES, default="none",
                       help="after a successful install (exit status 0), delete the installer "
                            "file or its whole folder; default: none")
+    inst.add_argument("--delete-image", action="store_true",
+                      help="for a disc image (.iso) gitfurl attaches: after a successful "
+                           "install, detach the disc and delete the image file (only that "
+                           "file), after a last question. --yes alone never deletes it; with "
+                           "--yes and --delete-image the question is answered yes. Off by "
+                           "default; never remembered")
     inst.add_argument("--scan", action="store_true",
                       help="scan the installer and the files beside it with the clamscan on PATH "
                            "first; a match or a scan error stops the run (a scan error can "
@@ -385,24 +392,114 @@ def _on_disc(args, image) -> int:
     if getattr(args, "cleanup", "none") != "none":
         print(f"error: {DISC_REFUSAL}. Nothing was attached or run.", file=sys.stderr)
         return 1
+    delete = getattr(args, "delete_image", False)
+    if delete:
+        # An image chosen through a link is kept (the plan line says so); no early error.
+        problem = None if discdelete.through_link(image) else discdelete.place_problem(image)
+        if problem:
+            print(f"error: --delete-image: {discdelete.shown_name(image)} cannot be deleted: "
+                  f"{problem}. Nothing was attached or run.", file=sys.stderr)
+            return 1
+        print(f"  {discdelete.plan_line(image, args.dry_run)}")
     if not args.yes:
         refused = _confirm("Type 'yes' to attach the disc read-only: ", "Nothing was attached.")
         if refused is not None:
             return refused
+    hook = None
     try:
         with AttachedDisc(image) as disc:
             print(f"attached read-only at {plain(disc.mountpoint)} ({disc.device}); "
                   f"Setup on the disc: {plain(disc.setup)}")
             args.installer = str(disc.setup)
+            if delete:
+                hook = args.disc_delete = _DiscDelete(image, disc, args)
             status = _command(args)
     except DiscError as exc:  # a disc left attached is named, with the commands to remove it
         print(f"error: {exc}.", file=sys.stderr)
+        if hook is not None and hook.outcome is None and not args.dry_run:
+            print(discdelete.Outcome(False, discdelete.shown_name(image),
+                                     "the disc was not detached cleanly").line())
         return 1
+    if hook is not None and hook.outcome is None and not args.dry_run:
+        print(discdelete.Outcome(False, discdelete.shown_name(image),
+                                 "the install did not complete").line())
     print("the disc was unmounted and its loop device removed")
     return status
 
 
+LINKED_IMAGE = ("this is a link, which gitfurl does not open as a disc image; "
+                + discdelete.LINK_REASON)
+
+
+class _DiscDelete:
+    """--delete-image for the disc attached in _on_disc: discdelete.finish() once, at the end
+    of the run and before its timeline ends, with the outcome in the timeline, the log and the
+    output. It never changes the run's exit status."""
+
+    def __init__(self, image, disc, args):
+        self.image, self.disc, self.args = image, disc, args
+        self.outcome = None
+
+    def confirm(self, text: str) -> bool:
+        print(f"disc image: {plain(self.image.path)}")  # the full path, as the window shows it
+        if self.args.yes:  # only together with --delete-image (this object exists only then)
+            print(f"{text} yes (--yes with --delete-image)")
+            return True
+        if not sys.stdin.isatty():
+            print(f"{text} No terminal to ask on; the image is kept.")
+            return False
+        try:
+            return input(f"{text} Type 'yes' to delete it (anything else keeps it): ") \
+                .strip() == "yes"
+        except EOFError:
+            return False
+
+    def after(self, tl, success: bool, why: str, log_path=None, prefix=None) -> None:
+        if self.outcome is not None or self.args.dry_run:
+            return
+        try:
+            self.outcome = discdelete.finish(self.image, self.disc, success=success,
+                                             why_not=why, confirm=self.confirm,
+                                             prefixes=[prefix] if prefix is not None else ())
+        except (Exception, KeyboardInterrupt) as exc:  # noqa: BLE001 - a message, never a failure
+            self.outcome = discdelete.Outcome(
+                False, discdelete.shown_name(self.image),
+                "interrupted" if isinstance(exc, KeyboardInterrupt) else f"an error ({exc})")
+        line = self.outcome.line()
+        print(line)
+        if tl is not None:
+            tl.add("cleanup", line, "you chose --delete-image for this disc image")
+        discdelete.append_log(log_path, line)
+
+
+def _disc_after(args, tl, success: bool, why: str, log_path=None, prefix=None) -> None:
+    hook = getattr(args, "disc_delete", None)
+    if hook is not None:
+        hook.after(tl, success, why, log_path, prefix)
+
+
+def _disc_then_end(args, tl, prefix_name: str, what: str, why_end: str, success: bool,
+                   why: str, log_path=None, prefix=None) -> None:
+    """--delete-image's step (if chosen), then the timeline's end row, which is written even
+    if that step fails. The install's exit status is not changed by it."""
+    try:
+        _disc_after(args, tl, success, why, log_path, prefix)
+    finally:
+        _end_timeline(tl, prefix_name, what, why_end)
+
+
+def _disc_lines(args) -> list[str]:
+    hook = getattr(args, "disc_delete", None)
+    return [discdelete.plan_line(hook.image, args.dry_run)] if hook is not None else []
+
+
 def _command(args) -> int:
+    if getattr(args, "delete_image", False) and getattr(args, "disc_delete", None) is None:
+        linked = os.path.islink(os.path.expanduser(args.installer))
+        print("error: --delete-image applies only to a disc image (.iso) that gitfurl "
+              "attaches" + (f" ({LINKED_IMAGE})" if linked else "") + ". Nothing was run.",
+              file=sys.stderr)
+        return 1
     if getattr(args, "cleanup", "none") != "none" and \
             on_read_only_mount(Path(args.installer).expanduser()):
         # A Setup on a disc (attached here or mounted some other way): also in a dry run.
@@ -516,6 +613,8 @@ def _command(args) -> int:
                         unpacked=setup_unpacked(installer, det, links)).describe().splitlines():
         print(f"  {line}")
     print("Running an installer can expose files the current user can access.")
+    for line in _disc_lines(args):
+        print(line)
     if folder_stop:
         print(f"a real run would stop now: {folder_stop}")
     return 0
@@ -1068,6 +1167,8 @@ def _real_install(args, det, choice, links=None, picked=None, folders=(None, Non
     print("Ctrl-C stops this run gracefully (see docs/user-guide.md for what it leaves behind).")
     if args.cleanup != "none":
         print("After the installer exits with status 0, " + clean.describe())
+    for line in _disc_lines(args):
+        print(line)
     tl = _new_timeline(args, det, choice, plan.prefix, not missing, args.create_prefix,
                        picked=picked)
     if not args.yes:
@@ -1093,16 +1194,18 @@ def _real_install(args, det, choice, links=None, picked=None, folders=(None, Non
             on_line=lambda line: print(line, flush=True))
         status, log_path, changes = result
     except MemoryLimitError as exc:
-        _end_timeline(tl, args.prefix, "Not run: the memory limit could not be used", str(exc))
+        _disc_then_end(args, tl, args.prefix, "Not run: the memory limit could not be used",
+                       str(exc), False, "the installer was not run")
         print(f"error: {exc}. {MEMORY_OFF_HINT}", file=sys.stderr)
         return 2
     except (RuntimeError, ValueError) as exc:
-        _end_timeline(tl, args.prefix, "Failed", str(exc))
+        _disc_then_end(args, tl, args.prefix, "Failed", str(exc), False, "the run failed")
         print(f"error: {exc}", file=sys.stderr)
         return 1
     except KeyboardInterrupt as exc:
-        _end_timeline(tl, args.prefix, "Interrupted (Ctrl-C)",
-                      "the run was not completed; see the log")
+        _disc_then_end(args, tl, args.prefix, "Interrupted (Ctrl-C)",
+                       "the run was not completed; see the log", False,
+                       "the run was interrupted")
         if getattr(exc, "scan_interrupted", False):
             print("interrupted during the ClamAV scan. " + "; ".join(exc.notes) + ". Nothing "
                   "was run or created.", file=sys.stderr)
@@ -1125,7 +1228,8 @@ def _real_install(args, det, choice, links=None, picked=None, folders=(None, Non
         if args.cleanup != "none":
             print("cleanup: skipped, the run was cancelled")
             tl.add("cleanup", "Cleanup skipped", "the run was cancelled")
-        _end_timeline(tl, args.prefix, "Cancelled.", "the run was stopped, not completed")
+        _disc_then_end(args, tl, args.prefix, "Cancelled.", "the run was stopped, not completed",
+                       False, "the run was stopped", log_path, plan.prefix)
         if args.detailed_log:
             print(f"event log: {Path(log_path).with_suffix('.events.jsonl')}")
         print(f"local log: {log_path} (may contain your username and local paths)")
@@ -1146,9 +1250,11 @@ def _real_install(args, det, choice, links=None, picked=None, folders=(None, Non
         else:
             print("cleanup: skipped, the installer did not exit with status 0")
             tl.add("cleanup", "Cleanup skipped", "the installer did not exit with status 0")
-    _end_timeline(tl, args.prefix, f"Installer exited with status {status}",
-                  "0 usually means it finished" if status == 0 else
-                  "a non-zero status does not say why; read the log")
+    _disc_then_end(args, tl, args.prefix, f"Installer exited with status {status}",
+                   "0 usually means it finished" if status == 0 else
+                   "a non-zero status does not say why; read the log",
+                   status == 0 and not control.cancelled,
+                   f"the installer exited with status {status}", log_path, plan.prefix)
     if changes is not None:
         if args.show_changes:
             print(changes.describe())
@@ -1273,6 +1379,8 @@ def _native_install(args, installer, det, choice, links=None, picked=None) -> in
         print("DRY RUN: nothing was executed, created or changed.")
     for line in plan.describe():
         print(line)
+    for line in _disc_lines(args):
+        print(line)
     if args.wine_addons:
         print("--wine-addons does not apply to the native route: its wineboot always runs "
               "without Wine's Mono and Gecko dialogs (the unpack needs neither)")
@@ -1326,8 +1434,15 @@ def _native_install(args, installer, det, choice, links=None, picked=None) -> in
         if refused is not None:
             return refused
     approval_entry(tl, "yes" if args.yes else "typed")
-    status = _native_steps(args, plan, xplan, scan_plan, clean, create, tl)
-    _end_timeline(tl, prefix_name, NATIVE_HEADLINES.get(status, "Not unpacked."))
+    status = None
+    try:
+        status = _native_steps(args, plan, xplan, scan_plan, clean, create, tl)
+    finally:
+        # A run that ended before the unpack's result (a scan stop, the prefix creation
+        # failed, an error): the image is kept. After a result, _native_steps has already
+        # decided (then a no-op). The timeline ends either way.
+        _disc_then_end(args, tl, prefix_name, NATIVE_HEADLINES.get(status, "Not unpacked."), "",
+                       False, "the unpack did not complete")
     return status
 
 
@@ -1422,6 +1537,7 @@ def _native_steps(args, plan, xplan, scan_plan, clean, create, tl) -> int:
         else:
             print("cleanup: skipped, the unpack did not complete")
             tl.add("cleanup", "Cleanup skipped", "the unpack did not complete")
+    _disc_after(args, tl, *discdelete.native_success(res), res.log_path, xplan.prefix)
     if res.events_path is not None:
         print(f"event log: {res.events_path}")
     print(f"local log: {res.log_path} (may contain your username and local paths)")
