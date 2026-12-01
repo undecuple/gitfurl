@@ -21,6 +21,7 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ### Fixed
 
+- The container's entry point starts `python3 -P -m gitfurl`, so a `gitfurl` folder in the working folder is never imported instead (gitfurl itself comes from `PYTHONPATH=/app/src`).
 - Support reports: the setup's own names (title, version name, publisher, folder and group parts, files and folders its script names) are written into each run log's header and replaced in the report also after the installer is gone; a host or user name that is a plain word no longer changes gitfurl's and Inno Setup's own wording ("message box", "User chose"). After an unattended run, Setup's own log is kept next to the run's log (`<prefix>-<stamp>.setup.log`, mode 0600, its last 4 MiB) and the report shows its last lines, scrubbed.
 - The Setup route's "payload read" no longer falls back to 0 once Setup has read its archives and closed them; the last position seen is kept, and the progress line says the files are closed.
 - Support reports keep Inno Setup's own success line: gitfurl's run result quoted 'Installation process succeeded.', and the report replaced the quote as unknown text.

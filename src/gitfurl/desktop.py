@@ -53,6 +53,9 @@ def launch_argv(env: dict[str, str] | None = None) -> tuple[list[str], str | Non
     found = shutil.which("gitfurl", path=env.get("PATH"))
     if found:
         return [os.path.abspath(found)], None
+    # No -P here: Path= below is the folder that holds the package, and `-m` finds an
+    # uninstalled checkout through that working folder. -P would drop it from sys.path
+    # ("No module named gitfurl"), and that folder is gitfurl's own, so -P gains nothing.
     return ([os.path.abspath(sys.executable), "-m", "gitfurl"],
             str(Path(__file__).resolve().parent.parent))
 
