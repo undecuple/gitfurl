@@ -209,7 +209,8 @@ class CliTests(Base):
         self.assertNotIn("Games", "\n".join(ln for ln in out.splitlines()
                                             if "Install folder" in ln))
         logs = self.state / "gitfurl" / "logs"
-        log = next(logs.glob("p1-*.log")).read_text()
+        log = next(p for p in logs.glob("p1-*.log")
+                   if not p.name.endswith(".setup.log")).read_text()  # not Setup's own log
         self.assertIn(f"Install folder {folder} exists.", log)
         self.assertEqual(len(list(logs.glob("p1-*.setup.log"))), 1)  # Setup's log, kept
         rep = report.build_report("p1", wine_version="wine-11.0", umu=False).text
