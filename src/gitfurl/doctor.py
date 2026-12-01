@@ -206,6 +206,13 @@ def _clamscan_lines(t: ToolReport) -> list[str]:
     note = " (optional, for --scan; gitfurl never updates its database)"
     if t.problem:
         return [f"clamscan: unavailable ({t.problem}){note}"]
+    engine, database = clamscan_facts(t)
+    return [f"clamscan: {engine} at {t.path}{note}", *(f"  {ln}" for ln in database)]
+
+
+def clamscan_facts(t: ToolReport) -> tuple[str, list[str]]:
+    """(the engine, "ClamAV 1.4.1" or "version not recognised"; the database lines) of a
+    clamscan that was found."""
     from gitfurl.scan import NO_DATABASE, database_info, describe_database, parse_version
 
     info = parse_version(t.version or "")
@@ -214,5 +221,4 @@ def _clamscan_lines(t: ToolReport) -> list[str]:
         if found.db_version is not None:
             info = found
     engine = f"ClamAV {info.engine}" if info.engine else "version not recognised"
-    return [f"clamscan: {engine} at {t.path}{note}",
-            *(f"  {ln}" for ln in describe_database(info))]
+    return engine, list(describe_database(info))
