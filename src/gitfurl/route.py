@@ -43,7 +43,8 @@ from datetime import datetime
 from pathlib import Path
 
 from gitfurl import farc
-from gitfurl.prefixes import MENU_LINE, wineboot_env
+from gitfurl.prefixes import MENU_BUILDER_OFF, MENU_LINE, wineboot_env
+from gitfurl.prefixrecord import RECORD_LINE
 from gitfurl.detect import (
     CONF_LIKELY,
     ROUTE_NATIVE,
@@ -413,7 +414,8 @@ class NativeInstallPlan:
                  "turns off Wine's Mono and Gecko install dialogs, so this step needs no "
                  "answer, and the prefix has no Mono or Gecko, which the unpack does not "
                  f"need; {MENU_LINE}); if it does not finish, the prefix is marked incomplete "
-                 "and gitfurl will not unpack into it; this is the only Wine step")
+                 "and gitfurl will not unpack into it; this is the only Wine step; "
+                 f"{RECORD_LINE}")
         links = self.choice.links
         if links is not None and links.ok:
             lines.append(f"names: {links.stands_for()}; the native route reads these archives "
@@ -510,7 +512,8 @@ def listings(plan, prefix_name: str) -> list[str]:
             rel = Path(path).relative_to(plan.dest)
             win = plan.target + "\\" + "\\".join(rel.parts)
             out.append(f"  {clean(str(rel), 160)} ({farc._size(size)})")
-            out.append(f"    start it with: WINEPREFIX={shlex.quote(str(plan.prefix))} wine "
+            out.append(f"    start it with: WINEPREFIX={shlex.quote(str(plan.prefix))} "
+                       f"WINEDLLOVERRIDES={shlex.quote(MENU_BUILDER_OFF)} wine "
                        f"{shlex.quote(clean(win, 300))}")
     else:
         out.append("program candidates: none found (no .exe that looks like a program)")

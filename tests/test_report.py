@@ -494,7 +494,7 @@ class RealFormatNativeRun(NativeBase):
                      "Opened <archive-1>.bin: 2 files in 1 data block",
                      "installer: <installer-folder>/<installer>.exe",
                      "destination: C:\\Games\\<prefix> (<prefix-path>/drive_c/Games/<prefix>)",
-                     "WINEPREFIX=<prefix-path> wine 'C:\\Games\\<prefix>\\",
+                     "WINEPREFIX=<prefix-path> WINEDLLOVERRIDES=winemenubuilder.exe=d wine 'C:\\Games\\<prefix>\\",
                      "start: route=native, files=5, total_bytes=about 48 KB, archives=2",
                      "every CRC-32 matched the archive's index"):
             self.assertIn(kept, text, kept)

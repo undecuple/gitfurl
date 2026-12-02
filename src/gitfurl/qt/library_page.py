@@ -3,7 +3,8 @@
 The same list, states, guards and plans as the classic window's Library (planview.library_rows,
 prefix_create_plan, prefix_delete.plan_delete_prefix and window_text). The page only shows them
 and calls the window back; the window asks for every approval and runs the action. Check files
-(read-only, so it needs no approval) opens its own small dialog (qt.checkdialog). Nothing here
+(read-only, so it needs no approval) opens its own small dialog (qt.checkdialog), as does
+Program… (qt.programdialog: choose the program, copy its start command). Nothing here
 creates, starts or deletes anything."""
 from __future__ import annotations
 
@@ -34,12 +35,32 @@ NEW_LEAD = "A new, empty prefix in the games folder, made with the runtime chose
            "Advanced section ({runtime}). Nothing runs before you approve its plan."
 
 
+def program_detail(name: str) -> str:
+    """The card's line: the recorded runtime (or that it is not recorded) and the program
+    chosen for the prefix (gitfurl.prefixrecord). Reads gitfurl's own small record and,
+    without one, the heads of its own logs of runs in this prefix."""
+    from gitfurl import prefixrecord as pr
+
+    record = pr.load(name)
+    known, problem = pr.usable_runtime(name)
+    if known is None:
+        runtime = pr.UNUSABLE if record.problem else pr.NOT_RECORDED
+    else:
+        runtime = "runtime: Proton" if known.kind == "proton" else "runtime: Wine"
+        if known.source:
+            runtime += " (from a log; not recorded)"
+        if problem:
+            runtime += " (not found)"
+    program = (f"program: {record.program.windows()}" if record.program else pr.NO_PROGRAM)
+    return f"{runtime} · {program}"
+
+
 class PrefixCard(QFrame):
     """One prefix: its block, name, folder and state, and its actions. It takes the keyboard
     focus (Tab, a click, or Up and Down in the Library); `keys(card, key)` gets the keys it
     is sent (Enter and Return open it) and says whether it used the key."""
 
-    def __init__(self, name: str, path, state: str, actions, keys=None):
+    def __init__(self, name: str, path, state: str, actions, keys=None, detail: str = ""):
         super().__init__(objectName="section")
         self.name, self.state = name, state
         self.keys = keys
@@ -54,6 +75,10 @@ class PrefixCard(QFrame):
         col.setSpacing(2)
         col.addWidget(label(name, "cardname", wrap=False))
         col.addWidget(label(short_home(path), "muted"))
+        self.detail = label(detail, "muted")  # the runtime and the chosen program
+        col.addWidget(self.detail)
+        if not detail:  # hidden only: setVisible(True) before it has a parent would open it
+            self.detail.hide()  # as a window of its own
         row.addLayout(col, 1)
         self.state_label = label(state, "cardstate", wrap=False)
         restyle(self.state_label, state=state.replace(" ", ""))
@@ -81,6 +106,7 @@ class LibraryPage:
         self.create_fn, self.delete_fn, self.use_fn = create, delete, use
         self.last_run_fn, self.runtime, self.busy = last_run, runtime, busy
         self.check_args: dict = {}  # tests: {"check": a stand-in for checkfiles.check}
+        self.program_args: dict = {}  # tests: {"clipboard": a stand-in for the clipboard}
         self.widget, lay = scroll_page("Library", core.LIBRARY_LEAD)
         self.games_note = label("", "warn")  # the games folder: a lost drive, old prefixes
         self.games_note.hide()
@@ -143,13 +169,15 @@ class LibraryPage:
             actions = []
             if state == "ready":
                 actions.append(("use", "Use in Build", self.use_fn))
+                actions.append(("program", "Program…", self.choose_program))
             last = tlmod.latest(logs, name)
             if last is not None:
                 actions.append(("last", "Last run", lambda n, p=last: self.last_run_fn(n, p)))
             if state != "not created yet":
                 actions.append(("check", "Check files", self.check_files))
             actions.append(("delete", "Delete…", self.delete_fn))
-            card = PrefixCard(name, path, state, actions, self.card_key)
+            card = PrefixCard(name, path, state, actions, self.card_key,
+                              program_detail(name) if state == "ready" else "")
             self.cards_lay.addWidget(card)
             self.cards[name] = card
         self.empty.setVisible(not rows)
@@ -228,6 +256,26 @@ class LibraryPage:
         dialog.start()
         self.show_dialog(dialog)
         return dialog
+
+    def choose_program(self, name: str):
+        """Program…: choose the program to start in `name` and copy its start command
+        (qt.programdialog). Nothing is started."""
+        from gitfurl.qt.programdialog import ProgramDialog
+
+        if self.busy():
+            return None
+        dialog = ProgramDialog(self.widget.window(), name, **self.program_args)
+        dialog.finished.connect(lambda _r, n=name: self.update_detail(n))
+        dialog.finished.connect(dialog.deleteLater)
+        self.show_dialog(dialog)
+        return dialog
+
+    def update_detail(self, name: str) -> None:
+        card = self.cards.get(name)
+        if card is not None:
+            text = program_detail(name)
+            card.detail.setText(text)
+            card.detail.setVisible(bool(text))
 
     @staticmethod
     def show_dialog(dialog) -> None:

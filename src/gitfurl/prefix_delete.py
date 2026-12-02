@@ -68,6 +68,7 @@ class DeletePlan:
     kept: list[tuple[Path, str]] = field(default_factory=list)  # look-alikes kept, and why
     notes: list[str] = field(default_factory=list)
     env: dict[str, str] | None = None
+    record: Path | None = None  # gitfurl's record of the prefix (prefixrecord), if any
 
     def describe(self) -> list[str]:
         from gitfurl.timeline import size_text
@@ -87,6 +88,9 @@ class DeletePlan:
             out.append("no menu entry of gitfurl's for this prefix was found")
         for p, why in self.kept:
             out.append(f"keep {p}: {why}")
+        if self.record is not None:
+            out.append(f"remove gitfurl's own record file of this prefix (its runtime and "
+                       f"chosen program) once the prefix folder is gone: {self.record}")
         out += list(self.notes)
         out.append("This cannot be undone. Nothing else is deleted: no other prefix, not "
                    "~/.wine, not gitfurl.desktop. Everything is checked again just before "
@@ -388,7 +392,9 @@ def plan_delete_prefix(name: str, env: dict[str, str] | None = None, *, busy: st
     running, using = _defaults(running, using)
     path, st = _checks(name, env, busy, running, using)
     _no_mounts(path, mountinfo)
-    plan = DeletePlan(name, path, (st.st_dev, st.st_ino), env=env)
+    from gitfurl.prefixrecord import existing
+
+    plan = DeletePlan(name, path, (st.st_dev, st.st_ino), env=env, record=existing(name, env))
     _count(plan)
     _plan_menu(plan)
     return plan
@@ -406,6 +412,7 @@ class DeleteResult:
     removed_dirs: int = 0
     folder_gone: bool = False
     menu_removed: list[Path] = field(default_factory=list)
+    record_removed: Path | None = None
     left: list[str] = field(default_factory=list)  # "what: why"
     log_path: Path | None = None
     timeline_path: Path | None = None
@@ -422,6 +429,8 @@ class DeleteResult:
         else:
             out.append(f"nothing was deleted in {plan.path}")
         out += [f"removed the menu entry {p}" for p in self.menu_removed]
+        if self.record_removed is not None:
+            out.append(f"removed gitfurl's record of this prefix {self.record_removed}")
         out += [f"left: {w}" for w in self.left]
         return out
 
@@ -630,6 +639,14 @@ def perform_delete_prefix(plan: DeletePlan, *, how: str = "typed", busy: str | N
     finally:
         os.close(parent)
     _remove_menu(plan, res)
+    if plan.record is not None and res.folder_gone:
+        from gitfurl.prefixrecord import forget
+
+        try:
+            res.record_removed = forget(plan.name, plan.env)
+        except OSError as exc:
+            res.left.append(f"{plan.record}: gitfurl's record of this prefix was kept "
+                            f"({exc.strerror or exc})")
     log_dir = logs_root(plan.env) if log_dir is None else Path(log_dir)
     _write_log(plan, res, log_dir, stamp, how)
     _timeline(plan, res, log_dir, how)

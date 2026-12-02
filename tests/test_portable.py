@@ -457,7 +457,7 @@ class GuiTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as data:
             f = Path(d) / "setup.exe"
             f.write_bytes(b"")
-            with mock.patch.dict("os.environ", {"XDG_DATA_HOME": data}):
+            with mock.patch.dict("os.environ", {"XDG_DATA_HOME": data, "XDG_STATE_HOME": data}):
                 text, err = describe_plan(str(f), "p1")
         self.assertIsNone(err)
         self.assertNotIn("PORTABLE", text)

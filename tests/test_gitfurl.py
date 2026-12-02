@@ -90,7 +90,7 @@ class InstallDryRunTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as data:
             f = Path(d) / "setup.exe"
             f.write_bytes(b"")
-            with mock.patch.dict("os.environ", {"XDG_DATA_HOME": data}):
+            with mock.patch.dict("os.environ", {"XDG_DATA_HOME": data, "XDG_STATE_HOME": data}):
                 code, _, _ = run_cli("install", str(f), "--dry-run", "--prefix", "p1")
             self.assertEqual(code, 0)
             self.assertEqual(list(Path(data).iterdir()), [])
@@ -139,7 +139,7 @@ class InstallRunTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as data:
             f = Path(d) / "setup.exe"
             f.write_bytes(b"")
-            with mock.patch.dict("os.environ", {"XDG_DATA_HOME": data}), \
+            with mock.patch.dict("os.environ", {"XDG_DATA_HOME": data, "XDG_STATE_HOME": data}), \
                     mock.patch("shutil.which", return_value="/x/wine"), \
                     mock.patch("subprocess.run") as run:
                 code, _, err = run_cli("install", "--no-memory-limit", str(f), "--prefix", "nope", "--yes")
@@ -181,7 +181,7 @@ class IncompletePrefixTests(unittest.TestCase):
         from gitfurl.runner import build_plan, run_with_prefix
 
         with tempfile.TemporaryDirectory() as data, mock.patch.dict(
-            "os.environ", {"XDG_DATA_HOME": data}
+            "os.environ", {"XDG_DATA_HOME": data, "XDG_STATE_HOME": data}
         ):
             installer = Path(data) / "setup.exe"
             installer.write_bytes(b"MZ")
@@ -198,7 +198,7 @@ class IncompletePrefixTests(unittest.TestCase):
 class PrefixCreateTests(unittest.TestCase):
     def test_no_wine_changes_nothing(self):
         with tempfile.TemporaryDirectory() as data, mock.patch.dict(
-            "os.environ", {"XDG_DATA_HOME": data}
+            "os.environ", {"XDG_DATA_HOME": data, "XDG_STATE_HOME": data}
         ), mock.patch("shutil.which", return_value=None):
             code, _, err = run_cli("prefix", "create", "abc", "--yes")
             self.assertEqual(list(Path(data).iterdir()), [])
@@ -207,7 +207,7 @@ class PrefixCreateTests(unittest.TestCase):
 
     def test_not_approved_without_tty(self):
         with tempfile.TemporaryDirectory() as data, mock.patch.dict(
-            "os.environ", {"XDG_DATA_HOME": data}
+            "os.environ", {"XDG_DATA_HOME": data, "XDG_STATE_HOME": data}
         ), mock.patch("shutil.which", return_value="/x/wine"), mock.patch(
             "sys.stdin.isatty", return_value=False
         ), mock.patch("subprocess.run") as run:
@@ -219,7 +219,7 @@ class PrefixCreateTests(unittest.TestCase):
     def test_create_runs_argv_with_scoped_env(self):
         done = subprocess.CompletedProcess([], 0)
         with tempfile.TemporaryDirectory() as data, mock.patch.dict(
-            "os.environ", {"XDG_DATA_HOME": data}
+            "os.environ", {"XDG_DATA_HOME": data, "XDG_STATE_HOME": data}
         ), mock.patch("shutil.which", return_value="/x/wine"), mock.patch(
             "gitfurl.prefixes.run_in_group", return_value=done
         ) as run:
@@ -240,7 +240,7 @@ class PrefixCreateTests(unittest.TestCase):
     def test_create_with_wine_addons_keeps_wines_dialogs(self):
         done = subprocess.CompletedProcess([], 0)
         with tempfile.TemporaryDirectory() as data, mock.patch.dict(
-            "os.environ", {"XDG_DATA_HOME": data, "WINEDLLOVERRIDES": "from-shell"}
+            "os.environ", {"XDG_DATA_HOME": data, "XDG_STATE_HOME": data, "WINEDLLOVERRIDES": "from-shell"}
         ), mock.patch("shutil.which", return_value="/x/wine"), mock.patch(
             "gitfurl.prefixes.run_in_group", return_value=done
         ) as run:
@@ -255,7 +255,7 @@ class PrefixCreateTests(unittest.TestCase):
     def test_create_with_proton_runs_umu_run_with_the_proton_folder(self):
         done = subprocess.CompletedProcess([], 0)
         with tempfile.TemporaryDirectory() as data, tempfile.TemporaryDirectory() as proton, \
-                mock.patch.dict("os.environ", {"XDG_DATA_HOME": data}), \
+                mock.patch.dict("os.environ", {"XDG_DATA_HOME": data, "XDG_STATE_HOME": data}), \
                 mock.patch("shutil.which", return_value="/x/umu-run") as which, \
                 mock.patch("gitfurl.prefixes.run_in_group", return_value=done) as run:
             (Path(proton) / "proton").write_text("")
@@ -279,7 +279,7 @@ class PrefixCreateTests(unittest.TestCase):
 
     def test_proton_without_a_proton_folder_changes_nothing(self):
         with tempfile.TemporaryDirectory() as data, mock.patch.dict(
-            "os.environ", {"XDG_DATA_HOME": data}
+            "os.environ", {"XDG_DATA_HOME": data, "XDG_STATE_HOME": data}
         ), mock.patch("shutil.which", return_value="/x/umu-run"), mock.patch(
             "gitfurl.prefixes.run_in_group"
         ) as run:
@@ -295,7 +295,7 @@ class PrefixCreateTests(unittest.TestCase):
 
     def test_proton_without_umu_run_changes_nothing(self):
         with tempfile.TemporaryDirectory() as data, tempfile.TemporaryDirectory() as proton, \
-                mock.patch.dict("os.environ", {"XDG_DATA_HOME": data}), \
+                mock.patch.dict("os.environ", {"XDG_DATA_HOME": data, "XDG_STATE_HOME": data}), \
                 mock.patch("shutil.which", return_value=None):
             (Path(proton) / "proton").write_text("")
             code, _, err = run_cli("prefix", "create", "abc", "--yes", "--runtime", "proton",
@@ -306,7 +306,7 @@ class PrefixCreateTests(unittest.TestCase):
 
     def test_ctrl_c_during_prefix_creation_is_a_message_and_status_130(self):
         with tempfile.TemporaryDirectory() as data, mock.patch.dict(
-            "os.environ", {"XDG_DATA_HOME": data}
+            "os.environ", {"XDG_DATA_HOME": data, "XDG_STATE_HOME": data}
         ), mock.patch("shutil.which", return_value="/x/wine"), mock.patch(
             "gitfurl.prefixes.run_in_group", side_effect=KeyboardInterrupt
         ):
@@ -316,7 +316,7 @@ class PrefixCreateTests(unittest.TestCase):
 
     def test_existing_path_is_not_touched(self):
         with tempfile.TemporaryDirectory() as data, mock.patch.dict(
-            "os.environ", {"XDG_DATA_HOME": data}
+            "os.environ", {"XDG_DATA_HOME": data, "XDG_STATE_HOME": data}
         ), mock.patch("shutil.which", return_value="/x/wine"), mock.patch(
             "subprocess.run"
         ) as run:
@@ -334,7 +334,7 @@ class PrefixCreateTests(unittest.TestCase):
 
     def test_list(self):
         with tempfile.TemporaryDirectory() as data, mock.patch.dict(
-            "os.environ", {"XDG_DATA_HOME": data}
+            "os.environ", {"XDG_DATA_HOME": data, "XDG_STATE_HOME": data}
         ):
             (Path(data) / "gitfurl" / "prefixes" / "one").mkdir(parents=True)
             code, out, _ = run_cli("prefix", "list")
@@ -388,7 +388,7 @@ class GuiLogicTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as data:
             f = Path(d) / "set up ü.exe"
             f.write_bytes(b"")
-            with mock.patch.dict("os.environ", {"XDG_DATA_HOME": data}), \
+            with mock.patch.dict("os.environ", {"XDG_DATA_HOME": data, "XDG_STATE_HOME": data}), \
                     mock.patch("subprocess.run") as run:
                 text, err = describe_plan(str(f), "p1")
             self.assertIsNone(err)
@@ -527,9 +527,9 @@ class CreateIfMissingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as data:
             f = Path(d) / "setup.exe"
             f.write_bytes(b"")
-            plan = build_plan(f, "x", {"XDG_DATA_HOME": data})
+            plan = build_plan(f, "x", {"XDG_DATA_HOME": data, "XDG_STATE_HOME": data})
             with self.assertRaises(FileNotFoundError):
-                run_with_prefix(plan, "/x/wine", False, {"XDG_DATA_HOME": data})
+                run_with_prefix(plan, "/x/wine", False, {"XDG_DATA_HOME": data, "XDG_STATE_HOME": data})
 
 
 class CleanupTests(unittest.TestCase):
@@ -790,7 +790,7 @@ class ProgressTests(unittest.TestCase):
             (Path(data) / "gitfurl" / "prefixes" / "p1").mkdir(parents=True)
             f = Path(d) / "setup.exe"
             f.write_bytes(b"x")
-            with mock.patch.dict("os.environ", {"XDG_DATA_HOME": data}), \
+            with mock.patch.dict("os.environ", {"XDG_DATA_HOME": data, "XDG_STATE_HOME": data}), \
                     mock.patch("shutil.which", return_value="/x/wine"), \
                     mock.patch("subprocess.run") as run:
                 code, _, err = run_cli("install", "--no-memory-limit", str(f), "--prefix", "p1", "--yes",
@@ -922,7 +922,7 @@ class ReviewFixTests(unittest.TestCase):
             f = Path(d) / "setup.exe"
             f.write_bytes(b"x")
             with mock.patch("gitfurl.cli.running_as_root", return_value=True), \
-                    mock.patch.dict("os.environ", {"XDG_DATA_HOME": data}), \
+                    mock.patch.dict("os.environ", {"XDG_DATA_HOME": data, "XDG_STATE_HOME": data}), \
                     mock.patch("shutil.which", return_value="/x/wine"), \
                     mock.patch("subprocess.run") as run:
                 code1, _, err1 = run_cli("install", "--no-memory-limit", str(f), "--prefix", "p1", "--yes")
@@ -2070,7 +2070,7 @@ class PrefixGroupTests(unittest.TestCase):
             f.write_bytes(b"x")
             exc = KeyboardInterrupt()
             exc.notes = ["the processes it started were stopped"]
-            with mock.patch.dict("os.environ", {"XDG_DATA_HOME": data}), \
+            with mock.patch.dict("os.environ", {"XDG_DATA_HOME": data, "XDG_STATE_HOME": data}), \
                     mock.patch("shutil.which", return_value="/x/wine"), \
                     mock.patch("gitfurl.cli.run_tracked", side_effect=exc):
                 code, _, err = run_cli("install", "--no-memory-limit", str(f), "--prefix", "p1", "--create-prefix", "--yes")
@@ -2117,7 +2117,7 @@ class DetectTests(unittest.TestCase):
         self.assertIn("byte offset 1002", det.evidence[0].where)
         self.assertIn("5.5.0", det.evidence[0].detail)
         with tempfile.TemporaryDirectory() as data:
-            choice = choose_route(det.path, "p1", det, env={"XDG_DATA_HOME": data})
+            choice = choose_route(det.path, "p1", det, env={"XDG_DATA_HOME": data, "XDG_STATE_HOME": data})
         self.assertEqual(choice.route, ROUTE_WINE)
         self.assertIn("no FreeArc archives", choice.line())
 
@@ -2279,7 +2279,7 @@ class DetectTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as data, tempfile.TemporaryDirectory() as d:
             f = Path(d) / "setup.exe"
             f.write_bytes(b"MZ" + self.INNO)
-            with mock.patch.dict("os.environ", {"XDG_DATA_HOME": data}):
+            with mock.patch.dict("os.environ", {"XDG_DATA_HOME": data, "XDG_STATE_HOME": data}):
                 code, out, _ = run_cli("install", str(f), "--prefix", "p1", "--dry-run")
             self.assertEqual(code, 0)
             self.assertIn("Inno Setup: likely", out)
@@ -2478,7 +2478,7 @@ class FreeArcIndexInPlanTests(unittest.TestCase):
     def test_dry_run_shows_the_index_summary(self):
         with tempfile.TemporaryDirectory() as data:
             f = self.file("game.arc", make_archive(*sample_blocks()))
-            with mock.patch.dict("os.environ", {"XDG_DATA_HOME": data}):
+            with mock.patch.dict("os.environ", {"XDG_DATA_HOME": data, "XDG_STATE_HOME": data}):
                 code, out, _ = run_cli("install", str(f), "--prefix", "p1", "--dry-run")
             self.assertEqual(code, 0)
             self.assertIn("FreeArc: likely", out)

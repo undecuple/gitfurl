@@ -746,6 +746,11 @@ def execute(plan: InstallPlan, wine: str, env: dict[str, str] | None = None, run
             if scope is not None:
                 scope.start()
             started = True
+            from gitfurl.prefixrecord import record_runtime
+
+            record_runtime(plan.prefix.name, wine, "Setup run", prefix=plan.prefix,
+                           proton_path=plan.env_overrides.get("PROTONPATH")
+                           if plan.runtime == "proton" else None, env=env)
             try:
                 if run is not None:  # tests inject a fake runner
                     proc = run(argv, cwd=plan.cwd, env=child_env, stdout=log,

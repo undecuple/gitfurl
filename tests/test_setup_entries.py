@@ -327,7 +327,8 @@ class PlanTests(EntriesBase):
         lines = sc.text.splitlines()
         self.assertTrue(lines[0].startswith("# Written by gitfurl"))
         self.assertIn("Name=Play the Game", lines)
-        self.assertIn(f"Exec=env WINEPREFIX={self.prefix} wine "
+        self.assertIn(f"Exec=env WINEPREFIX={self.prefix} "
+                      "WINEDLLOVERRIDES=winemenubuilder.exe=d wine "
                       '"C:\\\\\\\\Games\\\\\\\\p1\\\\\\\\bin\\\\\\\\Game.exe" -w "a b"', lines)
         self.assertIn(f"Path={self.prefix}/drive_c/Games/p1", lines)
         self.assertIn("X-Gitfurl-Generated=true", lines)

@@ -32,6 +32,7 @@ from gitfurl.prefixes import (
     wineboot_env,
     wineboot_line,
 )
+from gitfurl.prefixrecord import RECORD_LINE
 from gitfurl.preflight import measure
 from gitfurl.route import ROUTE_CHOICES, ROUTE_NATIVE, choose_route, setup_unpacked
 from gitfurl.runner import (
@@ -262,6 +263,11 @@ def build_parser() -> argparse.ArgumentParser:
     _complete_as("prefix", delete.add_argument("name"))
     delete.add_argument("--dry-run", action="store_true", help="show the plan; change nothing")
     delete.add_argument("--yes", action="store_true", help="approve without prompting")
+    startcmd = pre_sub.add_parser(
+        "start-command", help="print the command that would start the program chosen for a "
+                              "prefix (in the window's Library) with its recorded runtime; "
+                              "nothing is run: exit 0 printed, 2 no program chosen, 1 refused")
+    _complete_as("prefix", startcmd.add_argument("name", help="the prefix name"))
     desk = sub.add_parser(
         "desktop-entry",
         help="add (or with --remove, remove) an application-menu entry for the window, in "
@@ -714,6 +720,7 @@ def _command(args) -> int:
     for k, v in plan.env_overrides.items():
         out.text(f"env:         {k}={v}")
     out.section("desktop", [f"{MENU_LINE} (wineboot and Setup)"], indent="desktop:     ")
+    out.section("records", [RECORD_LINE], indent="records:     ")
     out.section("prerequisites", plan.prerequisites, indent="  - ",
                 heading="needed for a real run:")
     out.section("portable", portable_lines)
@@ -976,9 +983,35 @@ def _prefix_delete_command(args) -> int:
     return 0 if res.folder_gone and not res.left else 1
 
 
+def _start_command_command(args) -> int:
+    """Print the start command for the program chosen for a prefix; nothing is run."""
+    from gitfurl import prefixrecord
+
+    try:
+        validate_prefix_name(args.name)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    try:
+        cmd = prefixrecord.start_command(args.name)
+    except prefixrecord.RecordRefused as exc:
+        if str(exc) == prefixrecord.NO_PROGRAM:
+            print(f"error: {exc} for {args.name}: choose it in the window's Library "
+                  "(Program…). Nothing was run.", file=sys.stderr)
+            return 2
+        print(f"error: {exc}. Nothing was run.", file=sys.stderr)
+        return 1
+    for note in cmd.notes:
+        print(f"note: {note}", file=sys.stderr)
+    print(cmd.text())
+    return 0
+
+
 def _prefix_command(args) -> int:
     if args.prefix_command == "delete":
         return _prefix_delete_command(args)
+    if args.prefix_command == "start-command":
+        return _start_command_command(args)
     if args.prefix_command == "create" and running_as_root():
         print(f"error: {ROOT_MESSAGE}", file=sys.stderr)
         return 1
@@ -1027,6 +1060,7 @@ def _prefix_command(args) -> int:
     if line:
         print(line)
     print(f"{MENU_LINE}.")
+    print(f"{RECORD_LINE}.")
     if args.runtime == "proton":
         print("umu-run downloads the Steam Linux Runtime on its first run unless it is already "
               "present (a network download that gitfurl does not make). Use this prefix for "

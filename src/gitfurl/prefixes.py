@@ -345,7 +345,8 @@ def create_prefix(name: str, wine: str, env: dict[str, str] | None = None, run=N
     raised and the folder is kept with its marker, so it is never used as a complete prefix.
     After wineboot exits with status 0, gitfurl waits for the prefix's Wine server to exit
     (procgroup.wait_for_server), so the new prefix's registry is on disk; `on_saved(wait)`
-    gets the procgroup.ServerWait.
+    gets the procgroup.ServerWait. The runtime used is then recorded (gitfurl.prefixrecord:
+    a 0600 file beside gitfurl's logs).
     """
     import subprocess
 
@@ -396,4 +397,8 @@ def create_prefix(name: str, wine: str, env: dict[str, str] | None = None, run=N
             marker.unlink()
         except FileNotFoundError:
             pass
+        from gitfurl.prefixrecord import record_runtime
+
+        record_runtime(name, wine, "prefix creation", prefix=path,
+                       proton_path=(extra_env or {}).get("PROTONPATH"), env=env)
     return proc.returncode
