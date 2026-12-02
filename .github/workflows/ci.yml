@@ -86,7 +86,7 @@ jobs:
   # fails if pytest skipped anything. They run offscreen; none needs an X server.
   qt:
     runs-on: ubuntu-24.04  # the apt package names below (libglib2.0-0t64) are this image's
-    timeout-minutes: 15
+    timeout-minutes: 25  # the suite takes 11-15 min on these runners; 15 cut it off twice (2026-12-02)
     strategy:
       matrix:
         python-version: ['3.11', '3.12']
