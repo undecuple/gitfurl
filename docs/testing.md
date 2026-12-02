@@ -2,6 +2,10 @@
 
 What has been run, and how to repeat it. Counts are not listed here because they go stale; run the commands.
 
+## The Qt suite's speed (2026-12-02, UTC)
+
+The Qt suite (`tests/test_qt_*.py`, offscreen) took 660 s on the test machine; it now takes 62 to 72 s (three runs), with the same 252 passed and 1 skipped. The cause was in the tests: `close()` only hides a window, so every booklet window the suite made stayed alive (78,153 widgets by the last test), and each `QApplication.setStyleSheet` (each module's `qw.application()`, a text size change in Settings, the self-test) re-polished all of them, about 0.65 ms per widget, so up to about 50 s a call. Building a window takes about 0.07 s and was never the slow part. `tests/conftest.py` now frees the widgets of the windows each test leaves hidden (a main window loses its central widget and keeps its shell; deleting the whole window made PySide6 6.12 crash a few tests later). The Qt tests' window base (`QtBase` in `tests/test_qt_window.py`) also gives Settings' Environment card a fake doctor: before, opening Settings in a test probed the real `wine`, `bwrap`, `umu-run`, `innoextract` and `xdotool` on the host. No app code changed. Run: the Qt suite offscreen three times (252 passed, 1 skipped each, no crash), ruff 0.11.13, and the full suite (pytest 9.0.3, Python 3.12, `xvfb-run` on PATH, an empty `XDG_CONFIG_HOME`: 2032 passed, 29 skipped and the known local failure `test_bundled_fonts_resolve_in_tk`). Not tried: CI, and a real desktop.
+
 ## Two real installers unpacked on the native route (2026-12-01, local time)
 Real data, approved by the project for these runs; outcomes only were recorded, and nothing inside the installers or the unpacked files was looked at. Each installer is a disc image holding an Inno Setup installer with one FreeArc archive whose methods gitfurl decodes. The image was attached read-only, the unpack (`gitfurl cli extract`) ran in `tools/sandbox.sh` with no network into a throwaway prefix, Setup was never run, and afterwards the prefix was deleted and the image detached (no loop device left).
 
