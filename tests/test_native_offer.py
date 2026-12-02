@@ -24,8 +24,8 @@ def fake_which(name):
     return f"/nonexistent/{name}" if name in ("wine", "umu-run") else None
 
 
-def mpz_blocks():
-    return [("mpz", [F("a.dat", b"payload")]), ("storing", [F("b.txt", b"x")])], ("",)
+def fmp3_blocks():
+    return [("fmp3", [F("a.dat", b"payload")]), ("storing", [F("b.txt", b"x")])], ("",)
 
 
 def precomp_blocks():
@@ -62,10 +62,10 @@ class RouteLineTests(Base):
         self.assertEqual(choice.native_alt.route, ROUTE_NATIVE)
 
     def test_a_named_method_gitfurl_does_not_handle(self):
-        self.arc("NAME-01.bin", mpz_blocks())
+        self.arc("NAME-01.bin", fmp3_blocks())
         line = self.choose_with("--portable").line()
         self.assertIn(NATIVE_NOT_EITHER, line)
-        self.assertIn("a method gitfurl does not handle: mpz (1 of 2 data blocks)", line)
+        self.assertIn("a method gitfurl does not handle: fmp3 (1 of 2 data blocks)", line)
 
     def test_an_unknown_method_name_is_never_shown(self):
         self.arc("NAME-01.bin", ([("secretname", [F("a.dat", b"x")])], ("",)))
@@ -74,15 +74,26 @@ class RouteLineTests(Base):
         self.assertNotIn("secretname", line)
 
     def test_names_come_from_gitfurls_table_in_its_spelling(self):
-        self.arc("NAME-01.bin", ([("MPZ:x9", [F("a.dat", b"x")]),
+        self.arc("NAME-01.bin", ([("FMP3:x9", [F("a.dat", b"x")]),
                                   ("Xt3D9a", [F("b.dat", b"y")]),
                                   ("secretname+lzma", [F("c.dat", b"z")]),
                                   ("storing", [F("d.dat", b"w")])], ("",)))
         line = self.choose_with("--portable").line()
-        self.assertIn("uses a method gitfurl does not handle: mpz, xt3d9a and a method "
+        self.assertIn("uses a method gitfurl does not handle: fmp3, xt3d9a and a method "
                       "gitfurl does not recognise (3 of 4 data blocks)", line)
-        for raw in ("MPZ", "x9", "Xt3D9a", "secretname"):
+        for raw in ("FMP3", "x9", "Xt3D9a", "secretname"):
             self.assertNotIn(raw, line)
+
+    def test_mpz_is_decoded_not_named_as_unhandled(self):
+        self.assertNotIn("mpz", farc.OTHER_NAMES)
+        m = farc.parse_method("mpz")
+        self.assertTrue(m.supported)
+        self.assertEqual(m.named, "")
+        self.arc("NAME-01.bin", ([("mpz", [F("a.mp3", b"x")]),
+                                  ("storing", [F("b.txt", b"y")])], ("",)))
+        line = self.choose_with("--portable").line()
+        self.assertNotIn("does not handle: mpz", line)
+        self.assertNotIn("except: mpz", line)
 
     def test_settings_or_encryption_stay_unnamed(self):
         self.arc("NAME-01.bin", ([("lzma:1mb+aes-256/ctr:n1000", [F("a.dat", b"x")])], ("",)))
@@ -113,9 +124,9 @@ class RouteLineTests(Base):
                       "use --route native", out)
 
     def test_method_names_are_a_fixed_list(self):
-        self.assertEqual(farc.parse_method("mpz").named, "mpz")
-        self.assertEqual(farc.parse_method("mpz:x").named, "mpz")
-        self.assertEqual(farc.parse_method("MpZ").named, "mpz")  # gitfurl's spelling
+        self.assertEqual(farc.parse_method("fmp3").named, "fmp3")
+        self.assertEqual(farc.parse_method("fmp3:x").named, "fmp3")
+        self.assertEqual(farc.parse_method("FmP3").named, "fmp3")  # gitfurl's spelling
         self.assertEqual(farc.parse_method("other").named, "")
         self.assertTrue(farc.parse_method("other").unknown)
         self.assertEqual(farc.parse_method("lzma:bad").named, "")  # settings, not the name
@@ -169,21 +180,21 @@ class ModelTests(Base):
         self.assertIn("gitfurl could unpack these archives itself", page.native_offer)
 
     def test_method_and_module_why(self):
-        self.arc("NAME-01.bin", mpz_blocks())
+        self.arc("NAME-01.bin", fmp3_blocks())
         why = self.prepare(show_changes=True).native_why
-        self.assertTrue(why.startswith("gitfurl unpacks natively except: mpz. The native route "
+        self.assertTrue(why.startswith("gitfurl unpacks natively except: fmp3. The native route "
                                        "is not possible:"), why)
-        self.assertEqual(model.except_names("a method gitfurl does not handle: mpz, rzs and a "
+        self.assertEqual(model.except_names("a method gitfurl does not handle: fmp3, rzs and a "
                                             "method gitfurl does not recognise (2 of 2"),
-                         ["mpz", "rzs"])
+                         ["fmp3", "rzs"])
         self.assertEqual(model.except_names("a method gitfurl does not handle: evil (1 of 1"),
                          [])  # only names from gitfurl's own table
         (self.src / "NAME-01.bin").unlink()
         self.arc("NAME-01.bin", precomp_blocks())
         with mock.patch("gitfurl.xtool.lz4_available", return_value=False):
             why = self.prepare(show_changes=True).native_why
-        self.assertIn("The native module is not installed; the cm, tor, grzip and precomp "
-                      "methods need it", why)
+        self.assertIn("The native module is not installed; the cm, tor, grzip, precomp and "
+                      "mpz methods need it", why)
 
 
 if __name__ == "__main__":

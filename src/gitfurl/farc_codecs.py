@@ -1,7 +1,7 @@
 """Streaming decoders for FreeArc method chains: storing, lzma, exe, x86, delta, rep, 4x4 (with
 lzma or tor inside), srep, rolz (gitfurl's optional native module when it is built, else the
-pure-Python farc_rolz.py), and the cm, tor, grzip and precomp stages (only with the native
-module, gitfurl._codecs).
+pure-Python farc_rolz.py), and the cm, tor, grzip, precomp and mpz stages (only with the
+native module, gitfurl._codecs).
 
 The precomp stage is the one place where gitfurl compresses: it rebuilds compressed pieces
 inside the files, which the stream stores decompressed, with the open LZ4 library (1.8.3) in
@@ -26,6 +26,7 @@ once per piece of output, never per byte; the readers of the archive count what 
 
 Written from the clean-room specifications of these methods (behaviour only); no FreeArc
 code is used. The precomp stage's format comes from an openly licensed source (see xtool.py).
+The mpz stage rebuilds MP3 files with the public ISO/IEC 11172-3 Huffman tables.
 """
 
 from __future__ import annotations
@@ -96,14 +97,20 @@ PRECOMP_WINDOW = 256 << 20  # payload copies and rebuilt output in flight
 PRECOMP_DUP_CAP = 256 << 20  # restored pieces kept for later copies
 PRECOMP_THREAD_MEMORY = 1 << 20  # LZ4 state and stack per thread (LZ4HC's is about 256 KiB)
 # One plain line for a plan when an archive needs the module and it is not there.
-NATIVE_MODULE_LINE = ("The native module is not installed; the cm, tor, grzip and precomp "
-                      "methods need it (rolz is decoded without it, more slowly).")
+NATIVE_MODULE_LINE = ("The native module is not installed; the cm, tor, grzip, precomp and "
+                      "mpz methods need it (rolz is decoded without it, more slowly).")
 PRECOMP_MISSING = ("the precomp stage needs gitfurl's native decoder module (a build with its "
                    "LZ4 library), which is not installed")
 # grzip: one block (at most 8 MiB - 512 decoded) with its payload, its transform's work space
 # (four 32-bit words and a few bytes per byte) and the largest LZP hash table allowed
 GRZIP_BLOCK = 8 * 1024 * 1024 - 512
 GRZIP_MEMORY = 24 * GRZIP_BLOCK + 4 * (1 << farc.GRZIP_MAX_HASH_BITS)
+# mpz: one stream is one file (FreeArc gives the method one file per block). The stream is
+# held whole (it is at most the file's size plus MPZ_SLACK: the encoder stores a file whose
+# coded form would be larger), decoded at once, and its output passed on a chunk at a time.
+MPZ_MAX_FILE = 1 << 30  # the native decoder's cap (gitfurl._codecs.MPZ_MAX_OUTPUT)
+MPZ_SLACK = 16  # stream bytes allowed beyond the file's size (the header)
+MPZ_MODEL_MEMORY = 16 << 20  # the models of one stream (cells, SSE stages, histories)
 
 _LITTLE = sys.byteorder == "little"
 _OPCODES = re.compile(b"[\xe8\xe9]")
@@ -195,6 +202,9 @@ def stage_plan(method: farc.Method, out_size: int) -> list[StagePlan]:
             out.append(StagePlan(st, w, tor_memory(w), limit))
         elif st.name == "grzip":
             out.append(StagePlan(st, GRZIP_BLOCK, GRZIP_MEMORY, limit))
+        elif st.name == "mpz":  # budget: the file's size (its stream is one file)
+            size = out_size if limit is None else limit
+            out.append(StagePlan(st, size, mpz_memory(size), limit))
         elif st.name == "x86":
             # a code block is held whole, encoded and decoded (one that runs past the limit
             # is refused); the encoded part is converted in place, half a stream at a time
@@ -253,6 +263,12 @@ def srep_precomp_budget(out_size: int) -> int:
     """srep's budget when its output feeds the precomp stage (see SREP_PRECOMP_CAP): the size
     of the block's files, at least SREP_MEMORY_CAP and at most SREP_PRECOMP_CAP."""
     return min(SREP_PRECOMP_CAP, max(SREP_MEMORY_CAP, out_size))
+
+
+def mpz_memory(size: int) -> int:
+    """Bytes the mpz stage may hold for a file of `size` bytes: the stream read whole and its
+    copy for the decoder, the decoded file and its copy for Python, and the models."""
+    return 4 * (size + MPZ_SLACK) + MPZ_MODEL_MEMORY
 
 
 def precomp_memory(threads: int) -> int:
@@ -2145,6 +2161,11 @@ def grzip_native() -> bool:
     return _codecs is not None and hasattr(_codecs, "grzip_block")
 
 
+def mpz_native() -> bool:
+    """True when the native module has the mpz decoder (a module built before it has not)."""
+    return _codecs is not None and hasattr(_codecs, "mpz_decode")
+
+
 def native_missing(method: farc.Method) -> str | None:
     """The refusal text when a stage of the chain needs a native decoder that is not there."""
     for st in method.stages:
@@ -2154,6 +2175,8 @@ def native_missing(method: farc.Method) -> str | None:
             return NATIVE_MISSING.format("tor")
         if st.name == "grzip" and not grzip_native():
             return NATIVE_MISSING.format("grzip")
+        if st.name == "mpz" and not mpz_native():
+            return NATIVE_MISSING.format("mpz")
         if st.name == "precomp" and not xtool.lz4_available():
             return PRECOMP_MISSING
     return None
@@ -2232,6 +2255,65 @@ class GrzipStage(_Stage):
             out = out[:self.left]
             self.left -= len(out)
         return out
+
+
+class MpzStage(_Stage):
+    """An mpz stream (a lossless recompressed MP3 file), decoded by gitfurl's native module:
+    the stored form (the file with each byte inverted) or the modelled form (a 16-byte header
+    and the coded body). FreeArc gives the method one file per data block, so the stream is
+    one file and must decode to exactly `limit` bytes (the block's files). The stream is read
+    whole (refused when it is larger than the file plus MPZ_SLACK) and decoded at once; the
+    file is then passed on a chunk at a time. A stream the decoder refuses (damage, a cut
+    stream, options it does not decode) raises CodecError with gitfurl's own words. A block of
+    0 bytes is not read (FreeArc never runs the method for an empty file)."""
+
+    def __init__(self, src, chunk: int, limit: int | None = None, stop=None):
+        super().__init__(stop)
+        if not mpz_native():
+            raise StartError(NATIVE_MISSING.format("mpz"))
+        if limit is None:
+            raise StartError("the mpz stage only as the first method of a chain")
+        self.inp = _Input(src, chunk)
+        self.chunk, self.limit = chunk, limit
+        self.data: memoryview | None = None
+        self.at = 0
+        self.taken = 0  # stream bytes read
+
+    def _fail(self, text: str):
+        self.done = True
+        self.data = None
+        raise CodecError(f"mpz stage: {text}")
+
+    def _decode(self) -> None:
+        if self.limit > MPZ_MAX_FILE:
+            self._fail("a file larger than gitfurl decodes with this method")
+        cap = self.limit + MPZ_SLACK
+        buf = self.inp.exact(cap + 1)
+        self.taken = len(buf)
+        if len(buf) > cap:
+            self._fail("a stream larger than its file (damaged data)")
+        data = bytes(buf)
+        del buf
+        try:
+            out = _codecs.mpz_decode(data, self.limit)
+        except _codecs.MpzError as exc:
+            self._fail(str(exc))
+        except MemoryError:
+            self._fail("not enough memory")
+        self.data = memoryview(out)
+
+    def _next(self) -> bytes:
+        if self.data is None:
+            if self.limit == 0:
+                self.done = True
+                return b""
+            self._decode()
+        piece = bytes(self.data[self.at:self.at + self.chunk])
+        self.at += len(piece)
+        if self.at >= len(self.data):
+            self.done = True
+            self.data = memoryview(b"")
+        return piece
 
 
 # --- the precomp stage ----------------------------------------------------------------------
@@ -2480,6 +2562,8 @@ def open_chain(method: farc.Method, fd: int, offset: int, compsize: int, out_siz
             reader = TorStage(reader, p.budget, chunk, p.limit, stop)
         elif name == "grzip":
             reader = GrzipStage(reader, chunk, p.limit, stop)
+        elif name == "mpz":
+            reader = MpzStage(reader, chunk, p.limit, stop)
         elif name == "x86":
             reader = X86Stage(reader, p.stage.size, p.budget, chunk, p.limit, stop)
         elif name == "srep":

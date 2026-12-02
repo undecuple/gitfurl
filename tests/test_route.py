@@ -145,7 +145,7 @@ class ChooseRouteTests(Base):
         self.assertIn("route: native (chosen by gitfurl)", line)
         self.assertIn("an Inno Setup installer; its payload is 2 FreeArc archives", line)
         self.assertIn("storing, lzma, exe, x86, delta, rep, 4x4 (with lzma or tor inside), srep, "
-                      "cm, rolz, tor, grzip or precomp", line)
+                      "cm, rolz, tor, grzip, precomp or mpz", line)
         self.assertIn("the archives share the installer's name or its folder's", line)
         self.assertEqual(len(choice.extract.archives), 2)
 

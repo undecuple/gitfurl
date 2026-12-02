@@ -37,7 +37,7 @@ flowchart TB
     native["route.run_native() → extract.extract()"]
     innox["inno.extract_inno_files()"]
     codecs["farc_codecs.py · farc_rolz.py"]
-    rust["gitfurl._codecs (optional, native/gitfurl-codecs: cm, rolz, tor, grzip)"]
+    rust["gitfurl._codecs (optional, native/gitfurl-codecs: cm, rolz, tor, grzip, mpz)"]
     prefixes["prefixes.py"]
     staging["namelinks.Staging (links for Setup)"]
     apply["setup_entries.apply_entries()"]
@@ -63,7 +63,7 @@ flowchart TB
 - **Interfaces**: the window and the command line call the same core. Logic in `gui.py` that can be tested without a display is kept in plain functions (`describe_plan`, `plan_checklist`, `window_route_text`, …). The language texts, the artwork and the Setup choices card (`pages` above) only arrange and draw; none of them approves or starts a run. `approval.ask()` is the window's approval dialog: a short summary above the full plan, with Cancel as the default. `summary.py` turns a recorded result into three plain lines (what happened, where the files are, what to do next) for the window's end panel and the command line's end text. Neither starts anything. `tui.py` runs `cli.main()` with `install --dry-run` and shows its output.
 - **Read-only layer**: reads file headers, archive indexes, the setup's header and `/proc`, and builds plans. It starts no process except the read-only probes in `doctor.py`, `memlimit.availability()` and, for the database date, `scan.database_info()`.
 - **Run layer**: anything that starts Wine, `wineboot`, `clamscan`, `bwrap` or `systemd-run`, writes into a prefix, writes the setup's entries, makes a staging folder, or deletes a prefix; also the read-only `xwininfo` and `xprop` probes in `windows.py`, used only for the stall and crash notes, and `xdotool` in `setupprompt.py`, which presses a key in Setup's message box only with the answer you chose. It is reached only after the approval that shows the plan.
-- **Native module**: `gitfurl._codecs` is optional. `farc_codecs.py` imports it at the top inside `try`/`except ImportError`; without it the cm, tor, grzip and precomp stages are refused when the plan is made (the plan then says which methods need it), and rolz uses the pure-Python `farc_rolz.py`.
+- **Native module**: `gitfurl._codecs` is optional. `farc_codecs.py` imports it at the top inside `try`/`except ImportError`; without it the cm, tor, grzip, precomp and mpz stages are refused when the plan is made (the plan then says which methods need it), and rolz uses the pure-Python `farc_rolz.py`.
 
 ## Module dependencies
 
@@ -148,7 +148,7 @@ Notes:
 | Container smoke test (manual) | `tools/container_smoke.py` | a synthetic installer in the container image; see [docker.md](docker.md) |
 | Documentation screenshots (manual) | `tools/screenshots_qt.py` | drives the booklet window (`qt.window.BookletWindow`) in an empty demo home with a synthetic installer, offscreen or under Xvfb, and saves each picture with `QWidget.grab()`; writes the PNGs for the README and the user guide |
 | Classic window screenshots (manual) | `tools/screenshots.py` | drives `gui.main(driver=...)` in an empty demo home under Xvfb with a synthetic installer |
-| Release build | `.github/workflows/release.yml`, `packaging/gitfurl.spec`, `packaging/release-requirements.txt` | PyInstaller single file on a `v*` tag, draft release; hash-pinned Python tools; it builds the native module (Rust 1.99.1, maturin 1.15.0, `cargo test --locked`) and bundles it with the Qt window (PySide6 Essentials, xcb only) and the house pictures; the smoke test requires `native decoders: cm, rolz, tor, grzip`, `--qt-selftest` offscreen and both windows under Xvfb |
+| Release build | `.github/workflows/release.yml`, `packaging/gitfurl.spec`, `packaging/release-requirements.txt` | PyInstaller single file on a `v*` tag, draft release; hash-pinned Python tools; it builds the native module (Rust 1.99.1, maturin 1.15.0, `cargo test --locked`) and bundles it with the Qt window (PySide6 Essentials, xcb only) and the house pictures; the smoke test requires each of cm, rolz, tor, grzip and mpz on the `native decoders:` line, `--qt-selftest` offscreen and both windows under Xvfb |
 
 ## Control flow: `gitfurl cli install`
 
@@ -214,7 +214,7 @@ flowchart LR
   EP --> RC
   RC --> NP["route.NativeInstallPlan<br/>(+ setup_entries.SetupEntriesPlan)"]
   NP -->|approval| X["extract.extract()"]
-  X -->|"farc_codecs.open_chain(): storing · lzma · exe · x86 · delta · rep · 4x4 · srep · rolz · cm · tor · grzip · precomp"| F["files under drive_c/Games/PREFIX (or --dest)<br/>O_EXCL | O_NOFOLLOW, dir fds"]
+  X -->|"farc_codecs.open_chain(): storing · lzma · exe · x86 · delta · rep · 4x4 · srep · rolz · cm · tor · grzip · precomp · mpz"| F["files under drive_c/Games/PREFIX (or --dest)<br/>O_EXCL | O_NOFOLLOW, dir fds"]
   X --> L["log (0600), event log, timeline, ExtractResult"]
   NP -->|after a complete unpack| S["system.reg, user.reg, gitfurl-PREFIX-*.desktop"]
 ```
@@ -227,13 +227,14 @@ For `extract-inno` the source is the setup file itself: `inno.read_setup()` give
 
 | Path | What |
 |---|---|
-| `src/lib.rs` | the four decoders (`cm`, `rolz`, `tor`, `grzip`), `crc`, `lz4` and, with the `python` feature, `py.rs` |
+| `src/lib.rs` | the five decoders (`cm`, `rolz`, `tor`, `grzip`, `mpz`), `crc`, `lz4` and, with the `python` feature, `py.rs` |
 | `src/lz4.rs` | LZ4 1.8.3's block compressors (`compress_hc`, `compress_fast`, `frame_bound`) over the vendored C library; the crate's only `unsafe` outside PyO3 (the FFI calls); tests in the same file |
 | `build.rs`, `vendor/lz4-1.8.3/` | LZ4's `lib/` at v1.8.3, unchanged (its `README.md` has the commit and SHA-256s), compiled with the `cc` crate |
 | `src/crc.rs` | CRC-32 (zlib's form) with any reflected polynomial, slice-by-8, tables cached per polynomial; tests in the same file |
-| `src/py.rs` | the module: `cm_header`, `cm_decode`, `cm_decode_jobs`, `cm_job_count`, `rolz_block`, `rolz_decode`, `rolz_memory_for`, `tor_stream`, `tor_decode`, `grzip_header`, `grzip_block`, `grzip_decode`, `crc32_poly`, `lz4hc_compress`, `lz4_compress_fast`, `lz4f_frame_bound`, `lz4_compress_bound`, `CmError`, `RolzError`, `TorError`, `GrzipError`, `Lz4Error` |
+| `src/py.rs` | the module: `cm_header`, `cm_decode`, `cm_decode_jobs`, `cm_job_count`, `rolz_block`, `rolz_decode`, `rolz_memory_for`, `tor_stream`, `tor_decode`, `grzip_header`, `grzip_block`, `grzip_decode`, `mpz_header`, `mpz_decode`, `crc32_poly`, `lz4hc_compress`, `lz4_compress_fast`, `lz4f_frame_bound`, `lz4_compress_bound`, `CmError`, `RolzError`, `TorError`, `GrzipError`, `MpzError`, `Lz4Error` |
 | `src/tor/` | the tor stage (Tornado), from a clean-room specification: `mod.rs` (header, window, tables, pieces), `coders.rs` (byte, bit, Huffman and range coders); tests in `tests.rs` |
 | `src/grzip/` | the grzip stage, from a clean-room specification: `mod.rs` (blocks), `ari.rs` (run coder with MTF or WFC), `transforms.rs` (inverse BWT and ST4, LZP, filters); tests in `tests.rs` |
+| `src/mpz/` | the mpz stage (MP3 files), from a clean-room specification: `mod.rs` (container), `coder.rs` (range coder, cells, trees, SSE), `stream.rs` (items, reservoir, output queue), `frame.rs` (header, side info, scale factors, lengths), `spectral.rs` (values, regions, tables), `rebuild.rs` (bit canvas, CRC-16, main data), `tables.rs` and the generated `huff_data.rs` (ISO Huffman tables, from LAME; see THIRD_PARTY.md); tests in `tests.rs`, encoder for synthetic frames in `testkit.rs` |
 | `examples/streamcheck.rs` | decodes raw tor, 4x4 and grzip streams and compares them with their originals (a vector checker; prints only ok or the reason) |
 | `src/cm/` | the cm stage: `mod.rs`, `job.rs`, `input.rs`, `rans.rs`, `texture.rs`, `pixel.rs`; tests in `tests.rs`, `job_tests.rs`, encoder in `testkit.rs` |
 | `src/rolz/` | the rolz stage, a port of `farc_rolz.py`: `mod.rs`, `container.rs`, `coder.rs`, `lz.rs`, `calls.rs`; tests in `tests.rs`, encoder in `testkit.rs` |
@@ -306,6 +307,7 @@ flowchart LR
 | `tests/test_farc_x86.py` | `farc_codecs` x86 stage (blocks, framing, damage, caps, memory), its method strings, chains and an extraction; the specification's vectors when `GITFURL_X86_VECTORS` is set | `tests/farc_writer.py` |
 | `tests/test_farc_cm.py` | `farc_codecs` cm stage (method string, chain position, memory, refusal without the native module; with it: jobs, threads, limits, Stop, damage, an extraction); the real vectors when `GITFURL_CM_VECTORS` is set | `tests/cm_writer.py`, `tests/farc_writer.py` |
 | `tests/test_farc_tor_grzip.py` | the tor, 4x4-with-tor and grzip stages: method strings and classification, plan, refusal without the module, every fixture through its stage (also 777-byte chunks and output limits), 4x4 piece checks, Stop, 3,000 damaged or cut fixtures, an extraction; every vector when `GITFURL_TOR_GRZIP_VECTORS` is set | `tests/fixtures/tor_grzip/`, `tests/farc_writer.py` |
+| `tests/test_farc_mpz.py`, `tests/mpz_writer.py` | `farc_codecs` mpz stage (method string, first-method rule, plan memory and note, refusal without the native module; with it: stored and literal-only streams from the test writer, damaged streams, chunks, the size cap, a chain with lzma, a full extraction with one block per file) |
 | `tests/test_farc_precomp.py` | `farc_codecs` precomp stage (method string, first-method rule, plan rows and memory line, srep's larger cap before it, refusal without the native module; with it: pieces, gaps, duplicates, threads, a small window, Stop, every refusal, damage, a precomp+lzma extraction with CRC-32 checks) | `tests/xtool_writer.py` (`lz4_record`), `tests/farc_writer.py` |
 | `tests/test_md5_verify.py` | `inno.read_md5_list` (one stored file decoded in memory in every layout, the call filter, its checksum, which entries count, the list's text forms) and `--verify-md5-list` in `extract` (plan line, match by path, the CRC policy for a mismatch, counts, result and timeline lines, refusals) | `tests/inno_writer.py`, `tests/farc_writer.py` |
 | `tests/test_xtool.py` | `xtool`, the read-only precomp stream reader (phase 1 of `docs/xtool-design.md`): the header in each layout, records, plain data, duplicates, lz4 option words in both bit orders, the census (by kind and by codec group), refused, cut and damaged streams; `tools/xtool_census.py`'s layout tee and its counts-only JSON | `tests/xtool_writer.py` |

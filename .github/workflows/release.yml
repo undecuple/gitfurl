@@ -78,7 +78,9 @@ jobs:
         run: |
           ./dist/gitfurl cli --version
           ./dist/gitfurl cli doctor | tee doctor.txt
-          grep -qx "native decoders: cm, rolz, tor, grzip" doctor.txt || { echo "the native module is not in the program"; exit 1; }
+          for d in cm rolz tor grzip mpz; do
+            grep -Eq "^native decoders: (.*, )?$d(, .*)?\$" doctor.txt || { echo "the native module is not in the program ($d missing)"; exit 1; }
+          done
           # The Qt window, built offscreen: gitfurl --qt-selftest exits 1 when the house
           # pictures, Open Sans or the xcb platform plugin are missing from the program.
           QT_QPA_PLATFORM=offscreen ./dist/gitfurl --qt-selftest

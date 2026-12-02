@@ -15,6 +15,10 @@
 //! payload length); `grzip_block(data)` decodes one whole block (header and payload) with the
 //! interpreter released. Refusals raise `GrzipError`.
 //!
+//! mpz: `mpz_header(head, total)` checks a stream's container and gives (stored, file
+//! size); `mpz_decode(data, size)` decodes one whole stream (one FreeArc block) to exactly
+//! `size` bytes with the interpreter released. Refusals raise `MpzError`.
+//!
 //! crc: `crc32_poly(data, poly_reflected, crc=0)` is zlib.crc32(data, crc) with another
 //! reflected polynomial (0xEDB88320 is zlib's own); long inputs are hashed with the
 //! interpreter released.
@@ -43,7 +47,7 @@ use pyo3::types::PyBytes;
 use crate::cm::input::Fetch;
 use crate::cm::{self, CmError as Error, JobSpan};
 use crate::rolz::{self, RolzError as RzError};
-use crate::{crc, grzip, lz4, tor};
+use crate::{crc, grzip, lz4, mpz, tor};
 
 create_exception!(
     _codecs,
@@ -71,6 +75,13 @@ create_exception!(
     GrzipError,
     PyValueError,
     "Damaged grzip-stage data, or more than gitfurl allows (the text says which)."
+);
+
+create_exception!(
+    _codecs,
+    MpzError,
+    PyValueError,
+    "Damaged mpz-stage data, or more than gitfurl allows (the text says which)."
 );
 
 create_exception!(
@@ -522,6 +533,32 @@ fn grzip_decode<'py>(py: Python<'py>, data: &[u8], limit: usize) -> PyResult<Bou
     Ok(PyBytes::new(py, &out))
 }
 
+// --- mpz ----------------------------------------------------------------------------------------
+
+fn mpz_err(e: mpz::MpzError) -> PyErr {
+    match e {
+        mpz::MpzError::Data(m) => MpzError::new_err(m.into_owned()),
+        mpz::MpzError::Memory => {
+            pyo3::exceptions::PyMemoryError::new_err("not enough memory for the mpz stage")
+        }
+    }
+}
+
+/// Checks a stream's container (`head`: its first bytes, `total`: its whole length);
+/// returns (stored form, file size).
+#[pyfunction]
+fn mpz_header(head: &[u8], total: usize) -> PyResult<(bool, u64)> {
+    let h = mpz::parse_header(head, total).map_err(mpz_err)?;
+    Ok((h.form == mpz::Form::Stored, h.size))
+}
+
+/// Decodes one whole stream to exactly `size` bytes.
+#[pyfunction]
+fn mpz_decode<'py>(py: Python<'py>, data: &[u8], size: u64) -> PyResult<Bound<'py, PyBytes>> {
+    let out = py.detach(|| mpz::decode(data, size)).map_err(mpz_err)?;
+    Ok(PyBytes::new(py, &out))
+}
+
 /// Inputs at least this long are hashed with the interpreter released.
 const CRC_DETACH: usize = 1 << 16;
 
@@ -597,6 +634,12 @@ fn _codecs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<TorStream>()?;
     m.add_function(wrap_pyfunction!(tor_stream, m)?)?;
     m.add_function(wrap_pyfunction!(tor_decode, m)?)?;
+    m.add("MpzError", m.py().get_type::<MpzError>())?;
+    m.add("MPZ_HEADER_LEN", mpz::HEADER_LEN)?;
+    m.add("MPZ_MAX_OUTPUT", mpz::MAX_OUTPUT)?;
+    m.add("MPZ_MODEL_MEMORY", mpz::MODEL_MEMORY)?;
+    m.add_function(wrap_pyfunction!(mpz_header, m)?)?;
+    m.add_function(wrap_pyfunction!(mpz_decode, m)?)?;
     m.add("GrzipError", m.py().get_type::<GrzipError>())?;
     m.add("GRZIP_HEADER_LEN", grzip::HEADER_LEN)?;
     m.add("GRZIP_MAX_BLOCK", grzip::MAX_BLOCK)?;

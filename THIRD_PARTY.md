@@ -22,9 +22,15 @@ The module also contains a C library, vendored unchanged in `native/gitfurl-code
 |---|---|---|---|---|
 | LZ4 (lz4, lz4hc, lz4frame) and xxHash, from LZ4's `lib/` | 1.8.3 (tag v1.8.3, commit 641b453d) | BSD-2-Clause (text below) | Copyright (c) 2011-2016, Yann Collet (the release's `lib/LICENSE`); the files' headers say Copyright (C) 2011-present (lz4, lz4hc, lz4frame) and 2012-2016 (xxHash), Yann Collet | https://github.com/lz4/lz4 |
 
+The mpz stage writes MP3 Huffman codes with the ISO/IEC 11172-3 (Annex B) tables. `native/gitfurl-codecs/src/mpz/huff_data.rs` is a mechanical extraction of the Huffman tables in LAME's `libmp3lame/tables.c` (LGPL-2.0-or-later): the same codes as (code, length) pairs, each length less the sign bits LAME folds in. It is therefore a derived work of that file, used under GPL-3.0-or-later as section 3 of the LGPL version 2 allows. No LAME code is in the module, only that table data. This file carries no LGPL text: the GPL text in [LICENSE](LICENSE) applies to the converted copy, and the upstream copyright line is kept below and in the file's header.
+
+| Component | Version | Licence | Copyright | Upstream |
+|---|---|---|---|---|
+| LAME, `libmp3lame/tables.c` (the Huffman tables only) | 4.0 (nixpkgs source tarball, `tables.c` SHA-256 5abd5f82...1becfa) | LGPL-2.0-or-later (GNU Library General Public License version 2, or any later version) | Copyright (c) 1999 Albert L Faber | https://lame.sourceforge.io |
+
 ## Formats decoded from a specification (no third-party code)
 
-The tor (Tornado, also inside FreeArc's 4x4 container) and grzip (GRZip, FreeArc's variant) decoders in `native/gitfurl-codecs/src/tor/` and `src/grzip/` are gitfurl's own code under GPL-3.0-or-later. They were written under the two-party clean room of `docs/scope.md`: the person who wrote them worked only from behaviour-only specifications and synthetic test vectors, and never saw the original source. No code, and no text of the specifications, is in the repository. The original implementations, as their file headers name them according to the specifications:
+The tor (Tornado, also inside FreeArc's 4x4 container) and grzip (GRZip, FreeArc's variant) decoders in `native/gitfurl-codecs/src/tor/` and `src/grzip/` are gitfurl's own code under GPL-3.0-or-later. They were written under the two-party clean room of `docs/scope.md`: the person who wrote them worked only from behaviour-only specifications and synthetic test vectors, and never saw the original source. The mpz decoder in `native/gitfurl-codecs/src/mpz/` (gitfurl's own code under GPL-3.0-or-later, for the mpz method, a lossless recompressor of MP3 files) was written the same way: its specification came from static reading of the method and sandboxed runs on synthetic MP3 files, and its decoder from that specification and its vectors only. No code, and no text of the specifications, is in the repository. The original implementations, as their file headers name them according to the specifications:
 
 | Format | Original authors | Original licence |
 |---|---|---|

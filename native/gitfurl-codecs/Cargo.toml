@@ -2,7 +2,7 @@
 name = "gitfurl-codecs"
 version = "0.1.0"
 edition = "2021"
-description = "gitfurl's native decoders (the cm, rolz, tor and grzip stages), a CRC-32 with any polynomial and LZ4 1.8.3 (vendored C, for the precomp stage), as a Python extension module"
+description = "gitfurl's native decoders (the cm, rolz, tor, grzip and mpz stages), a CRC-32 with any polynomial and LZ4 1.8.3 (vendored C, for the precomp stage), as a Python extension module"
 license = "GPL-3.0-or-later"
 publish = false
 
