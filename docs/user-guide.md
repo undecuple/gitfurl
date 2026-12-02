@@ -731,6 +731,37 @@ The full list, with dates, is in [status.md](status.md); the details of each run
 - Complete installs were done only with installers built for the test, never with a third-party installer.
 - **Not tested:** a complete install of a third-party installer, or running an installed program. Treat gitfurl as unverified for any particular installer.
 
+## When Setup fails
+When Setup under Wine fails or you stop it, gitfurl looks for a few well-known signs in the logs it already kept: the run's log (Wine's output and gitfurl's own notes) and, after an unattended run, the copy of Setup's own log and the message boxes Setup logged there. For each sign it finds, it shows one plain line and one next step. These are hints only: they change nothing, start nothing, and a run without a known sign shows none. Each sign is narrow on purpose, so a hint is rare rather than wrong; a run can still fail for a reason no hint names.
+
+- **Window:** under the result, "What probably went wrong" lists at most three hints, each with its next step. **Details** shows the one log line the hint matched, with paths shown relative to the prefix (`drive_c/...`).
+- **Command line:** `gitfurl cli install` prints the same hints, each with its next step and the matched line, after a run that exited with a non-zero status or was stopped. (`--json` works only with `--dry-run`, before anything runs, so it has no hints.)
+- **Support report:** a "likely causes" section, in gitfurl's own words only, for a run that did not exit with status 0.
+
+| Id | Sign | Meaning | Next step |
+|---|---|---|---|
+| `stopped` | gitfurl's log: "cancelled by user (process exit status N)" | You pressed Stop. | Run Setup again in a new prefix when you are ready. |
+| `setup-cancelled` | gitfurl's log: Inno Setup exit status 2 or 5 | Setup was cancelled: Cancel was pressed, or an error was answered with Abort. | If you did not cancel, read Setup's own log for the error before it. |
+| `disk-full` | Setup's log or message box: "... failed; code 112." (or code 39) | Setup could not write a file: the drive is full. | Free space on the drive that holds the prefix, then run Setup again in a new prefix. |
+| `disk-space-warning` | Setup's message box: "Setup requires at least N KB of free space to install, ..." | Setup found too little free space. | As for `disk-full`. |
+| `unpack-error` | Setup's log or message box: "NAME.dll returned an error code: -N", for the codes below | Setup's own unpacker reported an error. | Depends on the code (below). |
+| `memory-limit` | gitfurl's log: the memory limit's report that the run hit its hard limit | The kernel stopped the run at the memory limit. | Close other programs, then run again with "Limit memory" off (or `--no-memory-limit`). |
+| `wine-memory` | gitfurl's log: its count of Wine's "out of memory for allocation" errors | Wine could not get memory (or address space). | Close other programs and run again; try with "Limit memory" off if it was on. |
+| `missing-dll` | Wine: "err:module:import_dll Library NAME.dll (which is needed by ...) not found" | A DLL Setup or the program needs is not in the prefix; it is usually part of a Windows runtime library. | Run the installer of the runtime that provides that DLL in the prefix (gitfurl has no step for that), then run Setup again. |
+
+The unpacker's error codes that gitfurl names (the others get no hint). The meanings come from the public source of the archive library the unpacker calls; the unpacker itself is closed, so each hint says what a code *usually* means:
+
+| Code | Meaning | Next step |
+|---|---|---|
+| -5 | It could not get the memory it needed. | Close other programs; try with "Limit memory" off. |
+| -6 | It could not read part of its archive data: a part may be missing or unreadable. | Check that every part of the installer is in its folder and can be read. |
+| -7 | Data it cannot decompress: the data is damaged. | Check the installer's files against the checksums their source lists (or the setup's own MD5 list, with `--verify-md5-list` on the native route), or copy them again. |
+| -11 | It could not write a file; the drive may be full. | Free space on the drive that holds the prefix. |
+| -12 | A file failed its checksum: the data is damaged. | As for -7. |
+| -14 | The archive's own headers are damaged: a part is damaged or incomplete. | As for -7. |
+
+Where each sign comes from is in [failure-hints.md](failure-hints.md).
+
 ## Troubleshooting
 - **"the booklet window could not load (PySide6 is not installed); opening the classic window"** Install PySide6 (`pip install PySide6-Essentials`) for the booklet window, or start `gitfurl --classic` (or choose Window: Classic (deprecated) in Settings) to keep the classic window without that line; the classic window is deprecated, so its own deprecation line stays. See "Start the app" for the other reasons in that line.
 - **"the classic window is deprecated and will be removed in a later release"** You opened the classic window (`--classic`, `GITFURL_UI=tk`, Window: Classic (deprecated) in Settings, or the fallback when the booklet window cannot start). Plain `gitfurl` opens the booklet window once the setting is Booklet (Qt) and `GITFURL_UI` is not `tk`. The line is only a notice; the classic window works as before.
@@ -740,7 +771,7 @@ The full list, with dates, is in [status.md](status.md); the details of each run
 - **Build it (booklet window) or Run installer (classic window) is greyed out** Choose an installer file and a valid prefix name (letters, digits, `-` and `_`, up to 64 characters).
 - **"prefix path already exists"** gitfurl will not touch an existing folder when creating a prefix. Pick another name, or remove the folder yourself.
 - **Progress stays at 0%** The installer may keep its payload somewhere else or read it differently. The run is unaffected.
-- **The installer exited with a non-zero status** The number does not say why. Read the log; `--wine-debug err+all` adds detail.
+- **The installer exited with a non-zero status** The number does not say why. Look at the hints (see [When Setup fails](#when-setup-fails)), then read the log; `--wine-debug err+all` adds detail.
 
 ## Getting help: a support report
 A support report is a text you can paste into an issue. It is made from gitfurl's own files for one run (the log, the timeline, the detailed log if there is one, a prefix's delete log, and the copy of Setup's own log kept after an unattended run; of that copy it shows the last 60 lines), with the names of the software and everything about you and your machine replaced. Gitfurl only prints it, copies it or writes it to a file you name; it sends nothing anywhere.
@@ -750,7 +781,7 @@ A support report is a text you can paste into an issue. It is made from gitfurl'
 
 Every report starts with this line: "gitfurl support report — scrubbed: software names, file names, checksums, user, host and paths replaced; sizes rounded. Nothing was sent anywhere." (with `--exact-sizes`: "sizes exact, as chosen").
 
-**What it keeps:** gitfurl's version; the route and the kind of reason for it; gitfurl's names for the FreeArc stages (`lzma`, `rep+exe+delta+lzma`, `cm`, `rolz`, never an archive's own method text); the Inno Setup data format version; each step with its time from the run's start (`+00:07:03`); the exit status; gitfurl's own warnings and errors; the options the run used; counts (files, blocks, archives, registry values, menu entries); memory figures (rounded like sizes); the CRC-32 outcome counts; and the environment: the Wine version, the runtime (Wine or Proton through umu-run), Python, the system (Linux), the distribution's `ID` and `VERSION_ID` from `/etc/os-release`, the architecture and whether gitfurl's native module is present. Of Wine's own output it keeps only the last 60 groups of consecutive identical messages (`err:`, `fixme:`, `warn:`), scrubbed like the rest. A group shows its observed repetition count, so a flood of identical errors does not crowd out earlier distinct messages in the same section. Counts cover only the portion of the log read for the report; the local raw log is unchanged.
+**What it keeps:** gitfurl's version; the route and the kind of reason for it; gitfurl's names for the FreeArc stages (`lzma`, `rep+exe+delta+lzma`, `cm`, `rolz`, never an archive's own method text); the Inno Setup data format version; each step with its time from the run's start (`+00:07:03`); the exit status; gitfurl's own warnings and errors; the options the run used; counts (files, blocks, archives, registry values, menu entries); memory figures (rounded like sizes); the CRC-32 outcome counts; for a run that did not exit with status 0, the likely causes (the hints of [When Setup fails](#when-setup-fails), in gitfurl's own words); and the environment: the Wine version, the runtime (Wine or Proton through umu-run), Python, the system (Linux), the distribution's `ID` and `VERSION_ID` from `/etc/os-release`, the architecture and whether gitfurl's native module is present. Of Wine's own output it keeps only the last 60 groups of consecutive identical messages (`err:`, `fixme:`, `warn:`), scrubbed like the rest. A group shows its observed repetition count, so a flood of identical errors does not crowd out earlier distinct messages in the same section. Counts cover only the portion of the log read for the report; the local raw log is unchanged.
 
 **What it removes:** the installer's name and folder, archive names, file and folder names from the archives and the setup, the setup's app name, publisher, URLs, registry keys and values, menu entry names, program candidates, the prefix's name and paths; your user name, real name, home folder, host name and machine ID, and your uid where a log names it (`uid=`, `user-1000.slice`, `/run/user/1000`); quoted texts such as window titles; IP and MAC addresses, e-mail addresses, URLs, UUIDs and GUIDs, dates, clock times and time zones, CRC-32, SHA-256 and MD5 values and other long hex or base64 strings; every absolute path outside gitfurl's own folders; and the values of environment variables in a logged command, except `WINEPREFIX` (shown as `<prefix-path>`), `WINEDLLOVERRIDES` and `WINEDEBUG`. Each name becomes a placeholder that stays the same throughout one report, so `<archive-1>.bin` in the timeline is the same file as in the log (`.exe`, `.dll`, `.bin`, `.inf`, `.iss`, `.reg`, `.desktop`, `.msi` and `.cab` stay as extensions). Sizes are rounded to two significant figures ("about 9.4 GB"), because exact sizes can identify a game. The detailed log is summarised: event counts and the start, exit, stall, crash and memory figures; window titles and program names in it are left out.
 

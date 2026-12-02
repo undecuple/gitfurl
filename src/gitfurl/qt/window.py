@@ -81,6 +81,7 @@ from gitfurl import (
     viewprefs,
 )
 from gitfurl import planview as core
+from gitfurl import hints as hintsmod
 from gitfurl import scan as scanmod
 from gitfurl import summary as whatmod
 from gitfurl import timeline as tlmod
@@ -722,7 +723,13 @@ class BookletWindow(QMainWindow):
         self.where = label()
         self.next = label()
         self.after_lines = label("", "muted")  # the cleanup and the disc image's outcome
-        for w in (self.outcome, self.where, self.next, self.after_lines):
+        # what probably went wrong (gitfurl.hints): a title, then each hint with its step
+        self.hints_w = QWidget()
+        self.hints_lay = QVBoxLayout(self.hints_w)
+        self.hints_lay.setContentsMargins(0, S["xs"], 0, 0)
+        self.hints_lay.setSpacing(2)
+        self.hints_w.hide()
+        for w in (self.outcome, self.where, self.next, self.hints_w, self.after_lines):
             wl.addWidget(w)
         wrow = QHBoxLayout()
         self.open_btn = QPushButton("Open folder")
@@ -2085,6 +2092,7 @@ class BookletWindow(QMainWindow):
         stopping = run["stopping"] or run["control"].cancelled
         # lines: added to the result text and What happened; shown: What happened only
         log, after, lines, shown, prefix = None, "", [], [], extras.get("prefix")
+        hint_list = []
         clean = extras.get("clean")
         cleaning = clean is not None and clean.mode != "none"
         if state == "error" and isinstance(value, scanmod.ScanBlocked):
@@ -2138,6 +2146,9 @@ class BookletWindow(QMainWindow):
             changes = getattr(value, "changes", None)
             what = whatmod.wine(value, page.prefix, run["control"].cancelled, told, folder,
                                 changes, tl.entries())
+            # read-only advice from the run's logs; it changes nothing about the outcome
+            hint_list = hintsmod.for_result(value, plan.prefix if plan is not None
+                                            else prefixes_root() / page.prefix)
             facts = describe_result(value)
             result = (f"Installer exited with status {value.status}\n{facts or ''}\n"
                       f"Local log: {value.log_path}")
@@ -2176,7 +2187,7 @@ class BookletWindow(QMainWindow):
         self.last = {"what": what, "result": result, "log": log, "timeline": tl, "good": good,
                      "crc": bool(state == "ok" and run["kind"] == "native" and value.result
                                  and value.result.result.crc_errors),
-                     "lines": lines, "after": after}
+                     "lines": lines, "after": after, "hints": hint_list}
         self.done_prefix = page.prefix if good else None
         stages = page.stages
         self.set_house(model.house_for(stages, run["stage"], "ok" if good else "fail"))
@@ -2245,6 +2256,7 @@ class BookletWindow(QMainWindow):
         lines = self.last.get("lines") or []
         self.after_lines.setText("\n".join(lines))
         self.after_lines.setVisible(bool(lines))
+        self._fill_hints(self.last.get("hints") or [])
         self.report_btn.setVisible(bool(self.last.get("after")))
         self.open_btn.setEnabled(what.folder is not None)
         self.keep_btn.setVisible(self.last["crc"])
@@ -2253,6 +2265,27 @@ class BookletWindow(QMainWindow):
             t for t in (what.outcome, what.where, self.next.text(), *lines) if t))
         self.what.show()
         self._fit()
+
+    def _fill_hints(self, hint_list) -> None:
+        """Under the result: at most hints.MAX_HINTS hints, each one line, its next step and
+        a Details link that shows the log line it matched."""
+        clear(self.hints_lay)
+        self.hints_w.setVisible(bool(hint_list))
+        if not hint_list:
+            return
+        self.hints_lay.addWidget(label(hintsmod.TITLE, "settingname"))
+        for h in hint_list[:hintsmod.MAX_HINTS]:
+            row = QHBoxLayout()
+            row.setSpacing(S["sm"])
+            row.addWidget(label(h.text), 1)
+            more = QPushButton("Details", objectName="link")
+            more.clicked.connect(lambda _c=False, h=h: self.show_hint(h))
+            row.addWidget(more, 0, Qt.AlignTop)
+            self.hints_lay.addLayout(row)
+            self.hints_lay.addWidget(label(f"Next: {h.step}", "muted"))
+
+    def show_hint(self, h) -> None:
+        self.notice("What probably went wrong: details", hintsmod.details_lead(h), h.line)
 
     def open_folder(self):
         what = self.last["what"] if self.last else None
