@@ -3,7 +3,9 @@ docs/xtool-design.md).
 
 Written from the design document's description of the format, not from XTool's code. The
 payloads are arbitrary bytes: nothing is compressed, so a stream built here only checks the
-reader's structure rules (header, records, gaps, duplicates, limits), not any codec.
+reader's structure rules (header, records, gaps, duplicates, limits), not any codec. The later
+layouts (0.8.8, 0.9.6, 0.9.8) follow the design document's own field tables: the opaque bytes
+after each 0.9.6 piece header are made up here (OPAQUE).
 """
 
 from __future__ import annotations
@@ -23,6 +25,11 @@ def u32(v: int) -> bytes:
 
 def i64(v: int) -> bytes:
     return v.to_bytes(8, "little", signed=True)
+
+
+# The 4 bytes after a piece header from 0.9.6: their meaning is unknown and the reader never
+# checks them, so each piece gets different made-up bytes.
+OPAQUE = (b"\x5a\xc3\x00\x7e", b"\x00\x00\x00\x00", b"\xff\x01\x80\x13")
 
 
 def resources(items) -> bytes:
@@ -65,7 +72,9 @@ class R:
         out = [resources(self.added)] if layout.record_resources else []
         body = [p.payload for p in self.pieces if p.kind != xtool.KIND_DUPLICATED]
         out += [i32(len(self.pieces)), i64(sum(map(len, body)))]
-        out += [p.header() for p in self.pieces]
+        extra = layout.piece_header - xtool.PIECE_HEADER
+        out += [p.header() + OPAQUE[i % len(OPAQUE)][:extra]
+                for i, p in enumerate(self.pieces)]
         out += body
         for p in self.pieces:
             out += [u32(len(p.gap)), p.gap]
@@ -76,11 +85,18 @@ class R:
 def stream(records=(), layout: str = "0.7.9", method: str = "lz4hc:l9", depth: int = 1,
            res=(), store: int = xtool.STORE_NONE, compressed: int = 0, dups=(),
            dd_memory: int = 0, final_res=(), trailer: bytes = b"") -> bytes:
-    """A whole stream: header, records, the end marker (with the resources added last)."""
+    """A whole stream: header, records, the end marker (with the resources added last). In
+    the 0.9.8 layout `compressed` is the word after the magic, and with a mode other than 0
+    the rest of the stream is `trailer` alone (made-up bytes standing for compressed data)."""
     lay = xtool.LAYOUTS[layout]
     m = method.encode("ascii")
-    out = [xtool.MAGIC, i32(depth), bytes([len(m)]), m, resources(res), i32(store),
-           bytes([compressed])]
+    if lay.lead:
+        if compressed:
+            return xtool.MAGIC + i32(compressed) + trailer
+        out = [xtool.MAGIC, i32(0), i32(depth), bytes([len(m)]), m, resources(res), i32(store)]
+    else:
+        out = [xtool.MAGIC, i32(depth), bytes([len(m)]), m, resources(res), i32(store),
+               bytes([compressed])]
     if store > xtool.STORE_NONE:
         out.append(u32(len(dups)))
         out += [i32(a) + i32(b) for a, b in dups]
@@ -131,7 +147,12 @@ def lz4hc_word(level: int = 12) -> int:
     return 1 | level << 3
 
 
-def lz4_record(parts, level: int = 12, tail: bytes = b"") -> tuple[R, bytes]:
+def lz4_group(layout: str = "0.7.9") -> int:
+    """The lz4 group's index in a layout (7 in 0.7.9, 8 from 0.8.8)."""
+    return xtool.LAYOUTS[layout].groups.index("lz4")
+
+
+def lz4_record(parts, level: int = 12, tail: bytes = b"", codec: int = 7) -> tuple[R, bytes]:
     """A record whose pieces are real LZ4 blocks: `parts` is a list of (gap, original) where
     `original` is the decompressed piece. Each piece's output is LZ4 1.8.3's lz4hc block of
     `original` at `level` with XTool's capacity, made by gitfurl's native module, so it can
@@ -142,7 +163,7 @@ def lz4_record(parts, level: int = 12, tail: bytes = b"") -> tuple[R, bytes]:
     pieces, data = [], []
     for gap, original in parts:
         block = _codecs.lz4hc_compress(original, level, _codecs.lz4f_frame_bound(len(original)))
-        pieces.append(P(gap=gap, payload=original, old_size=len(block), codec=7,
+        pieces.append(P(gap=gap, payload=original, old_size=len(block), codec=codec,
                         option=lz4hc_word(level)))
         data += [gap, block]
     data.append(tail)
