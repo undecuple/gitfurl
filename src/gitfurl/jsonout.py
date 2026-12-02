@@ -22,6 +22,7 @@ DOCTOR = "gitfurl.doctor/1"
 PLAN = "gitfurl.plan/1"
 PREFIXES = "gitfurl.prefixes/1"
 CHECK = "gitfurl.check/1"  # built by gitfurl.checkfiles.data
+SURVEY = "gitfurl.survey/1"  # built by gitfurl.survey.data
 
 # The keys of each schema, in their order. The tests pin these.
 PLAN_KEYS = ("schema", "command", "dry_run", "route", "installer", "prefix", "prefix_path",
@@ -33,6 +34,10 @@ CHECK_KEYS = ("schema", "prefix", "prefix_path", "has_record", "records", "files
               "matched", "changed_count", "missing_count", "unreadable", "duplicates",
               "changed", "missing", "stopped",
               "summary", "notes")
+SURVEY_KEYS = ("schema", "folder", "depth", "images", "complete", "stopped", "rows", "totals",
+               "notes")
+SURVEY_ROW_KEYS = ("path", "result", "kind", "route", "why", "write_bytes", "write_bytes_partial",
+                   "memory_bytes", "archives", "blocking", "md5_list", "on_disc")
 
 
 def plain(value):

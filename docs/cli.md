@@ -25,6 +25,7 @@ flowchart LR
   prefix --> ps["start-command NAME<br/>print the chosen program's command (runs nothing)"]
   c --> log["log [PREFIX]<br/>the last run's timeline (read-only)"]
   c --> check["check PREFIX<br/>check the files gitfurl unpacked (read-only)"]
+  c --> survey["survey FOLDER<br/>dry-run every installer in a folder (read-only)"]
   c --> rep["report [PREFIX]<br/>a scrubbed support report (read-only)"]
   c --> desk["desktop-entry<br/>add or remove gitfurl's menu entry"]
   c --> sets["settings games-folder [DIR]<br/>show, check or save the games folder"]
@@ -189,6 +190,38 @@ Exit status: 0 every file the record lists matches, the record is whole and its 
 
 The record is `<prefix>-<stamp>.files.jsonl` in gitfurl's log folder (`logs/` in the portable folder in portable mode), mode 0600; gitfurl trusts nothing in it beyond what it checks: the folder it names must be the prefix folder or below it (as written, and with links resolved) and is then opened from the prefix without following a link, a file line must be a plain relative path below that folder with at most 64 parts, and a line longer than 64 KiB is skipped and reported. A destination that cannot be a file name on this system (for example one with a lone surrogate) is refused like one outside the prefix. Which records count: a record made in another prefix folder of the same name is left aside; for each folder, only the newest record; an older record whose folder is gone, when a newer unpack went to another folder, is left aside (with a note); every other record is checked.
 
+### `gitfurl cli survey FOLDER`
+
+A dry run of installers in a folder: for each one, the route gitfurl would pick (native, or Setup under Wine/Proton) and why, in one short line, with the bytes to write, the memory estimate, the number of FreeArc archives, the methods that keep it from the native route (by the names gitfurl prints, with their status, for example `lolz (needs Setup)`) and, for Inno Setup, whether the setup ships its own MD5 list. Then the totals: how many installers, how many native, Setup, not recognised and could not be read, and the most common blocking methods with their counts. See [Survey a folder](user-guide.md#survey-a-folder).
+
+It uses only the dry run's own planning (headers and the archives' own indexes, bounded reads): nothing is installed, unpacked, created or run, and without `--images` nothing but file reads happens. The installers are the `.exe` files in `FOLDER` and one level down. `FOLDER` may itself be a symbolic link and is followed. Links inside it are skipped. The listing checks up to 20,000 folder entries and lists up to 2,000 installers and disc images combined. The report notes when a limit cuts the listing short. Each file that is not an Inno Setup or FreeArc installer is a "not recognised" row. Each installer has a time limit of 60 seconds; one that takes longer or cannot be read becomes a row ("could not read: ...") and the survey goes on. Text from the archives (titles, the names inside) is never shown; the installers' own file and folder names are, with undecodable filename bytes escaped.
+
+| Option | What it does | Default |
+|---|---|---|
+| `FOLDER` | The folder of installers. | needed |
+| `--depth N` | Also look in folders down to N levels below `FOLDER` (0 to 3). | 1 |
+| `--images` | Also attach each disc image (`.iso`) read-only, one at a time, plan the Setup on it, and detach it right after, also after an error, a time-out or Ctrl-C. A disc is never detached while its planning may still read from it: after a time-out, Stop or Ctrl-C the planning gets 10 seconds to end; if it has not, the image stays attached, stderr says so, and gitfurl waits for that planning to end (it never kills it) and then detaches the image before attaching another or exiting. A detach failure stops further attachments. This runs `udisksctl`, so the plan is printed and you type `yes` first; refused as root. Without it, disc images are listed as skipped. | off |
+| `--yes` | With `--images`: approve attaching without typing `yes`. | off |
+| `--json` | Print the survey as one JSON object (`gitfurl.survey/1`). With `--images` it needs `--yes`, and the plan goes to stderr. | off |
+
+The text output is a table, a line per installer with its reason under it, then the totals:
+
+```
+RESULT          KIND       ARCHIVES   TO WRITE     MEMORY  INSTALLER
+native          Inno              1  500 bytes    2.0 MiB  alpha game/setup.exe
+    gitfurl can unpack every archive itself; Setup is not needed
+Setup           Inno              1  510 bytes          -  beta/setup.exe
+    uses a method gitfurl does not decode; blocking: lolz (needs Setup), a method gitfurl does not recognise
+not recognised  unknown           -          -          -  tool.exe
+    not an Inno Setup or FreeArc installer gitfurl recognises
+skipped         disc image        -          -          -  disc.iso
+    disc image, not attached (use --images)
+
+3 installers: 1 native, 1 Setup, 1 not recognised, 0 could not be read.
+```
+
+Exit status: 0 when the survey completes, also with rows that could not be read; 1 when the folder cannot be read (or a disc image could not be detached; the device is named with the commands that remove it); 2 not approved (`--images`); 130 stopped with Ctrl-C (a disc image attached then is detached first).
+
 ### `gitfurl cli report [PREFIX]`
 
 A support report of a run: its log, timeline and detailed log with the software's name, file names, checksums, your user and host names and paths replaced by placeholders, and sizes rounded. It is printed, or written to a new file. Nothing is sent anywhere; read it before you share it. See [Getting help: a support report](user-guide.md#getting-help-a-support-report).
@@ -311,6 +344,37 @@ Prints a completion script for that shell to stdout. It writes no file; see [She
 | `notes` | a record whose end line does not agree with its lines, records that were left aside (of an earlier prefix of the same name, unreadable, or of a folder that is gone), and that only gitfurl's own files are checked |
 
 With no such prefix, or an invalid name, the error goes to stderr and no JSON is printed (status 2).
+
+**`gitfurl.survey/1`** (`survey FOLDER --json`)
+
+| Key | Meaning |
+|---|---|
+| `schema` | `"gitfurl.survey/1"` |
+| `folder` | the folder surveyed (absolute) |
+| `depth` | the folder levels looked in below it |
+| `images` | `true` when gitfurl successfully attached at least one disc image for planning |
+| `complete` | whether listing finished and all listed candidates selected for planning were processed, including any error rows |
+| `stopped` | whether the user stopped the survey |
+| `rows` | one per installer, then one per disc image, sorted by path within each: see below |
+| `totals` | `installers` (the rows other than skipped disc images), `native`, `setup`, `not_recognised`, `could_not_read`, `images_skipped`, and `blocking`: a list of `name`, `status` and `count` (installers that use it), the most common first |
+| `notes` | folders that could not be read, a listing that stopped early, a disc image that was not detached cleanly |
+
+Each row:
+
+| Key | Meaning |
+|---|---|
+| `path` | the installer's path relative to `folder`, with `/` |
+| `result` | `native`, `setup`, `not-recognised`, `skipped` (a disc image without `--images`) or `error` (could not read) |
+| `kind` | `inno`, `freearc`, `unknown` or `disc-image` |
+| `route` | `native` or `setup`; `null` for the other results |
+| `why` | a short reason, which can include cleaned helper messages for disc image errors |
+| `write_bytes` | bytes the files take: the native plan's total, or for Setup the archives' own indexes when they belong to the installer; `null` when not known |
+| `write_bytes_partial` | `true` when `write_bytes` sums only the readable indexes (shown as “at least” in text) |
+| `memory_bytes` | the native plan's memory estimate (the most one data block's decoders hold at once); `null` otherwise |
+| `archives` | FreeArc archives found for the installer; `null` when not looked for |
+| `blocking` | the methods that keep it from the native route: `name` (gitfurl's own spelling, or "a method gitfurl does not recognise" / "a method gitfurl does not handle") and `status` (`needs-setup`, `planned`, or `""` for a method gitfurl cannot name) |
+| `md5_list` | Inno Setup: whether the setup ships its own MD5 list; `null` for other kinds |
+| `on_disc` | `true` when the row was planned on the Setup of an attached disc image |
 
 For example, `gitfurl cli install setup.exe --dry-run --json | jq -r .route` prints the route.
 

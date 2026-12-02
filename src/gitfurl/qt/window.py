@@ -809,7 +809,9 @@ class BookletWindow(QMainWindow):
                                    use=self.use_prefix, last_run=self.show_last_run,
                                    stop=self.task_stop_clicked,
                                    runtime=lambda: "Proton" if self.opts.runtime == "proton"
-                                   else "Wine", busy=self.busy)
+                                   else "Wine", busy=self.busy,
+                                   use_installer=self.survey_use,
+                                   approve=self.survey_approve)
         self.entered["library"] = self.library_entered
         self.lib_banner = WineBanner(self.check_again)
         self.library.banner_slot.addWidget(self.lib_banner)
@@ -1736,6 +1738,19 @@ class BookletWindow(QMainWindow):
         self._fill_prefixes()
         self.show_page("build")
         self.refresh()
+
+    def survey_use(self, path: str) -> None:
+        """Survey a folder…'s "Use": that installer on the Build page, chosen as with Choose
+        (a disc image asks before it is attached). Nothing is run."""
+        if self.busy():
+            return
+        self.show_page("build")
+        self.use_installer(path)
+
+    def survey_approve(self, lead: str, text: str) -> bool:
+        """Survey a folder… with disc images: the plan, and approval before any is attached."""
+        return self.confirm(TextDialog(self, "Attach the disc images?", lead, text,
+                                       ok="Attach and survey"))
 
     def show_last_run(self, name: str, path) -> None:
         """A prefix's last saved timeline and its run log, read-only."""

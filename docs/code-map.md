@@ -29,6 +29,7 @@ flowchart TB
     entries["setup_entries.plan_setup_entries()"]
     preflight["preflight.py"]
     doctor["doctor.py"]
+    survey["survey.py: a dry run of every installer in a folder"]
     builders["runner.build_plan() · portable.py · unattended.py · scan.build_scan_plan() · memlimit.compute_budget()"]
     choices["setup_choices.py: Setup's questions (inno.choices()), asked or shown"]
   end
@@ -74,7 +75,8 @@ flowchart LR
   main["__main__"] --> app
   app --> cli & gui & tui
   tui --> cli & detect & prefixes
-  cli --> activity & cleanup & desktop & detect & doctor & extract & hints & inno & memlimit & namelinks & portable & prefix_delete & prefixes & preflight & report & route & runner & safety & scan & setup_choices & setup_entries & summary & timeline & unattended
+  cli --> activity & cleanup & desktop & detect & doctor & extract & hints & inno & memlimit & namelinks & portable & prefix_delete & prefixes & preflight & report & route & runner & safety & scan & setup_choices & setup_entries & summary & survey & timeline & unattended
+  survey --> detect & extract & farc & farc_codecs & jsonout & media & route & safety
   gui --> activity & approval & assembly_art & build_progress & choices_panel & cleanup & detect & doctor & extract & fonts_local & i18n & installprefs & memlimit & namelinks & portable & prefix_delete & prefixes & preflight & report & route & runner & safety & scan & setup_choices & setup_entries & summary & theme & timeline & unattended & viewprefs & widgets
   approval --> theme
   summary --> timeline
@@ -139,6 +141,7 @@ Notes:
 | `gitfurl cli desktop-entry` | `cli._desktop_command()` → `desktop.plan_desktop()`, `check()`, `apply()` | optional menu entry and icon in the user's data folder |
 | `gitfurl cli log` | `cli._log_command()` → `timeline.latest()`, `kept()`, `read_text()` | read-only: a prefix's latest timeline, or the list |
 | `gitfurl cli check` | `cli._check_command()` → `checkfiles.check()` (the record is written by `checkfiles.Recorder`, passed from `route.run_native()` to `extract.extract()`) | read-only: re-reads the files a native unpack wrote and compares size and CRC-32; the window's Library uses it through `qt/checkdialog.py` |
+| `gitfurl cli survey` | `cli._survey_command()` → `survey.find()`, `survey.run()` → `survey.plan_one()` (→ `detect.detect()`, `route.choose_route()`) | read-only dry run of every installer in a folder; with `--images`, after approval, `media.AttachedDisc` per disc image; the window's Library uses it through `qt/surveydialog.py` |
 | `gitfurl cli report` | `cli._report_command()` → `report.probe_wine()`, `report.build_report()`, `write_report()` | a scrubbed support report of a run, printed or written to a new file; also the window's "Copy support report" and "Save…" (`gui.support_report_view()`, `open_support_report`) |
 | Native module build | `tools/build_codecs.sh` (maturin), or `nix build .#codecs` | puts `gitfurl/_codecs.abi3.so` into `src/` (ignored by git); see [development.md](development.md) |
 | Native checksum tool (manual) | `native/gitfurl-codecs/examples/cmcheck.rs` | prints CRC-32s and SHA-256s, writes no decoded data |
