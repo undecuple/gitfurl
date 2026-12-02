@@ -148,7 +148,7 @@ Notes:
 | Container smoke test (manual) | `tools/container_smoke.py` | a synthetic installer in the container image; see [docker.md](docker.md) |
 | Documentation screenshots (manual) | `tools/screenshots_qt.py` | drives the booklet window (`qt.window.BookletWindow`) in an empty demo home with a synthetic installer, offscreen or under Xvfb, and saves each picture with `QWidget.grab()`; writes the PNGs for the README and the user guide |
 | Classic window screenshots (manual) | `tools/screenshots.py` | drives `gui.main(driver=...)` in an empty demo home under Xvfb with a synthetic installer |
-| Release build | `.github/workflows/release.yml`, `packaging/gitfurl.spec`, `packaging/release-requirements.txt` | PyInstaller single file on a `v*` tag, draft release; hash-pinned Python tools; it builds the native module (Rust 1.99.1, maturin 1.15.0, `cargo test --locked`) and bundles it with the Qt window (PySide6 Essentials, xcb only) and the house pictures; the smoke test requires `native decoders: cm, rolz, tor, grzip`, `--qt-selftest` offscreen and both windows under Xvfb |
+| Release build | `.github/workflows/release.yml`, `packaging/gitfurl.spec`, `packaging/release-requirements.txt` | PyInstaller single file on a `v*` tag, draft release; hash-pinned Python tools; it builds the native module (Rust 1.99.1, maturin 1.15.0, `cargo test --locked`) and bundles it with the Qt window (PySide6 Essentials, xcb only) and the house pictures; the smoke test requires each of cm, rolz, tor, grzip and mpz on the `native decoders:` line, `--qt-selftest` offscreen and both windows under Xvfb |
 
 ## Control flow: `gitfurl cli install`
 
