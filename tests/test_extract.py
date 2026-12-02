@@ -335,7 +335,7 @@ class Refusals(Base):
 
     def test_unhandled_method_and_encryption_are_refused_without_naming_them(self):
         self.arc("a.arc", make_archive([("zzzmethod:9", [F("a", b"1")])]))
-        msg = self.refused(extract.farc.KIND_OTHER)
+        msg = self.refused(extract.farc.KIND_UNKNOWN)
         self.assertNotIn("zzzmethod", msg)
         (self.src / "a.arc").unlink()
         self.arc("b.arc", make_archive([("lzma:1mb+aes-256/ctr:n1000", [F("a", b"1")])]))

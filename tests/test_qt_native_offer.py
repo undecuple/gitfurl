@@ -76,6 +76,18 @@ class NativeOfferTests(GapBase):
         self.win.crc_box.setChecked(True)
         self.assertTrue(self.win.native_btn.isVisibleTo(self.win))
 
+    def test_a_named_method_shows_what_gitfurl_cannot_unpack(self):
+        for p in self.src.glob("*.bin"):
+            p.unlink()
+        self.arc("NAME-01.bin", ([("mpz", [F("a.dat", b"x")]),
+                                  ("storing", [F("b.txt", b"y")])], ("",)))
+        self.win.opts.show_changes = True
+        self.win.set_installer(str(self.setup))
+        self.assertEqual(self.win.page.route, "wine")
+        self.assertFalse(self.win.native_btn.isVisibleTo(self.win))
+        self.assertTrue(self.win.native_lead.text().startswith(
+            "gitfurl unpacks natively except: mpz."), self.win.native_lead.text())
+
     def test_default_page_has_no_offer(self):
         self.win.set_installer(str(self.setup))
         self.assertEqual(self.win.page.route, "native")

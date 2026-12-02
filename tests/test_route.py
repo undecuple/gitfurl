@@ -153,7 +153,7 @@ class ChooseRouteTests(Base):
         self.arc("NAME-01.bin", ([("zzzmethod:9", [F("a.bin", b"x" * 50)])], ("",)))
         choice = self.choose()
         self.assertEqual(choice.route, ROUTE_WINE)
-        self.assertIn("a method gitfurl does not handle", choice.line())
+        self.assertIn("a method gitfurl does not recognise", choice.line())
         self.assertIn("Setup unpacks its own archives", choice.line())
         self.assertNotIn("zzzmethod", choice.line())
 

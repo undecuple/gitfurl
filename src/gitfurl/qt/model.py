@@ -316,6 +316,18 @@ def setup_only_titles(opts: Options) -> list[str]:
 NATIVE_SWITCH = "Unpack natively instead"
 
 
+def except_names(why: str) -> list[str]:
+    """The methods a refusal names (extract.unsupported_text), taken only from gitfurl's own
+    table (farc.OTHER_NAMES), so nothing from the archive is shown."""
+    from gitfurl.farc import KIND_OTHER, OTHER_NAMES
+
+    known = set(OTHER_NAMES.values())
+    found: list[str] = []
+    for listed in re.findall(re.escape(KIND_OTHER) + r": ([\w, ]+?)(?: and | \()", why):
+        found += [n for n in listed.split(", ") if n in known and n not in found]
+    return found
+
+
 def native_words(choice, opts: Options) -> tuple[str, str]:
     """(offer, why) when Setup-only switches chose the Wine/Proton route: the offer when the
     native route would be possible without them, else why it is not. ("", "") otherwise."""
@@ -335,6 +347,9 @@ def native_words(choice, opts: Options) -> tuple[str, str]:
     if not why:
         return "", ""
     text = sentence(core.window_words("The native route is not possible: " + why))
+    names = except_names(why)
+    if names:
+        text = f"gitfurl unpacks natively except: {', '.join(names)}. {text}"
     if "native decoder module" in why:
         from gitfurl.farc_codecs import NATIVE_MODULE_LINE
 

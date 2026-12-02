@@ -801,6 +801,7 @@ REASONS = (  # (words in the route's reasons, the category shown)
     ("not recognised as either", "not an Inno Setup installer or a FreeArc archive"),
     ("no FreeArc archives beside", "no FreeArc archives beside the installer"),
     ("does not handle", "a method gitfurl does not handle"),
+    ("does not recognise", "a method gitfurl does not recognise"),
     ("CRC", "an archive whose checksums do not match"),
     ("cannot be unpacked by gitfurl", "archives gitfurl cannot unpack"),
     ("not linked", "archives not linked to the installer"),

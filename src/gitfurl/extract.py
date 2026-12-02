@@ -239,6 +239,20 @@ EXTRACTS_ONLY = ("This extracts files only. The installer is not run: no registr
                  "not work.")
 
 
+def unsupported_text(arc) -> str:
+    """What an archive's unsupported blocks use, in words gitfurl chose: the methods it knows
+    of by name (farc.OTHER_NAMES, its own spelling), "a method gitfurl does not recognise"
+    for any other name, or "a method gitfurl does not handle" (settings, encryption, a chain
+    gitfurl does not decode). No text from the archive is ever part of it."""
+    named = sorted({b.method.named for b in arc.unsupported if b.method.named})
+    unknown = any(b.method.unknown for b in arc.unsupported)
+    other = any(not b.method.named and not b.method.unknown for b in arc.unsupported)
+    parts = [f"{farc.KIND_OTHER}: {', '.join(named)}" if named else "",
+             farc.KIND_UNKNOWN if unknown else "",
+             farc.KIND_OTHER if other and not named else ""]
+    return " and ".join(p for p in parts if p)
+
+
 class ExtractRefused(ValueError):
     """Native extraction cannot be used for this installer, or not now. No file was written.
 
@@ -578,10 +592,8 @@ def plan_extract(installer: Path, prefix_name: str,
         missing = next((m for m in (farc_codecs.native_missing(blk.method)
                                     for blk in arc.blocks if blk.method.supported) if m), None)
         if arc.unsupported:
-            named = sorted({b.method.named for b in arc.unsupported if b.method.named})
-            which = f"{', '.join(named)}; " if named else ""
-            raise ExtractRefused(f"{name} uses {farc.KIND_OTHER} "
-                                 f"({which}{len(arc.unsupported)} of {len(arc.blocks)} data "
+            raise ExtractRefused(f"{name} uses {unsupported_text(arc)} "
+                                 f"({len(arc.unsupported)} of {len(arc.blocks)} data "
                                  "blocks); "
                                  "only storing, lzma, exe, x86, delta, rep, 4x4 (with "
                                  "lzma or tor inside), srep, cm, rolz, tor, grzip and "

@@ -103,11 +103,14 @@ FOOTER_BLOCK = 4
 KIND_STORING = "storing"
 KIND_LZMA = "lzma"
 KIND_OTHER = "a method gitfurl does not handle"
-# Methods gitfurl knows by name but does not decode. When a stage's name is exactly one of
-# these, the refusal names it ("mpz"); any other name stays unnamed, so the archive's own
-# text is never shown.
-OTHER_NAMES = frozenset(["mpz", "ppmd", "lzp", "dict", "mm", "tta", "lolz", "zstd", "lz4",
-                         "bzip2", "deflate"])
+KIND_UNKNOWN = "a method gitfurl does not recognise"
+# Methods gitfurl knows of by name but does not decode: the archive's stage name (case
+# ignored) -> the spelling gitfurl shows, always from this table, never the archive's text.
+# A stage name not in this table (or in the decoders' own tables) is "a method gitfurl does
+# not recognise" and is never shown.
+OTHER_NAMES = {name.casefold(): name for name in (
+    "mpz", "xt3d9a", "rzs", "fpng", "pja", "fmp3", "msc", "lolz", "ppmd", "lzp", "dict",
+    "mm", "tta", "zstd", "lz4", "bzip2", "deflate")}
 
 _MEM_UNITS = {"b": 1, "k": 1 << 10, "m": 1 << 20, "g": 1 << 30}
 _MATCH_FINDERS = {"bt2", "bt3", "bt4", "hc4", "ht4"}
@@ -213,7 +216,8 @@ class Method:
     lzma: dict | None = None  # dict_size, lc, lp, pb when the method is a single lzma
     encrypted: bool = False
     stages: tuple[Stage, ...] = ()  # in the archive's order: stages[0] gives the file data
-    named: str = ""  # unsupported: the stage's name when it is one of OTHER_NAMES, else ""
+    named: str = ""  # unsupported: the stage's name from OTHER_NAMES (gitfurl's spelling)
+    unknown: bool = False  # unsupported: a stage name gitfurl does not recognise at all
 
     @property
     def kind(self) -> str:
@@ -584,6 +588,12 @@ def _parse_stage(text: str) -> tuple[Stage | None, str]:
     return None, KIND_OTHER
 
 
+def _known_stage(name: str) -> bool:
+    """True for a stage name gitfurl's own decoders know (their form may still be refused)."""
+    return name in (SREP_NAMES | X86_NAMES | CM_NAMES | ROLZ_NAMES | PRECOMP_NAMES) or name in (
+        "4x4", "tor", "grzip", "storing", "exe", "lzma", "delta", "rep")
+
+
 def parse_method(text: str) -> Method:
     """Classify one compressor string: a chain of storing, lzma, exe, x86, delta, rep, 4x4, srep,
     cm, rolz, tor, grzip and precomp stages, or unsupported. The cm stage reads the block's stored bytes (its jobs
@@ -610,9 +620,11 @@ def parse_method(text: str) -> Method:
             return no(KIND_OTHER)
         stage, reason = _parse_stage(part)
         if stage is None:
-            name = part.split(":", 1)[0]
+            name = part.split(":", 1)[0].casefold()
             if reason == KIND_OTHER and name in OTHER_NAMES:
-                return Method(False, reason, encrypted=encrypted, named=name)
+                return Method(False, reason, encrypted=encrypted, named=OTHER_NAMES[name])
+            if reason == KIND_OTHER and not _known_stage(name):
+                return Method(False, KIND_UNKNOWN, encrypted=encrypted, unknown=True)
             return no(reason)
         stages.append(stage)
     if any(st.name == "cm" for st in stages[:-1]):
