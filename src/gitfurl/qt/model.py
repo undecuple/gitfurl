@@ -42,7 +42,7 @@ class Options:
     accept_bad_index_crc: bool = False
     keep_bad_file_crc: bool = False
     # the check step's callout and the last step's options (the classic window's switches)
-    scan: bool = False  # ClamAV scans the installer and its folder first
+    scan: bool = False  # ClamAV scans the installer and the programs beside it first
     cleanup: str = "none"  # cleanup.MODES; back to "none" after each approval
     delete_image: bool = False  # the attached disc's image; back to off after each approval
     show_changes: bool = False  # Setup route: list what the installer changed

@@ -19,11 +19,11 @@ import threading
 import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
-from gitfurl import cli, scan
+from gitfurl import cli, installprefs, planview, scan
 from gitfurl.procgroup import group_alive
 from gitfurl.runner import RunControl, RunOptions, build_plan, run_with_prefix
 from gitfurl.scan import (
@@ -61,7 +61,7 @@ class Fixture(unittest.TestCase):
         self.inst_dir.mkdir()
         self.installer = self.inst_dir / "setup.exe"
         self.installer.write_bytes(b"MZ test")
-        (self.inst_dir / "data-1.bin").write_bytes(b"x")
+        (self.inst_dir / "data-1.bin").write_bytes(b"MZ x")  # code: a Windows program header
         (self.inst_dir / "sub").mkdir()
         (self.inst_dir / "sub" / "deep.bin").write_bytes(b"x")
         (self.inst_dir / "link.bin").symlink_to(self.inst_dir / "data-1.bin")
@@ -141,13 +141,13 @@ class ArgvTests(Fixture):
             build_scan_plan(self.installer, self.clamscan, 0)
 
     def test_line_break_in_a_name_is_refused(self):
-        (self.inst_dir / "a\nb.bin").write_bytes(b"x")
+        (self.inst_dir / "a\nb.dll").write_bytes(b"x")
         with self.assertRaises(ValueError):
             self.plan()
 
     def test_other_line_separators_in_a_name_are_refused(self):
         for ch in ("\x0b", "\x0c", "\x1c", "\x85", "\u2028"):
-            bad = self.inst_dir / f"a{ch}b.bin"
+            bad = self.inst_dir / f"a{ch}b.dll"
             bad.write_bytes(b"x")
             with self.assertRaises(ValueError, msg=repr(ch)) as cm:
                 self.plan()
@@ -191,6 +191,101 @@ class ArgvTests(Fixture):
             self.assertEqual(scan.find_clamscan(), "/usr/bin/clamscan")
 
 
+class CodeSelectionTests(Fixture):
+    """Which files beside the installer are scanned: code by extension or by an MZ header."""
+
+    def test_code_by_extension_any_case_and_by_mz_header(self):
+        d = self.inst_dir
+        for name in ("A.DLL", "run.Bat", "tool.Exe", "start.lnk", "page.HTA", "s.ps1"):
+            (d / name).write_bytes(b"plain text, no header")
+        (d / "game.bin").write_bytes(b"MZ\x90\x00rest")  # code by its first two bytes
+        (d / "notes.txt").write_bytes(b"Mz not an exact header")
+        (d / "music.ogg").write_bytes(b"OggS" + b"\x00" * 6)
+        (d / "levels.pak").write_bytes(b"x" * 1234)
+        (d / "empty.dat").write_bytes(b"")
+        p = self.plan()
+        names = [Path(f).name for f in p.files]
+        self.assertEqual(names, ["setup.exe", "A.DLL", "data-1.bin", "game.bin", "page.HTA",
+                                 "run.Bat", "s.ps1", "start.lnk", "tool.Exe"])
+        self.assertEqual((p.data_files, p.data_bytes), (4, 22 + 10 + 1234 + 0))
+
+    def test_every_listed_extension_is_code(self):
+        self.assertEqual(scan.CODE_EXTENSIONS, frozenset(
+            (".exe", ".dll", ".com", ".scr", ".sys", ".ocx", ".cpl", ".msi", ".bat", ".cmd",
+             ".ps1", ".vbs", ".js", ".wsf", ".hta", ".lnk")))
+        for ext in scan.CODE_EXTENSIONS:
+            for name in (f"x{ext}", f"y{ext.upper()}"):
+                path = self.inst_dir / name
+                path.write_bytes(b"")
+                self.assertTrue(scan.is_code(str(path)), name)
+
+    def test_only_two_bytes_are_read_and_a_listed_extension_reads_none(self):
+        data = self.inst_dir / "big.bin"
+        data.write_bytes(b"PK" + b"\x00" * 4096)
+        dll = self.inst_dir / "x.dll"
+        dll.write_bytes(b"x")
+        real_read = os.read
+        with mock.patch("os.read", side_effect=real_read) as read:
+            self.assertFalse(scan.is_code(str(data)))
+            self.assertTrue(scan.is_code(str(dll)))
+        self.assertEqual([c.args[1] for c in read.call_args_list], [2])
+
+    def test_unreadable_file_counts_as_code(self):
+        locked = self.inst_dir / "locked.bin"
+        locked.write_bytes(b"x")
+        with mock.patch("os.open", side_effect=PermissionError(13, "Permission denied")):
+            self.assertTrue(scan.is_code(str(locked)))
+
+    def test_symlinks_and_subfolders_are_skipped(self):
+        d = self.inst_dir
+        (d / "sub" / "inner.exe").write_bytes(b"MZ")
+        (d / "tool.dll").write_bytes(b"MZ")
+        (d / "alias.dll").symlink_to(d / "tool.dll")
+        (d / "alias.bin").symlink_to(d / "data-1.bin")  # an MZ file, through a link
+        p = self.plan()
+        names = [Path(f).name for f in p.files]
+        self.assertEqual(names, ["setup.exe", "data-1.bin", "tool.dll"])
+        self.assertEqual(p.skipped, 4)  # sub, link.bin, alias.dll, alias.bin
+        self.assertEqual((p.data_files, p.data_bytes), (0, 0))
+
+    def test_exact_argv(self):
+        d = self.inst_dir
+        (d / "Helper.DLL").write_bytes(b"x")
+        (d / "video.bik").write_bytes(b"BIK")
+        p = self.plan()
+        r = d.resolve()
+        self.assertEqual(p.argv, [self.clamscan, "--no-summary", "--stdout", str(r / "setup.exe"),
+                                  str(r / "Helper.DLL"), str(r / "data-1.bin")])
+        self.respond(self.ok_lines(p), 0)
+        run_scan(p)
+        self.assertEqual(self.argv_seen(), p.argv[1:])
+
+    def test_the_plan_says_what_was_left_out_as_data_in_one_line(self):
+        (self.inst_dir / "a.pak").write_bytes(b"x" * 1000)
+        (self.inst_dir / "b.ogg").write_bytes(b"y" * 234)
+        text = "\n".join(describe_scan_plan(self.plan()))
+        self.assertIn("  Left out as data (not run as code): 2 file(s), 1,234 bytes.\n", text)
+        self.assertNotIn("a.pak", text)
+        self.assertNotIn("b.ogg", text)
+        self.assertIn("scans the installer and 1 other file(s) directly in its folder that "
+                      "run code", text)
+
+    def test_a_large_data_file_is_counted_not_named_as_not_fully_scanned(self):
+        big = self.inst_dir / "data.pak"
+        with open(big, "wb") as fh:  # sparse: the size counts, no disk is used
+            fh.truncate(150 * 1000 * 1000)
+        p = self.plan()
+        self.assertEqual(p.large, ())
+        self.assertEqual((p.data_files, p.data_bytes), (1, 150 * 1000 * 1000))
+        text = "\n".join(describe_scan_plan(p))
+        self.assertNotIn("may not have been scanned completely", text)
+        self.assertIn("1 file(s), 150,000,000 bytes.", text)
+
+    def test_a_data_file_with_a_line_break_in_its_name_is_not_refused(self):
+        (self.inst_dir / "a\nb.pak").write_bytes(b"x")  # never passed to clamscan
+        self.assertEqual(self.plan().data_files, 1)
+
+
 class ResultTests(Fixture):
     def test_clean(self):
         p = self.plan()
@@ -204,20 +299,20 @@ class ResultTests(Fixture):
         self.assertNotIn("clean of", msg.lower())
 
     def test_files_over_the_default_size_limit_are_named_not_called_clean(self):
-        big = self.inst_dir / "data-2.bin"
+        big = self.inst_dir / "data-2.dll"
         with open(big, "wb") as fh:  # sparse: the size counts, no disk is used
             fh.truncate(150 * 1000 * 1000)
         p = self.plan()
         self.assertEqual(p.large, (str(big),))
         text = "\n".join(describe_scan_plan(p))
-        self.assertIn("may not have been scanned completely: data-2.bin", text)
+        self.assertIn("may not have been scanned completely: data-2.dll", text)
         self.respond(self.ok_lines(p), 0)
         res = run_scan(p)
         ok, msg = decide(res)
         self.assertTrue(ok)
         self.assertIn("no known signature matched in the parts ClamAV scanned", msg)
         self.assertIn("larger than ClamAV's default per-file limit (100 MB)", msg)
-        self.assertIn("data-2.bin", msg)
+        self.assertIn("data-2.dll", msg)
         self.assertEqual(self.plan().large, (str(big),))
         small = self.plan()
         self.assertNotIn(str(self.inst_dir / "data-1.bin"), small.large)
@@ -299,7 +394,7 @@ class ResultTests(Fixture):
 
     def test_control_characters_are_cleaned(self):
         evil = self.inst_dir / "evil\x1b[31m\x07.bin"
-        evil.write_bytes(b"x")
+        evil.write_bytes(b"MZ")
         p = self.plan()
         lines = [f"{f}: OK" for f in p.files if "evil" not in f]
         lines.append(f"{evil.resolve()}: Win.Bad\x1b]0;title\x07Sig FOUND")
@@ -714,6 +809,103 @@ class CliTests(Fixture):
             self.assertNotIn("scan command", out)
 
 
+def ctime_line(when: datetime) -> str:
+    return f"ClamAV 1.4.3/27780/{when.strftime('%a %b %d %H:%M:%S %Y')}"
+
+
+DB_DATE = datetime(2026, 11, 24, 0, 27, 44)
+
+
+class DefaultTests(Fixture):
+    """How the windows' scan switch starts (planview.scan_start_state), with a fake clamscan
+    on a temporary PATH. The command line keeps --scan opt-in."""
+
+    def start(self, saved=None, now=None, version=None):
+        if version is not None:
+            self.fake_clamscan(version=version)
+        with mock.patch.dict("os.environ", self.env):
+            return planview.scan_start_state(saved, scan.find_clamscan(),
+                                             now=now or DB_DATE + timedelta(days=1))
+
+    def test_on_when_clamscan_and_a_fresh_database_are_there(self):
+        st = self.start(version=ctime_line(DB_DATE))
+        self.assertEqual((st.on, st.available, st.reason), (True, True, planview.SCAN_NOTE))
+
+    def test_exactly_7_days_is_still_on_and_8_days_is_off(self):
+        self.fake_clamscan(version=ctime_line(DB_DATE))
+        self.assertTrue(self.start(now=DB_DATE + timedelta(days=7)).on)
+        st = self.start(now=DB_DATE + timedelta(days=8))
+        self.assertEqual((st.on, st.available), (False, True))
+        self.assertIn("the signature database is 8 days old (more than 7)", st.reason)
+        self.assertIn("freshclam", st.reason)
+
+    def test_off_when_clamscan_is_missing(self):
+        os.unlink(self.clamscan)
+        st = self.start()
+        self.assertEqual((st.on, st.available), (False, False))
+        self.assertIn("clamscan was not found on PATH", st.reason)
+
+    def test_off_when_no_database_is_reported(self):
+        st = self.start(version="ClamAV 1.4.3")  # and no clamconf on the PATH
+        self.assertEqual((st.on, st.available), (False, True))
+        self.assertIn("no signature database was found", st.reason)
+
+    def test_off_when_the_database_date_cannot_be_read(self):
+        st = self.start(version="ClamAV 1.4.3/27780/not a date")
+        self.assertFalse(st.on)
+        self.assertIn("database date not recognised", st.reason)
+
+    def test_the_clamconf_fallback_is_used(self):
+        self._script(self.bin / "clamscan",
+                     'case "$1" in --database=/db/clamav) '
+                     f'echo "{ctime_line(DB_DATE)}";; *) echo "ClamAV 1.5.4";; esac\n')
+        self._script(self.bin / "clamconf", 'echo "Database directory: /db/clamav"\n')
+        self.assertTrue(self.start().on)
+
+    def test_a_saved_choice_wins_both_ways_without_a_probe(self):
+        probe = mock.Mock(side_effect=AssertionError("no probe for a saved choice"))
+        self.fake_clamscan(version=ctime_line(DB_DATE))
+        with mock.patch.dict("os.environ", self.env):
+            path = scan.find_clamscan()
+        stale = DB_DATE + timedelta(days=30)
+        self.assertTrue(planview.scan_start_state(True, path, probe, stale).on)
+        self.assertFalse(planview.scan_start_state(False, path, probe, DB_DATE).on)
+        probe.assert_not_called()
+        self.assertFalse(self.start(saved=False).on)  # fresh database, saved off
+        self.assertTrue(self.start(saved=True, now=stale).on)  # stale database, saved on
+        os.unlink(self.clamscan)
+        st = self.start(saved=True)  # kept, but the windows hold it off while clamscan is gone
+        self.assertFalse(st.available)
+        self.assertEqual(planview.scan_option_state(None, st), (False, planview.SCAN_MISSING))
+
+    def test_saved_choice_files(self):
+        path = self.t / "config" / "install-defaults.json"
+        self.assertIsNone(installprefs.load(path).scan)
+        path.parent.mkdir()
+        path.write_text('{"scan": false, "detailed_log": true}')  # the old default, no marker
+        self.assertIsNone(installprefs.load(path).scan)
+        path.write_text('{"scan": true}')  # before the marker, but never the default
+        self.assertIs(installprefs.load(path).scan, True)
+        self.assertIsNone(installprefs.save_scan_choice(False, path))
+        self.assertIs(installprefs.load(path).scan, False)
+        self.assertIs(json.loads(path.read_text())["scan_chosen"], True)
+        self.assertIsNone(installprefs.save_scan_choice(True, path))
+        self.assertIs(installprefs.load(path).scan, True)
+        self.assertIsNone(installprefs.save(installprefs.InstallPrefs(), path))
+        self.assertNotIn("scan", json.loads(path.read_text()))
+        self.assertIsNone(installprefs.load(path).scan)
+
+    def test_the_command_line_stays_opt_in_with_a_fresh_database(self):
+        self.fake_clamscan(version=ctime_line(datetime.now() - timedelta(hours=1)))
+        self.assertFalse(cli.build_parser().parse_args(["install", "x.exe"]).scan)
+        with mock.patch.dict("os.environ", self.env):
+            code, out, _ = run_cli("install", str(self.installer), "--dry-run", "--prefix", "p1")
+        self.assertEqual(code, 0)
+        self.assertNotIn("ClamAV", out)
+        self.assertNotIn("clamscan", out)
+        self.assertFalse(self.rec.exists())
+
+
 class GuiTests(Fixture):
     def test_option_state(self):
         from gitfurl.gui import SCAN_NOTE, scan_option_state
@@ -779,6 +971,13 @@ class GuiTests(Fixture):
         self.assertEqual(proc.returncode, 0, proc.stderr[-1500:])
         return json.loads(lines[-1][7:])
 
+    @property
+    def config(self):
+        return self.t / "config"
+
+    def saved(self):
+        return installprefs.load(self.config / "gitfurl" / "install-defaults.json").scan
+
     def test_window_option_disabled_with_reason_without_clamscan(self):
         r = self.window(None)
         self.assertFalse(r["value"])
@@ -786,11 +985,28 @@ class GuiTests(Fixture):
         self.assertIn("clamscan was not found on PATH", r["reason"])
         self.assertFalse(r["after_toggle"])  # a disabled switch does not turn on
 
-    def test_window_option_default_off_when_available(self):
-        r = self.window("/opt/fake/clamscan")
+    def test_window_option_on_when_the_database_is_fresh(self):
+        self.fake_clamscan(version=ctime_line(datetime.now() - timedelta(days=1)))
+        r = self.window(self.clamscan)
+        self.assertTrue(r["value"])
+        self.assertTrue(r["enabled"])
+        self.assertFalse(r["after_toggle"])
+        self.assertIs(self.saved(), False)  # turning it saved your choice
+
+    def test_window_option_off_with_reason_when_the_database_is_stale(self):
+        self.fake_clamscan(version=ctime_line(datetime.now() - timedelta(days=8)))
+        r = self.window(self.clamscan)
         self.assertFalse(r["value"])
         self.assertTrue(r["enabled"])
+        self.assertIn("days old (more than 7)", r["reason"])
         self.assertTrue(r["after_toggle"])
+        self.assertIs(self.saved(), True)
+
+    def test_window_option_follows_a_saved_choice(self):
+        self.fake_clamscan(version=ctime_line(datetime.now() - timedelta(days=1)))
+        self.assertIsNone(installprefs.save_scan_choice(
+            False, self.config / "gitfurl" / "install-defaults.json"))
+        self.assertFalse(self.window(self.clamscan)["value"])
 
 
 if __name__ == "__main__":

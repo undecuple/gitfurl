@@ -847,19 +847,69 @@ def plan_sections(text: str, summary: str = "", where: str = "", prefix: str = "
 # ---- the ClamAV scan, cleanup, the changes report and disc images (both windows) -----------
 
 SCAN_TITLE = "Scan the installer with ClamAV first"
-SCAN_NOTE = "Scans the installer and its folder first; a match or scan error stops the run."
+SCAN_NOTE = "Scans the installer and programs beside it; a match or scan error stops the run."
 SCAN_RUNS_FIRST = ("The ClamAV scan runs first, after you approve. A match stops the run (you are "
                    "then asked a second time whether to run it anyway); a scan error always "
                    "stops it and is never overridden, also when a signature matched in a scan "
                    "that had an error.")
 
 
-def scan_option_state(clamscan_path: str | None) -> tuple[bool, str]:
-    """(available, reason) for the ClamAV scan toggle. The reason is shown next to it."""
+SCAN_MISSING = "Not available: clamscan was not found on PATH. gitfurl does not install ClamAV."
+
+
+@dataclass(frozen=True)
+class ScanStart:
+    """How the windows' scan switch starts: on or off, and the line shown next to it."""
+    on: bool
+    reason: str
+    available: bool
+
+
+def scan_option_state(clamscan_path: str | None,
+                      start: ScanStart | None = None) -> tuple[bool, str]:
+    """(available, reason) for the ClamAV scan toggle. The reason is shown next to it: why it
+    started off (scan_start_state), while clamscan is still there, or else SCAN_NOTE."""
     if not clamscan_path:
-        return False, ("Not available: clamscan was not found on PATH. gitfurl does not "
-                       "install ClamAV.")
+        return False, SCAN_MISSING
+    if start is not None and start.available:
+        return True, start.reason
     return True, SCAN_NOTE
+
+
+def scan_default(db, now=None) -> tuple[bool, str]:
+    """(on, reason) for a window's scan switch with no saved choice, from the database
+    report (scan.database_info) of the clamscan on PATH: on only when its version and date
+    were read and it is at most scan.DB_WARN_DAYS days old. No toolkit, nothing run."""
+    if db is None or db.db_date is None:
+        problem = (db.problem if db is not None else None) or "database date not read"
+        if problem == scanmod.NO_DATABASE:
+            problem = "no signature database was found"
+        return False, (f"Off at the start: {describe_clean(problem, 200)}. Turn it on to scan "
+                       "anyway; gitfurl never updates ClamAV's database.")
+    age = db.age_days(now)
+    if age is not None and age > scanmod.DB_WARN_DAYS:
+        return False, (f"Off at the start: the signature database is {int(age)} days old (more "
+                       f"than {scanmod.DB_WARN_DAYS}). Update it yourself with freshclam, or "
+                       "turn it on to scan anyway.")
+    return True, SCAN_NOTE
+
+
+def scan_start_state(saved: bool | None, clamscan_path: str | None,
+                     probe=None, now=None) -> ScanStart:
+    """How a window's scan switch starts. A saved choice (installprefs.scan: True or False)
+    wins, and nothing is run for it; with none, it is off without clamscan on PATH, and
+    otherwise scan_default decides from a bounded `clamscan --version` probe
+    (scan.database_info, with its clamconf fallback). Either way the windows keep the switch
+    off and disabled while clamscan is missing (scan_option_state). The command line never
+    uses this: there --scan stays opt-in."""
+    if saved is not None:
+        return ScanStart(bool(saved), SCAN_NOTE if clamscan_path else SCAN_MISSING,
+                         bool(clamscan_path))
+    if not clamscan_path:
+        return ScanStart(False, SCAN_MISSING, False)
+    db = (probe or scanmod.database_info)(clamscan_path)
+    on, reason = scan_default(db, now)
+    return ScanStart(on, reason, True)
 
 
 def scan_database_text(scan_plan) -> str:

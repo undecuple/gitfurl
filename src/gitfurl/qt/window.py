@@ -276,10 +276,12 @@ class BookletWindow(QMainWindow):
         super().__init__()
         self.which = which
         self.create_prefix = route.native_prefix_create  # how a native run makes its prefix
-        # the saved defaults (Settings): the detailed log, the scan, the changes report and
-        # the installed-program guess start as saved
+        # the saved defaults (Settings): the detailed log, the changes report and the
+        # installed-program guess start as saved; the scan as you chose it, or else on when
+        # ClamAV is usable and its database is fresh (planview.scan_start_state)
         prefs = installprefs.load()
-        self.opts = model.Options(detailed_log=prefs.detailed_log, scan=prefs.scan,
+        self.scan_start = core.scan_start_state(prefs.scan, self.clamscan())
+        self.opts = model.Options(detailed_log=prefs.detailed_log, scan=self.scan_start.on,
                                   show_changes=prefs.show_changes,
                                   find_program=prefs.find_program,
                                   mute_setup=prefs.mute_setup)
@@ -532,6 +534,7 @@ class BookletWindow(QMainWindow):
         self.scan_box, scl, shead = inset("2a")
         self.scan_check = QCheckBox(core.SCAN_TITLE)
         self.scan_check.toggled.connect(lambda on: self._set(scan=on))
+        self.scan_check.clicked.connect(self.scan_clicked)  # yours only: saved as your choice
         shead.addWidget(self.scan_check, 1)
         self.scan_note = label(core.SCAN_NOTE, "muted")
         scl.addWidget(self.scan_note)
@@ -740,7 +743,8 @@ class BookletWindow(QMainWindow):
                                      tell=lambda title, text: self.notice(title, text),
                                      busy=self.busy,
                                      games_saved=self.games_changed,
-                                     check_env=self.check_env)
+                                     check_env=self.check_env,
+                                     scan_default=lambda: self.scan_start.on)
         self.entered["settings"] = self.settings_entered
         return self.settings.widget
 
@@ -829,9 +833,27 @@ class BookletWindow(QMainWindow):
     def apply_settings(self, view, install) -> None:
         """After Settings' Save: the text size now, the detailed-log switch for new runs."""
         self._apply_text_size(view)
+        self.scan_start = core.scan_start_state(install.scan, self.clamscan())
         if not self.busy():
-            for key in ("detailed_log", "scan", "show_changes", "find_program", "mute_setup"):
+            for key in ("detailed_log", "show_changes", "find_program", "mute_setup"):
                 self.switches[key].setChecked(getattr(install, key))
+            self.switches["scan"].setChecked(self.scan_start.on)
+
+    def clamscan(self) -> str | None:
+        """clamscan on PATH, through the window's PATH lookup (`which`), absolute only."""
+        found = self.which("clamscan")
+        return found if found and os.path.isabs(found) else None
+
+    def scan_clicked(self, on: bool) -> None:
+        """You turned the scan switch: saved as your choice, which then wins over the
+        automatic start (installprefs.save_scan_choice)."""
+        self.scan_start = core.ScanStart(bool(on), core.SCAN_NOTE, True)
+        problem = installprefs.save_scan_choice(on)
+        if problem:
+            self.notice("Scan choice", problem)
+        elif getattr(self, "settings", None) is not None:
+            self.settings.scan_chosen(on)
+        self.refresh()
 
     def _apply_text_size(self, view) -> None:
         """The saved text size, now: the stylesheet again, the menu's radio in step."""
@@ -1147,7 +1169,7 @@ class BookletWindow(QMainWindow):
             self.use_installer(path)
 
     def refresh(self):
-        scan_ok, scan_reason = core.scan_option_state(scanmod.find_clamscan())
+        scan_ok, scan_reason = core.scan_option_state(scanmod.find_clamscan(), self.scan_start)
         if not scan_ok:
             self.opts.scan = False  # as the classic window: off while clamscan is missing
         # Offline Setup: Wine only, and bwrap on PATH (planview.portable_option_state)

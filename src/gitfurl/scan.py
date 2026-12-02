@@ -1,12 +1,18 @@
-"""Optional ClamAV scan of the installer before a run. Off by default.
+"""Optional ClamAV scan of the installer before a run. Off by default on the command line
+(`--scan`); the windows start with it on when ClamAV is usable and its database is fresh
+(planview.scan_start_state).
 
 gitfurl only runs the `clamscan` program that is already on PATH. It never installs ClamAV,
 never runs `freshclam` and makes no network request: you keep the signature database up to
 date yourself. gitfurl passes no option that changes files: nothing that removes, moves or
 copies a file is ever passed (clamscan itself may still write its own temporary files).
 
-What is scanned: the installer file and the regular files directly beside it in its folder,
-named one by one on the command line. Subfolders and symbolic links are not scanned.
+What is scanned: the installer file, and the regular files directly beside it in its folder
+that run code, named one by one on the command line. A file runs code when its extension is
+one of CODE_EXTENSIONS (any case) or its first two bytes are "MZ" (a Windows program); those
+two bytes are all gitfurl reads of it, and nothing else in the files is looked at. The other
+files beside the installer are data and are not scanned; the plan says how many and how large.
+Subfolders and symbolic links are not scanned.
 
 Documented behaviour this relies on (clamscan(1), ClamAV's docs/man/clamscan.1.in):
   return codes 0 "No virus found.", 1 "Virus(es) found.", 2 "Some error(s) occurred.";
@@ -56,6 +62,11 @@ FORBIDDEN_OPTIONS = ("--remove", "--move", "--copy")
 
 CLEAN, HIT, ERROR = "clean", "hit", "error"
 
+# Files beside the installer that run code (compared in lower case), scanned with it.
+CODE_EXTENSIONS = frozenset((".exe", ".dll", ".com", ".scr", ".sys", ".ocx", ".cpl", ".msi",
+                             ".bat", ".cmd", ".ps1", ".vbs", ".js", ".wsf", ".hta", ".lnk"))
+CODE_MAGIC = b"MZ"  # the first two bytes of a Windows program; nothing more is read
+
 FALSE_POSITIVE_NOTE = ("ClamAV often flags game installers falsely (packers and "
                        "self-extractors look like malware to signatures).")
 
@@ -81,15 +92,37 @@ class ScanPlan:
     timeout_s: float = DEFAULT_TIMEOUT_S
     skipped: int = 0  # entries beside the installer that are not scanned (folders, links, ...)
     large: tuple[str, ...] = ()  # files above ClamAV's default per-file limit (LIMIT_BYTES)
+    data_files: int = 0  # regular files beside the installer left out as data (not code)
+    data_bytes: int = 0  # their total size
 
     @property
     def argv(self) -> list[str]:
         return [self.clamscan, *SCAN_OPTIONS, *self.files]
 
 
+def is_code(path: str) -> bool:
+    """True when the file beside the installer runs code: a CODE_EXTENSIONS extension (any
+    case), or "MZ" as its first two bytes. Reads at most those two bytes, without following a
+    link; a file whose bytes cannot be read counts as code, so clamscan is asked about it."""
+    if os.path.splitext(path)[1].lower() in CODE_EXTENSIONS:
+        return True
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        return True
+    try:
+        return os.read(fd, len(CODE_MAGIC)) == CODE_MAGIC
+    except OSError:
+        return True
+    finally:
+        os.close(fd)
+
+
 def build_scan_plan(installer: Path, clamscan: str | None,
                     timeout_s: float = DEFAULT_TIMEOUT_S) -> ScanPlan:
-    """The scan's argument list. Reads directory entries only; runs nothing. Raises ValueError.
+    """The scan's argument list: the installer and the files beside it that run code
+    (is_code). Reads directory entries and at most two bytes of each other file there; runs
+    nothing. Raises ValueError.
 
     Every path is absolute, so none can be read as an option.
     """
@@ -101,7 +134,7 @@ def build_scan_plan(installer: Path, clamscan: str | None,
     if not timeout_s or not math.isfinite(timeout_s) or timeout_s <= 0:
         raise ValueError("the scan timeout must be a finite number above 0")
     installer = Path(installer).resolve()
-    files, skipped, seen = [], 0, 0
+    files, skipped, seen, data_files, data_bytes = [], 0, 0, 0, 0
     try:
         with os.scandir(installer.parent) as it:
             for e in it:
@@ -116,10 +149,18 @@ def build_scan_plan(installer: Path, clamscan: str | None,
                     regular = e.is_file(follow_symlinks=False)
                 except OSError:
                     regular = False
-                if regular:
-                    files.append(os.path.join(installer.parent, e.name))
-                else:
+                if not regular:
                     skipped += 1
+                    continue
+                path = os.path.join(installer.parent, e.name)
+                if is_code(path):
+                    files.append(path)
+                    continue
+                data_files += 1
+                try:
+                    data_bytes += e.stat(follow_symlinks=False).st_size
+                except OSError:
+                    pass
     except OSError as exc:
         raise ValueError(f"could not list the installer's folder ({exc.strerror or exc})") from exc
     files.sort()
@@ -137,7 +178,14 @@ def build_scan_plan(installer: Path, clamscan: str | None,
                 large.append(f)
         except OSError:
             pass
-    return ScanPlan(clamscan, tuple(files), float(timeout_s), skipped, tuple(large))
+    return ScanPlan(clamscan, tuple(files), float(timeout_s), skipped, tuple(large),
+                    data_files, data_bytes)
+
+
+def data_note(plan: ScanPlan) -> str:
+    """The one line on the files beside the installer that are not scanned as data."""
+    return (f"Left out as data (not run as code): {plan.data_files} file(s), "
+            f"{plan.data_bytes:,} bytes.")
 
 
 def large_note(large: tuple[str, ...]) -> str:
@@ -280,9 +328,11 @@ def describe_scan_plan(plan: ScanPlan, db: DbInfo | None = None,
          "error stops the run before anything is run or created; a scan error can not be "
          "overridden):"),
         f"  scan command: {_shown_argv(plan)}",
-        (f"  scans the installer and {n - 1} other regular file(s) directly in its folder; "
-         f"subfolders and symbolic links are not scanned ({plan.skipped} skipped). Timeout "
+        (f"  scans the installer and {n - 1} other file(s) directly in its folder that run "
+         f"code (a program or script extension, or a Windows program header); subfolders and "
+         f"symbolic links are not scanned ({plan.skipped} skipped). Timeout "
          f"{plan.timeout_s:g} s."),
+        "  " + data_note(plan),
     ]
     if plan.large:
         lines.append("  " + large_note(plan.large) + ".")

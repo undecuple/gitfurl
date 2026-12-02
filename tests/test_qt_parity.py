@@ -8,6 +8,7 @@ its version probe are mocked), and no Wine runs. Skipped when PySide6 is not ins
 import os
 import shutil
 import unittest
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -40,6 +41,21 @@ def setUpModule():
     qw.application()
 
 
+def with_clamscan(path):
+    """The window's PATH lookup with clamscan at `path` (fake_which for everything else)."""
+    return lambda name: path if name == "clamscan" else fake_which(name)
+
+
+def fake_clamscan(folder: Path, when: datetime) -> str:
+    """A fake clamscan whose --version names a database dated `when`; it scans nothing."""
+    folder.mkdir(exist_ok=True)
+    fake = folder / "clamscan"
+    fake.write_text('#!/bin/sh\n[ "$1" = "--version" ] || exit 2\n'
+                    f'echo "ClamAV 1.4.3/27780/{when.strftime("%a %b %d %H:%M:%S %Y")}"\n')
+    fake.chmod(0o700)
+    return str(fake)
+
+
 class ParityBase(QtBase):
     def setUp(self):
         super().setUp()
@@ -61,6 +77,71 @@ class ParityBase(QtBase):
             p.start()
             self.addCleanup(p.stop)
         self.win.refresh()
+
+
+class ScanStartTests(ParityBase):
+    """The switch's first state: on when ClamAV is usable and its database at most 7 days old
+    (a fake clamscan's --version, run through planview.scan_start_state), else off with the
+    reason; a saved choice wins. Offscreen."""
+
+    def window(self, days_old: float):
+        fake = fake_clamscan(self.base / "bin", datetime.now() - timedelta(days=days_old))
+        patcher = mock.patch("gitfurl.scan.find_clamscan", return_value=fake)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        win = qw.BookletWindow(which=with_clamscan(fake))
+        self.addCleanup(win.close)
+        win.set_installer(str(self.setup))
+        return win
+
+    def test_fresh_database_starts_on(self):
+        win = self.window(1)
+        self.assertTrue(win.opts.scan)
+        self.assertTrue(win.scan_check.isChecked())
+        self.assertTrue(win.scan_check.isEnabled())
+        self.assertEqual(win.scan_note.text(), planview.SCAN_NOTE)
+        self.assertEqual(win.page.stages[0], "Scan the installer")
+        self.assertTrue(win.settings.scan.isChecked())  # Settings shows the same start
+        self.assertIsNone(qw.installprefs.load().scan)  # nothing saved by starting
+
+    def test_stale_database_starts_off_with_the_reason(self):
+        win = self.window(8)
+        self.assertFalse(win.opts.scan)
+        self.assertFalse(win.scan_check.isChecked())
+        self.assertTrue(win.scan_check.isEnabled())
+        self.assertIn("the signature database is 8 days old (more than 7)",
+                      win.scan_note.text())
+
+    def test_without_clamscan_it_starts_off(self):
+        self.assertFalse(self.win.opts.scan)  # QtBase's window: no clamscan on its PATH
+        self.assertFalse(self.win.scan_start.available)
+
+    def test_a_saved_choice_wins_and_turning_the_switch_saves_it(self):
+        qw.installprefs.save_scan_choice(False)
+        win = self.window(1)
+        self.assertFalse(win.scan_check.isChecked())
+        win.scan_check.click()  # yours: saved as the choice
+        self.assertTrue(win.opts.scan)
+        self.assertIs(qw.installprefs.load().scan, True)
+        self.assertTrue(win.settings.scan.isChecked())
+        win.scan_check.click()
+        self.assertIs(qw.installprefs.load().scan, False)
+        qw.installprefs.save_scan_choice(True)
+        self.assertTrue(self.window(8).scan_check.isChecked())  # stale, but chosen
+
+    def test_settings_save_keeps_no_choice_unless_the_scan_box_changed(self):
+        win = self.window(1)
+        win.settings.detailed.setChecked(True)
+        win.settings.save()
+        self.assertIsNone(qw.installprefs.load().scan)
+        win.settings.scan.setChecked(False)
+        win.settings.save()
+        self.assertIs(qw.installprefs.load().scan, False)
+        self.assertFalse(win.scan_check.isChecked())
+        win.settings.reset_install()  # back to no choice: the automatic start again
+        self.assertIsNone(qw.installprefs.load().scan)
+        self.assertTrue(win.scan_check.isChecked())
+        self.assertTrue(win.settings.scan.isChecked())
 
 
 class ScanTests(ParityBase):

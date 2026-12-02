@@ -68,7 +68,8 @@ from gitfurl.planview import (  # noqa: F401 - the Tk window's names for them
     AFTER_INSTALL_TITLE, CHANGES_NOTE, CHANGES_PLAN_LINE, CHANGES_TITLE, CLEANUP_NOTE,
     CLEANUP_TITLE, FIND_NOTE, FIND_PLAN_LINE, FIND_TITLE, SCAN_NOTE, SCAN_RUNS_FIRST,
     SCAN_TITLE, DiscSlot, after_install_text, as_sentence, cleanup_refusal_text,
-    scan_database_text, scan_option_state, scan_override_question,
+    scan_database_text, scan_option_state, scan_override_question, scan_start_state,
+    ScanStart,
     destination_browse_state, destination_from_pick, destination_last_part, pick_destination,
     short_path,
     window_route, window_route_text, window_setup_options, window_words,
@@ -371,7 +372,9 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     runtime_var = tk.StringVar(value="wine")
     find_var = tk.BooleanVar(value=defaults.find_program)
     portable_var = tk.BooleanVar(value=False)
-    scan_var = tk.BooleanVar(value=defaults.scan)
+    # the scan: as you chose it, or else on when ClamAV is usable and its database is fresh
+    scan_start = {"state": scan_start_state(defaults.scan, scanmod.find_clamscan())}
+    scan_var = tk.BooleanVar(value=scan_start["state"].on)
     memory_var = tk.BooleanVar(value=True)  # the memory limit: on by default
     unattended_var = tk.BooleanVar(value=False)
     addons_var = tk.BooleanVar(value=False)  # Wine's Mono and Gecko dialogs: off
@@ -1207,14 +1210,24 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     scan_switch = {}
 
     def scan_widget(p):
-        scan_switch["w"] = w.Switch(p, scan_var, command=lambda: refresh_plan())
+        scan_switch["w"] = w.Switch(p, scan_var, command=scan_turned)
         return scan_switch["w"]
+
+    def scan_turned():
+        """You turned the switch: saved as your choice (installprefs.save_scan_choice)."""
+        on = scan_var.get()
+        scan_start["state"] = ScanStart(on, SCAN_NOTE, True)
+        problem = installprefs.save_scan_choice(on)
+        if problem:
+            messagebox.showerror("Scan choice", problem)
+        refresh_scan()
+        refresh_plan()
 
     scan_row = row(c, SCAN_TITLE, SCAN_NOTE, scan_widget)
     scan_reason = {"text": SCAN_NOTE}
 
     def refresh_scan():
-        ok, reason = scan_option_state(scanmod.find_clamscan())
+        ok, reason = scan_option_state(scanmod.find_clamscan(), scan_start["state"])
         if not ok:
             scan_var.set(False)
         scan_switch["w"].set_enabled(ok)
@@ -1924,8 +1937,9 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     def save_install_defaults(reset=False):
         if busy["on"]:
             return
+        # the scan is kept as saved: turning its switch saves it (scan_turned)
         prefs = (installprefs.InstallPrefs() if reset else
-                 installprefs.InstallPrefs(scan_var.get(), detail_var.get(),
+                 installprefs.InstallPrefs(installprefs.load().scan, detail_var.get(),
                                            changes_var.get(), find_var.get(),
                                            installprefs.load().mute_setup))
         problem = installprefs.save(prefs)
@@ -1933,7 +1947,9 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             messagebox.showerror("Installation defaults", problem)
             return
         if reset:
-            scan_var.set(prefs.scan)
+            scan_start["state"] = scan_start_state(None, scanmod.find_clamscan())
+            scan_var.set(scan_start["state"].on)
+            refresh_scan()
             detail_var.set(prefs.detailed_log)
             changes_var.set(prefs.show_changes)
             find_var.set(prefs.find_program)
@@ -1944,11 +1960,13 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     heading(st, "Installation defaults")
     c = w.RoundCard(st)
     c.pack(fill="x")
-    row(c, "Save current defaults", "Remember scan, detailed log, changes report and find "
-        "program options only. The plan and approval are still required.",
+    row(c, "Save current defaults", "Remember detailed log, changes report and find program "
+        "options only (the scan switch is remembered when you turn it). The plan and "
+        "approval are still required.",
         lambda p: w.PillButton(p, "Save defaults", save_install_defaults, "plain",
                                F(T["caption"]), outer=w.PANEL), first=True)
-    row(c, "Reset defaults", "Return these four options to their original defaults.",
+    row(c, "Reset defaults", "Return these four options to their original defaults (the "
+        "scan starts on again when ClamAV is usable and its database is fresh).",
         lambda p: w.PillButton(p, "Reset defaults", lambda: save_install_defaults(True),
                                "plain", F(T["caption"]), outer=w.PANEL))
 

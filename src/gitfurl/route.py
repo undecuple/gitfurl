@@ -426,8 +426,8 @@ class NativeInstallPlan:
             lines.append(f"step {n}: {text}")
 
         if self.scan_lines:
-            step("ClamAV scan of the installer and the files beside it (a match or a scan "
-                 "error stops the run before anything is created)")
+            step("ClamAV scan of the installer and the files beside it that run code (a "
+                 "match or a scan error stops the run before anything is created)")
             lines.extend(f"  {ln}" for ln in self.scan_lines)
         if self.create_prefix:
             argv = [self.wine or "wine", "wineboot", "--init"]
