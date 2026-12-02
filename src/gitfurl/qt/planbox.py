@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 
 from gitfurl import theme
 from gitfurl.qt.blocks import KnobBlock
+from gitfurl.qt.access import name as a11y_name
 from gitfurl.qt.common import plain
 from gitfurl.qt.style import S, sizes
 
@@ -63,7 +64,9 @@ class PlanView(QScrollArea):
     def __init__(self, sections, parent=None):
         super().__init__(parent)
         self.setObjectName("planbox")
+        self.setFocusPolicy(Qt.StrongFocus)  # the keys scroll the plan (its lines are text)
         self.sections = list(sections)
+        a11y_name(self, "The plan", " ".join(s.title for s in self.sections))
         self.setWidgetResizable(True)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         inner = QWidget()
@@ -104,7 +107,7 @@ class PlanView(QScrollArea):
             head.addStretch(1)
             col.addLayout(head)
             if sec.kind == "details":
-                self.details = FitText("\n".join(sec.lines))
+                self.details = a11y_name(FitText("\n".join(sec.lines)), "Details of the plan")
                 self.details.hide()
                 col.addWidget(self.details)
             else:

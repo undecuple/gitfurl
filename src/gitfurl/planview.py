@@ -1541,18 +1541,29 @@ CLASSIC_KEYS = [
     "  Ctrl+Q            quit (asks first while something runs)",
     "",
 ]
+# The booklet window's own keys, by what they do (the window's tooltips name them too).
+BOOKLET_SHORTCUTS = {
+    "choose": "Ctrl+O", "run": "Ctrl+Return", "log": "Ctrl+L", "new": "Ctrl+N",
+    "build": "Ctrl+1", "library": "Ctrl+2", "history": "Ctrl+3", "settings": "Ctrl+4",
+    "help": "F1", "quit": "Ctrl+Q",
+}
 BOOKLET_KEYS = [
     "In gitfurl",
     "  Tab / Shift+Tab   move between controls",
     "  Enter or Space    press the focused button or switch",
     "  Up / Down         move between the Library's prefixes; Enter uses one",
     "  Ctrl+O            choose an installer",
+    "  Ctrl+Return       Build it: opens the plan to approve (never skips it)",
+    "  Ctrl+L            the log of the run going on now, or of the last run",
     "  Ctrl+N            new prefix (in the Library)",
     "  Ctrl+1 ... Ctrl+4 Build, Library, History, Settings",
     "  Ctrl+,            settings",
     "  Ctrl+= / Ctrl+-   larger / smaller text; Ctrl+0 normal text",
-    "  F1                these keys",
+    "  Esc               close a dialog (Cancel); in the window it does nothing,",
+    "                    also while a run goes on (Stop asks first)",
+    "  F1                help: these keys",
     "  Ctrl+Q            quit (asks first while something runs)",
+    "In a dialog, Enter alone never approves: Cancel, Close or Keep is the default.",
     "",
 ]
 

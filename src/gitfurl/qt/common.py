@@ -64,6 +64,7 @@ def scroll_page(title: str, lead: str = "") -> tuple[QWidget, QVBoxLayout]:
     """A rail page: a scroll area with a centred column, its title and a short lead. Returns
     the page and the column's layout."""
     scroll = QScrollArea(objectName="pagescroll")
+    scroll.setFocusPolicy(Qt.NoFocus)  # Tab goes to the page's controls; the page follows
     scroll.setWidgetResizable(True)
     scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
     body = QWidget(objectName="page")

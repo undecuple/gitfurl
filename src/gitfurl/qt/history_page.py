@@ -22,6 +22,7 @@ from gitfurl import planview as core
 from gitfurl import runhistory
 from gitfurl import timeline as tlmod
 from gitfurl.qt import model
+from gitfurl.qt.access import name as a11y_name
 from gitfurl.qt.common import BOX_LINES, clear, label, mono_box, restyle, scroll_page
 from gitfurl.qt.house import HouseView
 from gitfurl.qt.settings_page import short_home
@@ -56,6 +57,8 @@ class RunCard(QPushButton):
         self.setObjectName("runcard")
         self.run = run
         self.setCursor(Qt.PointingHandCursor)
+        a11y_name(self, f"Run of {run.prefix}: {run.state_words}",
+                  f"{run.date_words}, {run.route_words}. {run.outcome}")
         row = QHBoxLayout(self)
         row.setContentsMargins(S["md"], S["sm"], S["md"], S["sm"])
         row.setSpacing(S["md"])
@@ -93,6 +96,7 @@ class HistoryPage:
         self.open_folder_fn = open_folder
         self.runs: list[runhistory.PastRun] = []
         self.selected: runhistory.PastRun | None = None
+        self.selected_card = None  # the card that opened it (the focus goes back to it)
         self.widget, lay = scroll_page("History", LEAD)
         self.lead = lay.itemAt(1).widget()
         self.games_note = label("", "warn")  # the games folder: a lost drive, old prefixes
@@ -113,7 +117,7 @@ class HistoryPage:
         dl = QVBoxLayout(self.detail)
         dl.setContentsMargins(0, 0, 0, 0)
         dl.setSpacing(S["md"])
-        self.back = QPushButton("← All runs", objectName="link")
+        self.back = a11y_name(QPushButton("← All runs", objectName="link"), "Back to all runs")
         self.back.clicked.connect(self.show_list)
         dl.addWidget(self.back, 0, Qt.AlignLeft)
         head = QHBoxLayout()
@@ -148,14 +152,16 @@ class HistoryPage:
         self.steps = QPlainTextEdit()
         self.steps.setObjectName("steps")
         self.steps.setReadOnly(True)
+        a11y_name(self.steps, "What it did, step by step")
         self.steps.ensurePolished()
         self.steps.setFixedHeight(self.steps.fontMetrics().lineSpacing() * BOX_LINES + 14)
         dl.addWidget(self.steps)
         self.log_toggle = QPushButton("Show the full log ▸", objectName="link")
         self.log_toggle.setCheckable(True)
+        a11y_name(self.log_toggle, "Full log", "Shown: no.")
         self.log_toggle.toggled.connect(self.show_log)
         dl.addWidget(self.log_toggle, 0, Qt.AlignLeft)
-        self.log_box = mono_box("")
+        self.log_box = a11y_name(mono_box(""), "Full log")
         self.log_box.hide()
         dl.addWidget(self.log_box)
         self.detail.hide()
@@ -176,7 +182,7 @@ class HistoryPage:
         self.card_widgets: list[RunCard] = []
         for run in self.runs:
             card = RunCard(run)
-            card.clicked.connect(lambda _c=False, r=run: self.select(r))
+            card.clicked.connect(lambda _c=False, r=run, c=card: self.select(r, c))
             self.cards.addWidget(card)
             self.card_widgets.append(card)
         self.empty.setVisible(not self.runs)
@@ -186,17 +192,24 @@ class HistoryPage:
             self.show_list()
 
     def show_list(self) -> None:
-        self.selected = None
+        """All runs again; the focus back to the card of the run that was open."""
+        card = getattr(self, "selected_card", None) if self.selected is not None else None
+        self.selected = self.selected_card = None
         self.detail.hide()
         self.log_toggle.setChecked(False)
         self.lead.show()
         self.list_box.setVisible(bool(self.runs))
         self.empty.setVisible(not self.runs)
         self.where.show()
+        if card is not None and card in getattr(self, "card_widgets", []):
+            card.setFocus(Qt.OtherFocusReason)
+            self.widget.ensureWidgetVisible(card)
 
     # --- one run ---------------------------------------------------------------------------
-    def select(self, run: runhistory.PastRun) -> None:
+    def select(self, run: runhistory.PastRun, card=None) -> None:
+        """One run's page; the focus goes to "All runs" when a card was pressed."""
         self.selected = run
+        self.selected_card = card
         self.lead.hide()
         self.list_box.hide()
         self.empty.hide()
@@ -214,12 +227,15 @@ class HistoryPage:
         self.d_status.setText("" if self.open_btn.isEnabled() else
                               "The game's folder is not there any more.")
         self.detail.show()
+        if card is not None:
+            self.back.setFocus(Qt.OtherFocusReason)
 
     def show_log(self, on: bool) -> None:
         if on and self.selected is not None:
             self.log_box.setPlainText(full_log(self.selected))
         self.log_box.setVisible(on)
         self.log_toggle.setText("Hide the full log ▾" if on else "Show the full log ▸")
+        self.log_toggle.setAccessibleDescription(f"Shown: {'yes' if on else 'no'}.")
 
     def open_folder(self) -> None:
         run = self.selected

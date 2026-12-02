@@ -12,6 +12,7 @@ from PySide6.QtCore import QThread, Signal
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QPushButton, QVBoxLayout
 
 from gitfurl import checkfiles
+from gitfurl.qt.access import name as a11y_name
 from gitfurl.qt.common import label, mono_box
 from gitfurl.qt.style import S
 
@@ -57,6 +58,7 @@ class CheckDialog(QDialog):
         self.check_result = None
         self.cancel = threading.Event()
         self.setWindowTitle(f"Check files: {name}")
+        a11y_name(self, f"Check files: {name}")
         self.setModal(True)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(S["xl"], S["xl"], S["xl"], S["lg"])
@@ -64,11 +66,11 @@ class CheckDialog(QDialog):
         self.lead = label(RUNNING.format(name=name), "lead")
         self.lead.setMinimumHeight(self.lead.fontMetrics().lineSpacing() * 3)
         lay.addWidget(self.lead)
-        self.box = mono_box("")
+        self.box = a11y_name(mono_box(""), "Changed and missing files")
         lay.addWidget(self.box)
         row = QHBoxLayout()
         row.addStretch(1)
-        self.stop_btn = QPushButton("Stop")
+        self.stop_btn = a11y_name(QPushButton("Stop"), "Stop the check")
         self.stop_btn.setAutoDefault(False)
         self.stop_btn.clicked.connect(self.stop)
         row.addWidget(self.stop_btn)
