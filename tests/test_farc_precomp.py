@@ -336,7 +336,7 @@ class Extraction(unittest.TestCase):
             plan = extract.plan_extract(s.setup, "p1")
             text = "\n".join(plan.describe())
             self.assertNotIn(NAME, text)
-            self.assertIn("tor, grzip, precomp and mpz", text)
+            self.assertIn("tor, grzip, bz3, precomp and mpz", text)
             self.assertIn("precomp: compressed pieces inside the files are rebuilt with the "
                           "open LZ4 library (version 1.8.3", text)
             self.assertIn(f"holding up to {farc._size(fc.precomp_memory(fc.PRECOMP_THREADS))}",

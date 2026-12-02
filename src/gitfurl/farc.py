@@ -5,8 +5,8 @@ to (the archive's own index), with bounded reads. From those it reports the file
 sizes, where the archive starts (the size of a self-extracting program before it, if any),
 whether the archive is locked, and for each data block whether its method is one gitfurl
 decodes (a chain of `storing`, `lzma`, `exe`, `x86`, `delta`, `rep`, `4x4` (with `lzma` or
-`tor` inside), `srep`, cm, `rolz`, `tor`, `grzip`, precomp and mpz stages) or a method
-gitfurl does not handle.
+`tor` inside), `srep`, cm, `rolz`, `tor`, `grzip`, `bz3`, precomp and mpz stages)
+or a method gitfurl does not handle.
 
 What it never does (extraction is in extract.py, which uses this reader): it never
 extracts, decodes or verifies file data, never writes or
@@ -88,6 +88,12 @@ PRECOMP_NAMES = frozenset(["xt3u"])
 # Layer III files (one file per data block; format and decoder: native/gitfurl-codecs/src/mpz).
 # This is the archive's text for it; it is kept only here and never shown.
 MPZ_NAMES = frozenset(["mpz"])
+
+# bz3: bzip3 (BWT with a context-mixing coder), an external method installers register in their
+# configuration file; its program writes bzip3's documented file format. Its parameters are
+# the packer's options: the stream's own header records the block size, so they are only
+# checked for form.
+BZ3_NAMES = frozenset(["bz3"])
 
 # tor (Tornado): presets 0..16 as (coder, buffer). Coder 0 (storing) streams are not decodable.
 TOR_PRESETS = ((0, 1 << 20), (1, 1 << 20), (2, 2 << 20), (3, 4 << 20), (3, 8 << 20),
@@ -202,7 +208,7 @@ class Stage:
     """One method of a supported chain, by gitfurl's own name (never the archive's text)."""
 
     # "storing", "lzma", "exe", "x86", "delta", "rep", "4x4", "srep", "cm", "rolz", "tor",
-    # "grzip", "precomp" or "mpz"
+    # "grzip", "bz3", "precomp" or "mpz"
     name: str
     lzma: dict | None = None  # lzma, and the lzma inside 4x4: dict_size, lc, lp, pb
     # delta, x86: block size; rep: window size; 4x4: piece size named in its fields (0: none);
@@ -516,6 +522,15 @@ def _parse_grzip(params: list[str]) -> tuple[Stage | None, str]:
     return Stage("grzip"), ""
 
 
+def _parse_bz3(params: list[str]) -> tuple[Stage | None, str]:
+    """bz3's fields are its packer's options (block size, threads). The stream's header
+    records the block size, so they only need to look like options: letters and digits."""
+    for p in params:
+        if not p or not (p.isascii() and p.isalnum()):
+            return None, "bz3 settings gitfurl does not understand"
+    return Stage("bz3"), ""
+
+
 def _parse_srep(params: list[str]) -> tuple[Stage | None, str]:
     """srep's options are its packer's command-line switches. The stream carries everything
     the decoder needs, except: `index=` (the match lists kept in a file outside the archive)
@@ -577,6 +592,8 @@ def _parse_stage(text: str) -> tuple[Stage | None, str]:
         return _parse_tor(rest)
     if name == "grzip":
         return _parse_grzip(rest)
+    if name in BZ3_NAMES:
+        return _parse_bz3(rest)
     if name == "storing":
         return (Stage("storing"), "") if not rest else (None, KIND_OTHER)
     if name == "exe":
@@ -604,12 +621,12 @@ def _known_stage(name: str) -> bool:
 
 def parse_method(text: str) -> Method:
     """Classify one compressor string: a chain of storing, lzma, exe, x86, delta, rep, 4x4, srep,
-    cm, rolz, tor, grzip, precomp and mpz stages, or unsupported. The cm stage reads the block's
-    stored bytes (its jobs are found by their lengths in that data) and rolz reads its stored
-    data at random (its index is at the end), so each must be the last method, the one that
-    reads the block. The precomp and mpz stages must be the first method: their output is the
-    file data, so its size is exact (an mpz stream is one file's whole data). Never raises; the
-    string itself is not kept."""
+    cm, rolz, tor, grzip, bz3, precomp and mpz stages, or unsupported. The cm stage reads the
+    block's stored bytes (its jobs are found by their lengths in that data) and rolz reads its
+    stored data at random (its index is at the end), so each must be the last method, the one
+    that reads the block. The bz3 stage may be anywhere. The precomp and mpz stages must be the first
+    method: their output is the file data, so its size is exact (an mpz stream is one file's
+    whole data). Never raises; the string itself is not kept."""
     encrypted = any(c in text.lower() for c in _CIPHERS)
 
     def no(reason: str) -> Method:

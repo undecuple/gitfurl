@@ -84,7 +84,7 @@
         } ''
           export HOME="$TMPDIR"
           gitfurl cli doctor > report
-          for d in cm rolz tor grzip mpz; do
+          for d in cm rolz tor grzip mpz bz3; do
             grep -Eq "^native decoders: (.*, )?$d(, .*)?\$" report || { echo "the native module is not in the program ($d missing)"; exit 1; }
           done
           test -f ${self.packages.${pkgs.stdenv.hostPlatform.system}.gitfurl}/share/applications/gitfurl.desktop

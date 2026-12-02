@@ -1,6 +1,6 @@
 """Streaming decoders for FreeArc method chains: storing, lzma, exe, x86, delta, rep, 4x4 (with
 lzma or tor inside), srep, rolz (gitfurl's optional native module when it is built, else the
-pure-Python farc_rolz.py), and the cm, tor, grzip, precomp and mpz stages (only with the
+pure-Python farc_rolz.py), and the cm, tor, grzip, bz3, precomp and mpz stages (only with the
 native module, gitfurl._codecs).
 
 The precomp stage is the one place where gitfurl compresses: it rebuilds compressed pieces
@@ -27,6 +27,8 @@ once per piece of output, never per byte; the readers of the archive count what 
 Written from the clean-room specifications of these methods (behaviour only); no FreeArc
 code is used. The precomp stage's format comes from an openly licensed source (see xtool.py).
 The mpz stage rebuilds MP3 files with the public ISO/IEC 11172-3 Huffman tables.
+The bz3 stage is bzip3's documented file format, decoded block by block by bzip3's own
+library (release 1.5.5, LGPL-3.0, vendored in the native module).
 """
 
 from __future__ import annotations
@@ -97,8 +99,8 @@ PRECOMP_WINDOW = 256 << 20  # payload copies and rebuilt output in flight
 PRECOMP_DUP_CAP = 256 << 20  # restored pieces kept for later copies
 PRECOMP_THREAD_MEMORY = 1 << 20  # LZ4 state and stack per thread (LZ4HC's is about 256 KiB)
 # One plain line for a plan when an archive needs the module and it is not there.
-NATIVE_MODULE_LINE = ("The native module is not installed; the cm, tor, grzip, precomp and "
-                      "mpz methods need it (rolz is decoded without it, more slowly).")
+NATIVE_MODULE_LINE = ("The native module is not installed; the cm, tor, grzip, bz3, precomp "
+                      "and mpz methods need it (rolz is decoded without it, more slowly).")
 PRECOMP_MISSING = ("the precomp stage needs gitfurl's native decoder module (a build with its "
                    "LZ4 library), which is not installed")
 # grzip: one block (at most 8 MiB - 512 decoded) with its payload, its transform's work space
@@ -111,6 +113,13 @@ GRZIP_MEMORY = 24 * GRZIP_BLOCK + 4 * (1 << farc.GRZIP_MAX_HASH_BITS)
 MPZ_MAX_FILE = 1 << 30  # the native decoder's cap (gitfurl._codecs.MPZ_MAX_OUTPUT)
 MPZ_SLACK = 16  # stream bytes allowed beyond the file's size (the header)
 MPZ_MODEL_MEMORY = 16 << 20  # the models of one stream (cells, SSE stages, histories)
+
+# bz3 (bzip3's file format): blocks of 65 KiB to 511 MiB (the stream's header says which). One
+# block is decoded at a time; its decoder holds about 7 times the block size (BZ3_FACTOR: the
+# compressed block, the library's swap buffer and 32-bit suffix array, and the decoded block
+# given back) plus 2 MiB of tables (bz3_memory). A block over the plan's cap is refused.
+BZ3_MIN_BLOCK = 65 * 1024
+BZ3_MAX_BLOCK = 511 * 1024 * 1024
 
 _LITTLE = sys.byteorder == "little"
 _OPCODES = re.compile(b"[\xe8\xe9]")
@@ -205,6 +214,9 @@ def stage_plan(method: farc.Method, out_size: int) -> list[StagePlan]:
         elif st.name == "mpz":  # budget: the file's size (its stream is one file)
             size = out_size if limit is None else limit
             out.append(StagePlan(st, size, mpz_memory(size), limit))
+        elif st.name == "bz3":  # budget: the largest decoded block accepted
+            b = bz3_block_cap(limit)
+            out.append(StagePlan(st, b, bz3_memory(b), limit))
         elif st.name == "x86":
             # a code block is held whole, encoded and decoded (one that runs past the limit
             # is refused); the encoded part is converted in place, half a stream at a time
@@ -237,6 +249,28 @@ def tor_memory(window: int) -> int:
     """Bytes a tor stream with this window may hold: the window and the finished output kept
     past it before the oldest bytes are dropped."""
     return window + max(window // 2, TOR_SLACK_MIN)
+
+
+def bz3_bound(n: int) -> int:
+    """bzip3's bz3_bound: the largest compressed block for n decoded bytes."""
+    return n + n // 50 + 32
+
+
+def bz3_memory(block: int) -> int:
+    """Bytes the bz3 decoder for blocks of up to `block` bytes holds (the native module's
+    bz3_memory_for): the compressed block, the library's swap buffer and suffix array
+    (bz3_bound(block) + 128 32-bit entries), the decoded block given back, and 2 MiB of the
+    library's tables."""
+    return block + 6 * bz3_bound(block) + 512 + (2 << 20)
+
+
+def bz3_block_cap(limit: int | None) -> int:
+    """The largest bz3 block accepted: the format's largest, or the files' size when that is
+    smaller and the bz3 output reaches the files unchanged (a larger block would hold more
+    than the files). At least the format's smallest block size."""
+    if limit is None:
+        return BZ3_MAX_BLOCK
+    return min(BZ3_MAX_BLOCK, max(BZ3_MIN_BLOCK, limit))
 
 
 def rolz_window(limit: int | None) -> int:
@@ -2165,6 +2199,10 @@ def mpz_native() -> bool:
     """True when the native module has the mpz decoder (a module built before it has not)."""
     return _codecs is not None and hasattr(_codecs, "mpz_decode")
 
+def bz3_native() -> bool:
+    """True when the native module has the bz3 decoder (a module built before it has not)."""
+    return _codecs is not None and hasattr(_codecs, "Bz3Decoder")
+
 
 def native_missing(method: farc.Method) -> str | None:
     """The refusal text when a stage of the chain needs a native decoder that is not there."""
@@ -2177,6 +2215,8 @@ def native_missing(method: farc.Method) -> str | None:
             return NATIVE_MISSING.format("grzip")
         if st.name == "mpz" and not mpz_native():
             return NATIVE_MISSING.format("mpz")
+        if st.name == "bz3" and not bz3_native():
+            return NATIVE_MISSING.format("bz3")
         if st.name == "precomp" and not xtool.lz4_available():
             return PRECOMP_MISSING
     return None
@@ -2314,6 +2354,85 @@ class MpzStage(_Stage):
             self.done = True
             self.data = memoryview(b"")
         return piece
+
+class Bz3Stage(_Stage):
+    """A bzip3 stream in its file format (what the bzip3 program writes), decoded by gitfurl's
+    native module (bzip3's own library) a block at a time: a 9-byte header (`BZ3v1` and the
+    block size), then until the input ends, chunks of an 8-byte header (compressed size,
+    decoded size) and the block. Each block's compressed bytes are copied into the decoder a
+    piece at a time, so they are not held twice; each block's CRC-32C is checked.
+
+    An optional flag byte may come first (FreeArc's own, for an external method: 0x01: the
+    stream follows; 0x00: the data follows as it is). bzip3's frame format (bz3_compress, a
+    13-byte header with a block count) is not read: its count is taken for a chunk header and
+    refused.
+
+    `cap` is the largest decoded block accepted (the plan's); a stream whose header names
+    larger blocks is decoded with this cap, and a block over it is refused. With a `limit`,
+    the output ends after that many bytes and the rest is never read."""
+
+    def __init__(self, src, cap: int, chunk: int, limit: int | None = None, stop=None):
+        super().__init__(stop)
+        if not bz3_native():
+            raise StartError(NATIVE_MISSING.format("bz3"))
+        self.inp = _Input(src, chunk)
+        self.cap, self.chunk, self.left = cap, chunk, limit
+        self.dec = None
+        self.stored = False
+
+    def _start(self) -> None:
+        first = self.inp.exact(1)
+        if not first:
+            raise CodecError("bz3 stage: the data is empty")
+        if first[0] == 0:
+            self.stored = True
+            return
+        head = self.inp.exact(_codecs.BZ3_HEADER_LEN) if first[0] == 1 \
+            else first + self.inp.exact(_codecs.BZ3_HEADER_LEN - 1)
+        if len(head) != _codecs.BZ3_HEADER_LEN:
+            raise CodecError("bz3 stage: the data ended inside its header")
+        self.dec = _codecs.Bz3Decoder(bytes(head), self.cap)
+
+    def _block(self) -> bytes:
+        head = self.inp.exact(_codecs.BZ3_CHUNK_HEADER_LEN)
+        if not head:
+            self.done = True
+            return b""
+        csize, _orig = self.dec.begin(bytes(head))
+        left = csize
+        while left:
+            self.stop()
+            piece = self.inp.some(min(left, self.chunk))
+            if not piece:
+                raise CodecError("bz3 stage: the data ended inside a block")
+            left = self.dec.feed(piece if type(piece) is bytes else bytes(piece))
+        return self.dec.finish()
+
+    def _next(self) -> bytes:
+        if self.left == 0:
+            self.done = True
+            return b""
+        try:
+            if self.dec is None and not self.stored:
+                self._start()
+            if self.stored:
+                out = self.inp.some(self.chunk)
+                if not out:
+                    self.done = True
+                    return b""
+                out = bytes(out)
+            else:
+                out = self._block()
+        except _codecs.Bz3Error as exc:
+            self.done = True
+            raise CodecError(f"bz3 stage: {exc}") from None
+        except MemoryError:
+            self.done = True
+            raise CodecError("bz3 stage: not enough memory for a block") from None
+        if self.left is not None:
+            out = out[:self.left]
+            self.left -= len(out)
+        return out
 
 
 # --- the precomp stage ----------------------------------------------------------------------
@@ -2564,6 +2683,8 @@ def open_chain(method: farc.Method, fd: int, offset: int, compsize: int, out_siz
             reader = GrzipStage(reader, chunk, p.limit, stop)
         elif name == "mpz":
             reader = MpzStage(reader, chunk, p.limit, stop)
+        elif name == "bz3":
+            reader = Bz3Stage(reader, p.budget, chunk, p.limit, stop)
         elif name == "x86":
             reader = X86Stage(reader, p.stage.size, p.budget, chunk, p.limit, stop)
         elif name == "srep":

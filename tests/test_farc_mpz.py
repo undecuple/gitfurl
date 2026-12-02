@@ -276,7 +276,7 @@ class Extraction(unittest.TestCase):
         with s.env:
             plan = extract.plan_extract(s.setup, "p1")
             text = "\n".join(plan.describe())
-            self.assertIn("tor, grzip, precomp and mpz", text)
+            self.assertIn("tor, grzip, bz3, precomp and mpz", text)
             self.assertIn("mpz: MP3 files are rebuilt exactly", text)
             res = extract.extract(plan)
         self.assertTrue(res.ok, res.lines())

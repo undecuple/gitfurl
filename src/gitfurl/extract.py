@@ -1,7 +1,7 @@
 """Native extraction of FreeArc archives, without running the installer.
 
 Methods decoded: storing, lzma, exe, x86, delta, rep, 4x4 (with lzma or tor inside), srep,
-rolz, and the cm, tor, grzip, precomp and mpz stages (with gitfurl's optional native module),
+rolz, and the cm, tor, grzip, bz3, precomp and mpz stages (with gitfurl's optional native module),
 alone or chained (farc_codecs.py, farc_rolz.py). The precomp stage rebuilds compressed pieces inside
 the files with the open LZ4 library, only as the archive's own data describes them.
 
@@ -458,7 +458,7 @@ class ExtractPlan:
     def describe(self) -> list[str]:
         lines = [
             ("NATIVE EXTRACTION (FreeArc: storing, lzma, exe, x86, delta, rep, 4x4, srep, "
-             "cm, rolz, tor, grzip, precomp and mpz): "
+             "cm, rolz, tor, grzip, bz3, precomp and mpz): "
             "gitfurl reads the archives itself."),
         ]
         if self.keep_bad_file_crc:
@@ -603,7 +603,8 @@ def plan_extract(installer: Path, prefix_name: str,
                                  "blocks); "
                                  "only storing, lzma, exe, x86, delta, rep, 4x4 (with "
                                  "lzma or tor inside), srep, cm, rolz, tor, grzip, "
-                                 "precomp and mpz, alone or chained, can be extracted"
+                                 "bz3, precomp and mpz, alone or chained, can be "
+                                 "extracted"
                                  + (f"; also, {missing}" if missing else ""))
         if missing:
             raise ExtractRefused(f"{name}: {missing}")

@@ -1,7 +1,8 @@
 """A small FreeArc writer for the tests: archives are built in memory, as bytes.
 
 Storing, raw LZMA1 from Python's own lzma module, and test-only encoders for exe, x86
-(dispack070), delta, rep, 4x4 and srep (ENCODERS), written from the same clean-room
+(dispack070), delta, rep, 4x4, srep and bz3 (ENCODERS; bz3 writes bzip3's file format with
+its stored small blocks only, see bz3_stream), written from the same clean-room
 specifications as gitfurl/farc_codecs.py, so agreement between the two does not show agreement
 with FreeArc or srep themselves. The srep encoder borrows gitfurl's own VHASH and SipHash for those two
 checksum kinds; those are checked against published values in the tests. Chains are encoded
@@ -552,6 +553,34 @@ def x86_encode(data: bytes, method: str = "dispack070", code=None, tables: bool 
     return bytes(out)
 
 
+# --- bz3 (bzip3's file format), stored small blocks only ---------------------------------------
+
+def crc32c_bz3(data: bytes) -> int:
+    """bzip3's block checksum: CRC-32C (reflected 0x82F63B78) started at 1, not inverted."""
+    crc = 1
+    for b in data:
+        crc ^= b
+        for _ in range(8):
+            crc = (crc >> 1) ^ (0x82F63B78 if crc & 1 else 0)
+    return crc
+
+
+def bz3_stream(data: bytes, block: int = 65 * 1024, piece: int = 63) -> bytes:
+    """bzip3's documented file format (doc/bzip3_format.md): `BZ3v1`, the block size, then
+    one chunk per `piece` bytes. Each is a small block (under 64 bytes): its checksum, the
+    index -1 and the bytes as they are, which bzip3's decoder reads like any block. Real
+    compressed blocks come from bzip3's own library (tests/fixtures/bz3)."""
+    out = bytearray(b"BZ3v1" + u32(block))
+    for i in range(0, len(data), piece):
+        p = data[i:i + piece]
+        out += u32(len(p) + 8) + u32(len(p)) + u32(crc32c_bz3(p)) + u32(0xFFFFFFFF) + p
+    return bytes(out)
+
+
+def bz3_method(data: bytes, method: str = "bz3") -> bytes:
+    return bz3_stream(data)
+
+
 def _x86_advance(base: int, n: int) -> int:
     base += n
     return base - 0x80000000 if base >= 0xC0000000 else base
@@ -567,6 +596,7 @@ ENCODERS = {
     "rep": rep_encode,
     "4x4": x4_encode,
     "srep": srep_method,
+    "bz3": bz3_method,
 }
 
 

@@ -19,6 +19,13 @@
 //! size); `mpz_decode(data, size)` decodes one whole stream (one FreeArc block) to exactly
 //! `size` bytes with the interpreter released. Refusals raise `MpzError`.
 //!
+//! bz3: `Bz3Decoder(head, cap)` checks bzip3's 9-byte file header and makes a decoder for
+//! blocks of up to `cap` bytes (at most the header's block size); `begin(head)` checks a
+//! chunk header and gives (compressed size, decoded size), `feed(piece)` copies the block's
+//! compressed bytes a piece at a time (it gives how many are still wanted), and `finish()`
+//! decodes the block with the interpreter released. `bz3_decode(data, cap, limit)` decodes a
+//! stream held in memory. Refusals raise `Bz3Error`.
+//!
 //! crc: `crc32_poly(data, poly_reflected, crc=0)` is zlib.crc32(data, crc) with another
 //! reflected polynomial (0xEDB88320 is zlib's own); long inputs are hashed with the
 //! interpreter released.
@@ -47,7 +54,7 @@ use pyo3::types::PyBytes;
 use crate::cm::input::Fetch;
 use crate::cm::{self, CmError as Error, JobSpan};
 use crate::rolz::{self, RolzError as RzError};
-use crate::{crc, grzip, lz4, mpz, tor};
+use crate::{bz3, crc, grzip, lz4, mpz, tor};
 
 create_exception!(
     _codecs,
@@ -82,6 +89,13 @@ create_exception!(
     MpzError,
     PyValueError,
     "Damaged mpz-stage data, or more than gitfurl allows (the text says which)."
+);
+
+create_exception!(
+    _codecs,
+    Bz3Error,
+    PyValueError,
+    "Damaged bz3-stage data, or more than gitfurl allows (the text says which)."
 );
 
 create_exception!(
@@ -544,6 +558,17 @@ fn mpz_err(e: mpz::MpzError) -> PyErr {
     }
 }
 
+// --- bz3 ----------------------------------------------------------------------------------------
+
+fn bz3_err(e: bz3::Bz3Error) -> PyErr {
+    match e {
+        bz3::Bz3Error::Data(m) => Bz3Error::new_err(m.into_owned()),
+        bz3::Bz3Error::Memory => {
+            pyo3::exceptions::PyMemoryError::new_err("not enough memory for the bz3 stage")
+        }
+    }
+}
+
 /// Checks a stream's container (`head`: its first bytes, `total`: its whole length);
 /// returns (stored form, file size).
 #[pyfunction]
@@ -557,6 +582,66 @@ fn mpz_header(head: &[u8], total: usize) -> PyResult<(bool, u64)> {
 fn mpz_decode<'py>(py: Python<'py>, data: &[u8], size: u64) -> PyResult<Bound<'py, PyBytes>> {
     let out = py.detach(|| mpz::decode(data, size)).map_err(mpz_err)?;
     Ok(PyBytes::new(py, &out))
+}
+
+/// A bzip3 file-format stream's decoder (see the module text).
+#[pyclass(module = "gitfurl._codecs")]
+struct Bz3Decoder {
+    dec: bz3::Decoder,
+}
+
+#[pymethods]
+impl Bz3Decoder {
+    #[new]
+    fn new(py: Python<'_>, head: &[u8], cap: usize) -> PyResult<Self> {
+        let dec = py
+            .detach(|| bz3::Decoder::new(head, cap))
+            .map_err(bz3_err)?;
+        Ok(Bz3Decoder { dec })
+    }
+
+    /// The largest decoded block accepted.
+    #[getter]
+    fn block(&self) -> usize {
+        self.dec.block()
+    }
+
+    /// Checks a chunk header; gives (compressed size, decoded size).
+    fn begin(&mut self, head: &[u8]) -> PyResult<(usize, usize)> {
+        self.dec.begin(head).map_err(bz3_err)
+    }
+
+    /// Copies the next piece of the block's compressed bytes; gives how many are still wanted.
+    fn feed(&mut self, piece: &[u8]) -> PyResult<usize> {
+        self.dec.feed(piece).map_err(bz3_err)
+    }
+
+    /// Decodes the block that was fed.
+    fn finish<'py>(&mut self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
+        let dec = &mut self.dec;
+        py.detach(|| dec.finish().map(|_| ())).map_err(bz3_err)?;
+        Ok(PyBytes::new(py, self.dec.last()))
+    }
+}
+
+/// Decodes a stream held in memory: at most `limit` bytes, blocks of up to `cap` bytes.
+#[pyfunction]
+fn bz3_decode<'py>(
+    py: Python<'py>,
+    data: &[u8],
+    cap: usize,
+    limit: usize,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let out = py
+        .detach(|| bz3::decode(data, cap, limit))
+        .map_err(bz3_err)?;
+    Ok(PyBytes::new(py, &out))
+}
+
+/// Bytes a bz3 decoder for blocks of up to `block` bytes holds (with one block given back).
+#[pyfunction]
+fn bz3_memory_for(block: usize) -> usize {
+    bz3::memory_for(block)
 }
 
 /// Inputs at least this long are hashed with the interpreter released.
@@ -640,6 +725,15 @@ fn _codecs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("MPZ_MODEL_MEMORY", mpz::MODEL_MEMORY)?;
     m.add_function(wrap_pyfunction!(mpz_header, m)?)?;
     m.add_function(wrap_pyfunction!(mpz_decode, m)?)?;
+    m.add("Bz3Error", m.py().get_type::<Bz3Error>())?;
+    m.add("BZ3_VERSION", bz3::version())?;
+    m.add("BZ3_HEADER_LEN", bz3::HEADER_LEN)?;
+    m.add("BZ3_CHUNK_HEADER_LEN", bz3::CHUNK_HEADER_LEN)?;
+    m.add("BZ3_MIN_BLOCK", bz3::MIN_BLOCK)?;
+    m.add("BZ3_MAX_BLOCK", bz3::MAX_BLOCK)?;
+    m.add_class::<Bz3Decoder>()?;
+    m.add_function(wrap_pyfunction!(bz3_decode, m)?)?;
+    m.add_function(wrap_pyfunction!(bz3_memory_for, m)?)?;
     m.add("GrzipError", m.py().get_type::<GrzipError>())?;
     m.add("GRZIP_HEADER_LEN", grzip::HEADER_LEN)?;
     m.add("GRZIP_MAX_BLOCK", grzip::MAX_BLOCK)?;

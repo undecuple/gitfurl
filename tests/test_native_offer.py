@@ -193,8 +193,8 @@ class ModelTests(Base):
         self.arc("NAME-01.bin", precomp_blocks())
         with mock.patch("gitfurl.xtool.lz4_available", return_value=False):
             why = self.prepare(show_changes=True).native_why
-        self.assertIn("The native module is not installed; the cm, tor, grzip, precomp and "
-                      "mpz methods need it", why)
+        self.assertIn("The native module is not installed; the cm, tor, grzip, bz3, precomp "
+                      "and mpz methods need it", why)
 
 
 if __name__ == "__main__":

@@ -6,7 +6,7 @@ and writes nothing. The route is:
 
   native  when the installer is Inno Setup (or is itself a FreeArc archive), every FreeArc
           archive beside it reads cleanly, uses only storing, lzma, exe, x86, delta, rep,
-          4x4 (lzma or tor inside), srep, rolz, and cm, tor, grzip, precomp and mpz (with
+          4x4 (lzma or tor inside), srep, rolz, and cm, tor, grzip, bz3, precomp and mpz (with
           the native module), and holds only names
           gitfurl can write safely, and (for the
           automatic choice) the archives are linked to the installer (its setup script names
@@ -57,7 +57,7 @@ from gitfurl.detect import (
 ROUTE_CHOICES = ("auto", "native", "wine")
 
 METHODS_TEXT = ("storing, lzma, exe, x86, delta, rep, 4x4 (with lzma or tor inside), srep, cm, "
-                "rolz, tor, grzip, precomp or mpz")
+                "rolz, tor, grzip, bz3, precomp or mpz")
 
 SKIPPED_TEXT = (
     "Setup is not run. Skipped: Setup's own files (for example its uninstaller and small extra "
