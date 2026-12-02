@@ -272,9 +272,9 @@ class Worker(QThread):
 
 
 class BookletWindow(QMainWindow):
-    def __init__(self, which=shutil.which):
+    def __init__(self, which=None):
         super().__init__()
-        self.which = which
+        self.which = which or shutil.which  # looked up now, not when the module was read
         self.create_prefix = route.native_prefix_create  # how a native run makes its prefix
         # the saved defaults (Settings): the detailed log, the changes report and the
         # installed-program guess start as saved; the scan as you chose it, or else on when

@@ -23,6 +23,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
+import pytest
+
 from gitfurl import cli, installprefs, planview, scan
 from gitfurl.procgroup import group_alive
 from gitfurl.runner import RunControl, RunOptions, build_plan, run_with_prefix
@@ -41,6 +43,8 @@ from gitfurl.scan import (
 )
 
 SRC = str(Path(__file__).resolve().parent.parent / "src")
+# every test here uses its own fake clamscan on a temporary PATH (see tests/conftest.py)
+pytestmark = pytest.mark.fake_clamscan
 VERSION = "ClamAV 1.4.3/27780/Thu Oct  2 04:58:32 2025"
 
 

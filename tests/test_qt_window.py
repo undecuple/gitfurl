@@ -152,6 +152,11 @@ class PageTests(QtBase):
         self.assertEqual(self.win.sections.direction(), QBoxLayout.TopToBottom)
 
     def test_page_fits_without_scrolling(self):
+        # a fixed host: clamscan found (mocked), so the scan's short note is shown; without
+        # it the longer "Not available" line takes its place
+        patcher = mock.patch("gitfurl.scan.find_clamscan", return_value="/nonexistent/clamscan")
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.win.set_installer(str(self.setup))
         self.win.show()
         for size in ((1440, 900), (900, 800)):
