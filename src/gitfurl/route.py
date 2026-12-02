@@ -649,8 +649,12 @@ def run_native(plan: NativeInstallPlan, cancel=None, on_line=None, detailed_log:
                 if tl_event is not None:
                     tl_event(kind, ap, *details)
 
+            from gitfurl.checkfiles import Recorder
+
+            record = Recorder(log_dir / f"{plan.prefix_name}-{stamp}", plan.prefix_name,
+                              plan.prefix)
             try:
-                result = extract(xplan, cancel, progress, on_event=on_event,
+                result = extract(xplan, cancel, progress, on_event=on_event, record=record,
                                  **({"activity": activity} if activity is not None else {}))
             except BaseException as exc:
                 started = isinstance(exc, KeyboardInterrupt) and os.path.lexists(xplan.dest)
@@ -670,6 +674,7 @@ def run_native(plan: NativeInstallPlan, cancel=None, on_line=None, detailed_log:
             for name, stored, computed, what in result.crc_details:
                 log.write(f"CRC-32 mismatch: {name}: stored {stored:08X}, computed "
                           f"{computed:08X}; {what}\n")
+            log.write(f"{record.log_line()}\n")
             log.flush()
 
             def data():

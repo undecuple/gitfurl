@@ -36,8 +36,9 @@ the setup's own MD5 list (inno.read_md5_list, read in memory at plan time) check
 names instead of the CRC-32, by its path below the destination (letter case and slashes
 ignored), with the same policy for a mismatch; a file it does not name is checked by its
 CRC-32 as usual. MD5s are computed with hashlib while writing; nothing else is read.
-File times are set through the open file. Nothing from an archive is run or passed to a
-program. Stop (a cancel flag, or Ctrl-C) ends the extraction between chunks; files already
+File times are set through the open file. With a `record` (gitfurl.checkfiles.Recorder), each
+file written and kept is listed with its size and CRC-32 for Check files. Nothing from an
+archive is run or passed to a program. Stop (a cancel flag, or Ctrl-C) ends the extraction between chunks; files already
 written stay, and nothing else is deleted (only files removed for a CRC-32 mismatch). At most _Tree.CACHE folders are held open at a time.
 """
 
@@ -1044,7 +1045,7 @@ class ExtractStopped(ExtractRefused):
 
 
 def extract(plan: ExtractPlan, cancel: threading.Event | None = None,
-            on_progress=None, on_event=None, activity=None) -> ExtractResult:
+            on_progress=None, on_event=None, activity=None, record=None) -> ExtractResult:
     """Write the planned files. Raises ExtractRefused before anything is written; once the
     destination exists, every problem is reported in the result instead.
 
@@ -1053,7 +1054,9 @@ def extract(plan: ExtractPlan, cancel: threading.Event | None = None,
     ("block", block number, DataBlock, number of its files); the timeline uses it. When a
     block's files are all written it is told ("block_end", block number, DataBlock, the
     stage rows of gitfurl.activity.summary_row, the block's seconds). `activity` (a gitfurl.activity.Activity)
-    is kept up to date for a live view; one is made when none is given."""
+    is kept up to date for a live view; one is made when none is given. `record` (a
+    gitfurl.checkfiles.Recorder, optional) is begun once the destination exists and told of
+    every file written and kept, with the CRC-32 of the bytes as written (Check files)."""
     problem = plan.problem()
     if problem:
         raise ExtractRefused(problem)
@@ -1083,14 +1086,22 @@ def extract(plan: ExtractPlan, cancel: threading.Event | None = None,
         if cancel is not None and cancel.is_set():
             raise ExtractStopped("stopped before the unpack started")
         root = _make_dest(plan)
-        return _write_all(plan, opened, root, cancel, on_progress, on_event, activity)
+        if record is not None:
+            record.begin(plan.dest, plan.target)
+        res = None
+        try:
+            res = _write_all(plan, opened, root, cancel, on_progress, on_event, activity, record)
+        finally:
+            if record is not None:
+                record.finish(res is not None and not (res.stopped or res.error))
+        return res
     finally:
         for fd, _ in opened:
             os.close(fd)
 
 
 def _write_all(plan, opened, root, cancel, on_progress, on_event=None,
-               act=None) -> ExtractResult:
+               act=None, record=None) -> ExtractResult:
     from gitfurl.activity import Activity
 
     res = ExtractResult(plan.dest, keep_bad_file_crc=plan.keep_bad_file_crc,
@@ -1146,6 +1157,7 @@ def _write_all(plan, opened, root, cancel, on_progress, on_event=None,
                     act.file_start(shown)
                     crc, left = 0, entry.size
                     digest = hashlib.md5() if md5 is not None else None
+                    zcrc = 0  # zlib's CRC-32 for the record, when the archive uses another
                     next_report = PROGRESS_BYTES
                     try:
                         while left:
@@ -1154,8 +1166,12 @@ def _write_all(plan, opened, root, cancel, on_progress, on_event=None,
                             piece = buf[at:at + left]
                             at += len(piece)
                             left -= len(piece)
-                            crc = (zlib.crc32(piece, crc) if poly == farc.CRC_STANDARD
-                                   else farc.crc32(piece, crc, poly, large=True))
+                            if poly == farc.CRC_STANDARD:
+                                crc = zlib.crc32(piece, crc)
+                            else:
+                                crc = farc.crc32(piece, crc, poly, large=True)
+                                if record is not None:
+                                    zcrc = zlib.crc32(piece, zcrc)
                             if digest is not None:
                                 digest.update(piece)
                             while piece:
@@ -1188,6 +1204,9 @@ def _write_all(plan, opened, root, cancel, on_progress, on_event=None,
                         else:
                             res.bytes_written += entry.size
                             res.files += 1
+                        if record is not None and (good or plan.keep_bad_file_crc):
+                            record.add(plan.parts(folder), name, entry.size,
+                                       crc if poly == farc.CRC_STANDARD else zcrc)
                     elif crc != entry.crc:
                         res.md5_unlisted += md5 is not None
                         count[3] += 1
@@ -1197,6 +1216,9 @@ def _write_all(plan, opened, root, cancel, on_progress, on_event=None,
                             res.crc_details.append((shown, entry.crc, crc, "kept"))
                             res.bytes_written += entry.size
                             res.files += 1
+                            if record is not None:
+                                record.add(plan.parts(folder), name, entry.size,
+                                           crc if poly == farc.CRC_STANDARD else zcrc)
                         else:
                             res.crc_errors.append(shown)
                             try:  # by name in the folder this run created; no link followed
@@ -1210,6 +1232,9 @@ def _write_all(plan, opened, root, cancel, on_progress, on_event=None,
                         res.md5_unlisted += md5 is not None
                         res.bytes_written += entry.size
                         res.files += 1
+                        if record is not None:
+                            record.add(plan.parts(folder), name, entry.size,
+                                       crc if poly == farc.CRC_STANDARD else zcrc)
                     if on_progress is not None:
                         on_progress(done, plan.total_size)
                 rows = act.end_block()

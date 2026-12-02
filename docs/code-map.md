@@ -137,6 +137,7 @@ Notes:
 | `gitfurl cli prefix delete` | `cli._prefix_delete_command()` → `prefix_delete.plan_delete_prefix()`, `perform_delete_prefix()` | also the library's "Delete..." (`gui.delete_clicked`, on a thread) |
 | `gitfurl cli desktop-entry` | `cli._desktop_command()` → `desktop.plan_desktop()`, `check()`, `apply()` | optional menu entry and icon in the user's data folder |
 | `gitfurl cli log` | `cli._log_command()` → `timeline.latest()`, `kept()`, `read_text()` | read-only: a prefix's latest timeline, or the list |
+| `gitfurl cli check` | `cli._check_command()` → `checkfiles.check()` (the record is written by `checkfiles.Recorder`, passed from `route.run_native()` to `extract.extract()`) | read-only: re-reads the files a native unpack wrote and compares size and CRC-32; the window's Library uses it through `qt/checkdialog.py` |
 | `gitfurl cli report` | `cli._report_command()` → `report.probe_wine()`, `report.build_report()`, `write_report()` | a scrubbed support report of a run, printed or written to a new file; also the window's "Copy support report" and "Save…" (`gui.support_report_view()`, `open_support_report`) |
 | Native module build | `tools/build_codecs.sh` (maturin), or `nix build .#codecs` | puts `gitfurl/_codecs.abi3.so` into `src/` (ignored by git); see [development.md](development.md) |
 | Native checksum tool (manual) | `native/gitfurl-codecs/examples/cmcheck.rs` | prints CRC-32s and SHA-256s, writes no decoded data |

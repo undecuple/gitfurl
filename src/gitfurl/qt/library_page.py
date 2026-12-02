@@ -1,8 +1,9 @@
-"""The Library page: the prefixes in the games folder, Create now and Delete prefix.
+"""The Library page: the prefixes in the games folder, Create now, Check files and Delete prefix.
 
 The same list, states, guards and plans as the classic window's Library (planview.library_rows,
 prefix_create_plan, prefix_delete.plan_delete_prefix and window_text). The page only shows them
-and calls the window back; the window asks for every approval and runs the action. Nothing here
+and calls the window back; the window asks for every approval and runs the action. Check files
+(read-only, so it needs no approval) opens its own small dialog (qt.checkdialog). Nothing here
 creates, starts or deletes anything."""
 from __future__ import annotations
 
@@ -79,6 +80,7 @@ class LibraryPage:
     def __init__(self, create, delete, use, last_run, stop, runtime, busy):
         self.create_fn, self.delete_fn, self.use_fn = create, delete, use
         self.last_run_fn, self.runtime, self.busy = last_run, runtime, busy
+        self.check_args: dict = {}  # tests: {"check": a stand-in for checkfiles.check}
         self.widget, lay = scroll_page("Library", core.LIBRARY_LEAD)
         self.games_note = label("", "warn")  # the games folder: a lost drive, old prefixes
         self.games_note.hide()
@@ -144,6 +146,8 @@ class LibraryPage:
             last = tlmod.latest(logs, name)
             if last is not None:
                 actions.append(("last", "Last run", lambda n, p=last: self.last_run_fn(n, p)))
+            if state != "not created yet":
+                actions.append(("check", "Check files", self.check_files))
             actions.append(("delete", "Delete…", self.delete_fn))
             card = PrefixCard(name, path, state, actions, self.card_key)
             self.cards_lay.addWidget(card)
@@ -211,6 +215,23 @@ class LibraryPage:
     # --- actions ---------------------------------------------------------------------------
     def create_clicked(self) -> None:
         self.create_fn(self.name.text().strip())
+
+    def check_files(self, name: str):
+        """Check files: re-read what the native route wrote into `name` and compare it with
+        gitfurl's record, in a dialog with Stop (gitfurl.checkfiles; read-only)."""
+        from gitfurl.qt.checkdialog import CheckDialog
+
+        if self.busy():
+            return None
+        dialog = CheckDialog(self.widget.window(), name, **self.check_args)
+        dialog.finished.connect(dialog.deleteLater)  # closed: stopped and waited for first
+        dialog.start()
+        self.show_dialog(dialog)
+        return dialog
+
+    @staticmethod
+    def show_dialog(dialog) -> None:
+        dialog.exec()
 
     def set_running(self, on: bool, stoppable: bool = False) -> None:
         self.stop_btn.setVisible(on and stoppable)

@@ -21,6 +21,7 @@ from pathlib import Path
 DOCTOR = "gitfurl.doctor/1"
 PLAN = "gitfurl.plan/1"
 PREFIXES = "gitfurl.prefixes/1"
+CHECK = "gitfurl.check/1"  # built by gitfurl.checkfiles.data
 
 # The keys of each schema, in their order. The tests pin these.
 PLAN_KEYS = ("schema", "command", "dry_run", "route", "installer", "prefix", "prefix_path",
@@ -28,6 +29,10 @@ PLAN_KEYS = ("schema", "command", "dry_run", "route", "installer", "prefix", "pr
 DOCTOR_KEYS = ("schema", "platform", "machine", "tools", "clamscan", "native_decoders",
                "memory_limit", "games_folder", "portable", "package_previews", "notes")
 PREFIXES_KEYS = ("schema", "prefix_root", "games_folder", "prefixes", "notes")
+CHECK_KEYS = ("schema", "prefix", "prefix_path", "has_record", "records", "files", "checked",
+              "matched", "changed_count", "missing_count", "unreadable", "duplicates",
+              "changed", "missing", "stopped",
+              "summary", "notes")
 
 
 def plain(value):
