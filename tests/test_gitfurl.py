@@ -1159,7 +1159,10 @@ class StartupFailureTests(unittest.TestCase):
             import tkinter  # noqa: F401
         except ImportError:
             self.skipTest("tkinter not installed")
-        env = {k: v for k, v in __import__("os").environ.items() if k != "DISPLAY"}
+        # No display of any kind: also no Wayland and no Qt platform override (the release build
+        # runs the suite with QT_QPA_PLATFORM=offscreen, which gives Qt a window to open).
+        env = {k: v for k, v in __import__("os").environ.items()
+               if k not in ("DISPLAY", "WAYLAND_DISPLAY", "QT_QPA_PLATFORM")}
         env["PYTHONPATH"] = str(Path(__file__).resolve().parent.parent / "src")
         proc = subprocess.run([sys.executable, "-m", "gitfurl"], env=env, capture_output=True,
                               text=True, check=False, timeout=60)
