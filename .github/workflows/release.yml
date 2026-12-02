@@ -78,7 +78,7 @@ jobs:
         run: |
           ./dist/gitfurl cli --version
           ./dist/gitfurl cli doctor | tee doctor.txt
-          for d in cm rolz tor grzip mpz; do
+          for d in cm rolz tor grzip mpz bz3; do
             grep -Eq "^native decoders: (.*, )?$d(, .*)?\$" doctor.txt || { echo "the native module is not in the program ($d missing)"; exit 1; }
           done
           # The Qt window, built offscreen: gitfurl --qt-selftest exits 1 when the house
