@@ -49,6 +49,9 @@ Not tested: the Last run window's buttons pressed; the window's report when the 
 
 Not tested: running such a setup under Wine (whether its script really falls back to its own copy), and names the script builds at run time.
 
+## The native offer under Setup-only options, and Setup's sound (2026-12-01, UTC)
+`tests/test_native_offer.py`, `tests/test_setup_sound.py` and `tests/test_qt_native_offer.py` (synthetic installers and archives, fakes for every process, the window offscreen): with a Setup-only option the route stays Wine/Proton and the route line says that gitfurl could unpack the archives itself, or why not (a footer descriptor that fails its CRC check, a named `mpz` method, an unknown method name that is never shown, the precomp stage without the native module); the CLI's dry-run route line; the window's offer, its **Unpack natively instead** (this installer only, the saved defaults unchanged, the switches back for the next installer, nothing run), the reason and "Read it anyway" for a bad index checksum. For the sound: the Setup environment muted and unmuted, the merge with an existing `WINEDLLOVERRIDES`, wineboot without it (Wine and Proton, through the CLI with faked runs), no shortcut text with it, `--setup-sound`, the prefs default and the window and Settings switches. Not run: any Setup under Wine or Proton, so that the drivers are really off (no sound) and that `umu-run` passes the value on to Proton are unverified.
+
 ## Unit tests (no Wine, no installer, no network)
     nix develop -c python3 -m pytest -q      # or: PYTHONPATH=src python -m pytest -q
     ruff check .

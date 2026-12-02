@@ -141,7 +141,7 @@ def build_portable_argv(plan, bwrap_path: str, installer_path: Path,
     `env` is the environment gitfurl was started with (HOME, DISPLAY, ...). The sandbox starts
     from an empty environment (--clearenv); only the variables named in PASS_ENV, the display
     variables, the home and XDG folders set here, and the plan's own overrides (`overrides`,
-    by default plan.env_overrides: WINEPREFIX, WINEDLLOVERRIDES, WINEDEBUG...) are set.
+    by default plan.setup_overrides(): WINEPREFIX, WINEDLLOVERRIDES, WINEDEBUG...) are set.
     """
     check_portable_supported(plan, bwrap_path, env, installer_path)
     home, home_real = _home(env)
@@ -179,7 +179,10 @@ def build_portable_argv(plan, bwrap_path: str, installer_path: Path,
              "--setenv", "XDG_STATE_HOME", f"{home}/.local/state",
              "--setenv", "XDG_CONFIG_HOME", f"{home}/.config",
              "--setenv", "TMPDIR", "/tmp"]
-    for key, value in sorted((plan.env_overrides if overrides is None else overrides).items()):
+    if overrides is None:
+        overrides = (plan.setup_overrides() if hasattr(plan, "setup_overrides")
+                     else plan.env_overrides)
+    for key, value in sorted(overrides.items()):
         argv += ["--setenv", key, value]
     argv += ["--chdir", _real(plan.cwd), "--", _wine_binary(plan.argv[0], home, home_real),
              *plan.argv[1:]]

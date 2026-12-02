@@ -519,9 +519,11 @@ class CreateIfMissingTests(unittest.TestCase):
         self.assertEqual(argvs[0], ["/x/wine", "wineboot", "--init"])
         self.assertEqual(argvs[1], ["/x/wine", str(f.resolve())])
         envs = [c.kwargs["env"] for c in run.call_args_list]
-        # The Mono/Gecko override for wineboot only; the menu builder is off for both.
+        # The Mono/Gecko override for wineboot only; the menu builder is off for both; Wine's
+        # audio drivers are off for Setup only (muted by default).
         self.assertEqual(envs[0]["WINEDLLOVERRIDES"], "winemenubuilder.exe=d;mscoree,mshtml=")
-        self.assertEqual(envs[1]["WINEDLLOVERRIDES"], "winemenubuilder.exe=d")
+        self.assertEqual(envs[1]["WINEDLLOVERRIDES"],
+                         "winemenubuilder.exe=d;winealsa.drv,winepulse.drv,wineoss.drv,winecoreaudio.drv=d")
 
     def test_stop_during_prefix_creation_cancels_before_the_installer(self):
         # The window's Stop while wineboot runs (Wine route): wineboot's group is ended
@@ -1011,9 +1013,10 @@ class ReviewFixTests(unittest.TestCase):
                     mock.patch("shutil.which", return_value="/x/wine"), \
                     patched_runs(done) as run:
                 run_cli("install", "--no-memory-limit", str(f), "--prefix", "p1", "--yes")
-        # The shell's value is dropped; only gitfurl's menu-builder override is set.
+        # The shell's value is dropped; only gitfurl's own overrides are set (the menu builder
+        # off, and Wine's audio drivers off for Setup).
         self.assertEqual(run.call_args.kwargs["env"]["WINEDLLOVERRIDES"],
-                         "winemenubuilder.exe=d")
+                         "winemenubuilder.exe=d;winealsa.drv,winepulse.drv,wineoss.drv,winecoreaudio.drv=d")
 
     def test_cleanup_refuses_general_purpose_user_folders(self):
         from gitfurl.cleanup import plan_cleanup

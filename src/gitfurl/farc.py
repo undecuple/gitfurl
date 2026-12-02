@@ -103,6 +103,11 @@ FOOTER_BLOCK = 4
 KIND_STORING = "storing"
 KIND_LZMA = "lzma"
 KIND_OTHER = "a method gitfurl does not handle"
+# Methods gitfurl knows by name but does not decode. When a stage's name is exactly one of
+# these, the refusal names it ("mpz"); any other name stays unnamed, so the archive's own
+# text is never shown.
+OTHER_NAMES = frozenset(["mpz", "ppmd", "lzp", "dict", "mm", "tta", "lolz", "zstd", "lz4",
+                         "bzip2", "deflate"])
 
 _MEM_UNITS = {"b": 1, "k": 1 << 10, "m": 1 << 20, "g": 1 << 30}
 _MATCH_FINDERS = {"bt2", "bt3", "bt4", "hc4", "ht4"}
@@ -208,6 +213,7 @@ class Method:
     lzma: dict | None = None  # dict_size, lc, lp, pb when the method is a single lzma
     encrypted: bool = False
     stages: tuple[Stage, ...] = ()  # in the archive's order: stages[0] gives the file data
+    named: str = ""  # unsupported: the stage's name when it is one of OTHER_NAMES, else ""
 
     @property
     def kind(self) -> str:
@@ -604,6 +610,9 @@ def parse_method(text: str) -> Method:
             return no(KIND_OTHER)
         stage, reason = _parse_stage(part)
         if stage is None:
+            name = part.split(":", 1)[0]
+            if reason == KIND_OTHER and name in OTHER_NAMES:
+                return Method(False, reason, encrypted=encrypted, named=name)
             return no(reason)
         stages.append(stage)
     if any(st.name == "cm" for st in stages[:-1]):

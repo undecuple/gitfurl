@@ -630,5 +630,41 @@ class DeleteTests(Base):
         self.assertIn("removed gitfurl's record", "\n".join(res.lines(plan)))
 
 
+class SetupSoundStaysWithSetupTests(Base):
+    """Setup's sound is muted for the Setup run only: the runtime record that run writes, the
+    start command, the shortcuts and every printed start line keep only the menu-builder
+    override, so the installed program keeps its sound."""
+
+    def test_a_muted_setup_run_leaves_no_audio_override_behind(self):
+        from gitfurl.prefixes import AUDIO_DRIVERS_OFF
+        from gitfurl.runner import build_plan
+
+        prefix = self.prefix()
+        setup = self.base / "setup.exe"
+        setup.write_bytes(b"MZ")
+        wine = self.fake_wine()
+        plan = build_plan(setup, "p1", mute_setup=True)
+        seen = []
+
+        def run(argv, **kw):
+            seen.append(kw["env"])
+            return ok(argv)
+
+        run_with_prefix(plan, wine, False, None, run, options=RunOptions())
+        self.assertIn(AUDIO_DRIVERS_OFF, seen[0]["WINEDLLOVERRIDES"])  # Setup itself
+        raw = (self.records / "p1.json").read_text()
+        self.assertNotIn("winealsa", raw)
+        self.exe(prefix, "Game/game.exe")
+        pr.choose_program("p1", "Game/game.exe")
+        cmd = pr.start_command("p1")
+        self.assertEqual(cmd.env["WINEDLLOVERRIDES"], MENU_BUILDER_OFF)
+        self.assertNotIn("winealsa", cmd.text())
+        text = shortcut_text("Game", prefix, "p1", "C:\\Game\\game.exe", [], None)
+        self.assertIn(f"WINEDLLOVERRIDES={MENU_BUILDER_OFF} ", text)
+        self.assertNotIn("winealsa", text)
+        report = ChangeReport(executables=[("C:\\Game\\game.exe", 10)])
+        self.assertNotIn("winealsa", report.describe_executables(prefix))
+
+
 if __name__ == "__main__":
     unittest.main()

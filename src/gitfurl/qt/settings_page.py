@@ -108,6 +108,10 @@ class SettingsPage:
         self.scan = self._check(setup, core.SCAN_TITLE, SCAN_NOTE)
         self.changes = self._check(setup, core.CHANGES_TITLE, core.CHANGES_NOTE + LAST_STEP)
         self.find_box = self._check(setup, core.FIND_TITLE, core.FIND_NOTE + LAST_STEP)
+        self.mute = self._check(setup, "Mute Setup's sound",
+                                "Wine's audio drivers are off while Setup runs, so music it "
+                                "plays is not heard; the installed program keeps its sound. "
+                                "On by default.")
         self._info(setup, "Limit memory", "On for every run. Turn it off for one installer "
                    "under Advanced on the Build page.")
         self._info(setup, "Install without the installer's windows",
@@ -252,6 +256,7 @@ class SettingsPage:
         self.scan.setChecked(inst.scan)
         self.changes.setChecked(inst.show_changes)
         self.find_box.setChecked(inst.find_program)
+        self.mute.setChecked(inst.mute_setup)
         self.games_pending = None
         self.games_show()
         view_path = viewprefs.prefs_path()
@@ -272,7 +277,7 @@ class SettingsPage:
                        language=lang)
         inst = replace(installprefs.load(), detailed_log=self.detailed.isChecked(),
                        scan=self.scan.isChecked(), show_changes=self.changes.isChecked(),
-                       find_program=self.find_box.isChecked())
+                       find_program=self.find_box.isChecked(), mute_setup=self.mute.isChecked())
         return view, inst
 
     def language_picked(self, code: str) -> None:
@@ -296,7 +301,7 @@ class SettingsPage:
         return True
 
     def reset_install(self) -> bool:
-        """Reset defaults (as the classic window's): the four Running Setup switches back to
+        """Reset defaults (as the classic window's): the Running Setup switches back to
         installprefs' defaults, saved at once (the games folder is kept); other changes on this
         page stay as they are, not saved."""
         if self.busy():
@@ -309,7 +314,8 @@ class SettingsPage:
             return False
         self.loading = True
         for box, key in ((self.detailed, "detailed_log"), (self.scan, "scan"),
-                         (self.changes, "show_changes"), (self.find_box, "find_program")):
+                         (self.changes, "show_changes"), (self.find_box, "find_program"),
+                         (self.mute, "mute_setup")):
             box.setChecked(getattr(inst, key))
         self.loading = False
         if self.apply is not None:

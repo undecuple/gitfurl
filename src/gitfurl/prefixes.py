@@ -98,6 +98,15 @@ MENU_OVERRIDE = {"WINEDLLOVERRIDES": MENU_BUILDER_OFF}
 MENU_LINE = (f"Wine's menu builder is off (WINEDLLOVERRIDES={MENU_BUILDER_OFF}), so Wine adds "
              "no menu entries or file types to your desktop")
 
+# For a Setup run only, unless the user allows its sound (the window's "Mute Setup's sound",
+# on by default; the command line's --setup-sound): Wine's audio drivers are off, so music a
+# setup script plays is not heard. Wine's Unix audio drivers by their DLL names (Wine 9 to
+# 11: ALSA, PulseAudio, OSS, and Core Audio on macOS); a name a build does not have is
+# ignored. Never for wineboot, a shortcut or the prefix's registry: the program keeps its
+# sound.
+AUDIO_DRIVERS_OFF = "winealsa.drv,winepulse.drv,wineoss.drv,winecoreaudio.drv=d"
+SOUND_LINE = "Setup's sound is muted (Wine's audio drivers are off for this run only)"
+
 WINE_ADDONS_OPTION = "--wine-addons"
 
 
@@ -145,6 +154,16 @@ def without_wine_menus(env: dict[str, str]) -> dict[str, str]:
     its WINEDLLOVERRIDES (merge_dll_overrides); a value already there is kept."""
     out = dict(env)
     out["WINEDLLOVERRIDES"] = merge_dll_overrides(out.get("WINEDLLOVERRIDES"), MENU_BUILDER_OFF)
+    return out
+
+
+def setup_env(env: dict[str, str], mute: bool) -> dict[str, str]:
+    """The overrides for a Setup run: `env` with the menu builder off (without_wine_menus)
+    and, when `mute`, AUDIO_DRIVERS_OFF merged into WINEDLLOVERRIDES as well."""
+    out = without_wine_menus(env)
+    if mute:
+        out["WINEDLLOVERRIDES"] = merge_dll_overrides(out["WINEDLLOVERRIDES"],
+                                                      AUDIO_DRIVERS_OFF)
     return out
 
 

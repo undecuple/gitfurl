@@ -70,6 +70,12 @@ SKIPPED_TEXT = (
 SETUP_UNPACKS_ITSELF = ("Setup unpacks its own archives with its own code; gitfurl cannot help "
                         "with that part")
 
+# The route line when Setup-only options chose the Wine/Proton route (choose_route).
+NATIVE_POSSIBLE = "gitfurl could unpack these archives itself"
+NATIVE_INSTEAD = ("to have gitfurl unpack the archives itself instead, use --route native "
+                  "(these options then do not apply)")
+NATIVE_NOT_EITHER = "the native route is not possible either: "
+
 NATIVE_COVERS = ("the native route covers Inno Setup installers whose payload is in FreeArc "
                  "archives (and FreeArc archives themselves)")
 
@@ -98,6 +104,9 @@ class RouteChoice:
     reasons: tuple[str, ...]
     extract: object = None  # gitfurl.extract.ExtractPlan, only for native
     links: object = None  # gitfurl.namelinks.LinkProposal used for the link check, if any
+    # When Setup-only options chose the Wine/Proton route: the choice the automatic route
+    # would make without them (native, or Wine/Proton with the reason native is not possible)
+    native_alt: object = None
 
     def line(self) -> str:
         if self.route == ROUTE_UNSUPPORTED:
@@ -239,11 +248,25 @@ def choose_route(installer: Path, prefix_name: str, det: Detection, requested: s
         return RouteChoice(ROUTE_WINE, "you", ("you chose the Wine/Proton route",
                                                "Setup runs and does all of its own steps"))
     if requested == "auto" and setup_options:
-        return RouteChoice(ROUTE_WINE, "gitfurl", (
-            "Setup runs under Wine/Proton",
-            "you asked for options that only a Setup run uses (" + ", ".join(setup_options)
-            + "); to have gitfurl unpack the archives itself instead, use --route native "
-            "(these options then do not apply)"))
+        # Still work out whether the native route would be possible without those options
+        # (the same read-only look at the headers and indexes), so the plan can say so.
+        try:
+            alt = choose_route(installer, prefix_name, det, "auto", env, (), links,
+                               accept_bad_index_crc=accept_bad_index_crc,
+                               keep_bad_file_crc=keep_bad_file_crc, dest=dest,
+                               verify_md5_list=verify_md5_list)
+        except ValueError:
+            alt = None
+        asked = ("you asked for options that only a Setup run uses ("
+                 + ", ".join(setup_options) + ")")
+        if alt is not None and alt.route == ROUTE_NATIVE:
+            why = (f"{NATIVE_POSSIBLE}; {NATIVE_INSTEAD}",)
+        elif alt is not None and alt.route == ROUTE_WINE:
+            why = (NATIVE_NOT_EITHER + "; ".join(alt.reasons[1:]),)
+        else:
+            why = ()
+        return RouteChoice(ROUTE_WINE, "gitfurl", ("Setup runs under Wine/Proton", asked, *why),
+                           native_alt=alt)
     by = "you" if requested == "native" else "gitfurl"
 
     def wine(*reasons: str) -> RouteChoice:

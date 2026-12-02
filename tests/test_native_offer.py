@@ -1,0 +1,159 @@
+"""When options that only a Setup run uses choose the Wine/Proton route, gitfurl still works out
+(read-only: headers and indexes) whether it could unpack the archives itself, and says so: the
+command line's route line, and the window's offer ('Unpack natively instead') or the exact
+reason it cannot (a bad index checksum, a method it does not handle, named, or the native
+module missing). Synthetic installers and archives only; nothing is run."""
+
+import unittest
+from unittest import mock
+
+try:
+    from farc_writer import F
+    from test_route import Base, lzma_blocks, no_process, run_cli
+except ImportError:  # python -m unittest tests.test_native_offer
+    from tests.farc_writer import F
+    from tests.test_route import Base, lzma_blocks, no_process, run_cli
+
+from gitfurl import farc
+from gitfurl.detect import ROUTE_NATIVE, ROUTE_WINE, detect
+from gitfurl.qt import model
+from gitfurl.route import NATIVE_NOT_EITHER, NATIVE_POSSIBLE, choose_route
+
+
+def fake_which(name):
+    return f"/nonexistent/{name}" if name in ("wine", "umu-run") else None
+
+
+def mpz_blocks():
+    return [("mpz", [F("a.dat", b"payload")]), ("storing", [F("b.txt", b"x")])], ("",)
+
+
+def precomp_blocks():
+    return [("xt3u", [F("a.dat", b"payload")])], ("",)
+
+
+class RouteLineTests(Base):
+    def choose_with(self, *options, **kw):
+        return choose_route(self.setup, "p1", detect(self.setup), "auto", self.env,
+                            setup_options=list(options), **kw)
+
+    def test_native_possible_is_said_and_kept(self):
+        self.arc("NAME-01.bin", lzma_blocks())
+        with no_process():
+            choice = self.choose_with("--show-changes")
+        self.assertEqual((choice.route, choice.chosen_by), (ROUTE_WINE, "gitfurl"))
+        self.assertEqual(choice.native_alt.route, ROUTE_NATIVE)
+        line = choice.line()
+        self.assertIn("only a Setup run uses (--show-changes)", line)
+        self.assertIn(NATIVE_POSSIBLE, line)
+        self.assertIn("use --route native", line)
+        self.assertEqual(line.count("\n"), 0)  # one line
+
+    def test_bad_index_crc_is_the_reason(self):
+        self.arc("NAME-01.bin", ([("storing", [F("a.txt", b"hello")])], ("",)),
+                 bad_desc_crc=True)
+        line = self.choose_with("--show-changes").line()
+        self.assertIn(NATIVE_NOT_EITHER, line)
+        self.assertIn("footer descriptor failed its CRC check", line)
+        self.assertIn("--accept-bad-index-crc", line)
+        self.assertNotIn(NATIVE_POSSIBLE, line)
+        # accepted: the next reason shows, or the native route becomes possible
+        choice = self.choose_with("--show-changes", accept_bad_index_crc=True)
+        self.assertEqual(choice.native_alt.route, ROUTE_NATIVE)
+
+    def test_a_named_method_gitfurl_does_not_handle(self):
+        self.arc("NAME-01.bin", mpz_blocks())
+        line = self.choose_with("--portable").line()
+        self.assertIn(NATIVE_NOT_EITHER, line)
+        self.assertIn("a method gitfurl does not handle (mpz; 1 of 2 data blocks)", line)
+
+    def test_an_unknown_method_name_is_never_shown(self):
+        self.arc("NAME-01.bin", ([("secretname", [F("a.dat", b"x")])], ("",)))
+        line = self.choose_with("--portable").line()
+        self.assertIn("a method gitfurl does not handle (1 of 1 data blocks)", line)
+        self.assertNotIn("secretname", line)
+
+    def test_the_native_module_missing(self):
+        self.arc("NAME-01.bin", precomp_blocks())
+        with mock.patch("gitfurl.xtool.lz4_available", return_value=False):
+            line = self.choose_with("--show-changes").line()
+        self.assertIn("the precomp stage needs gitfurl's native decoder module", line)
+
+    def test_no_options_unchanged(self):
+        self.arc("NAME-01.bin", lzma_blocks())
+        choice = self.choose_with()
+        self.assertEqual(choice.route, ROUTE_NATIVE)
+        self.assertIsNone(choice.native_alt)
+
+    def test_cli_dry_run_route_line(self):
+        self.arc("NAME-01.bin", lzma_blocks())
+        with no_process():
+            code, out, _ = run_cli("install", str(self.setup), "--prefix", "p1", "--dry-run",
+                                   "--show-changes", "--no-memory-limit")
+        self.assertEqual(code, 0)
+        self.assertIn("route: wine (chosen by gitfurl)", out)
+        self.assertIn(f"{NATIVE_POSSIBLE}; to have gitfurl unpack the archives itself instead, "
+                      "use --route native", out)
+
+    def test_method_names_are_a_fixed_list(self):
+        self.assertEqual(farc.parse_method("mpz").named, "mpz")
+        self.assertEqual(farc.parse_method("mpz:x").named, "mpz")
+        self.assertEqual(farc.parse_method("other").named, "")
+        self.assertEqual(farc.parse_method("lzma:bad").named, "")  # settings, not the name
+
+
+class ModelTests(Base):
+    def prepare(self, **kw):
+        return model.prepare(str(self.setup), model.Options(memory_limit=False, **kw),
+                             which=fake_which)
+
+    def test_offer_when_native_is_possible(self):
+        self.arc("NAME-01.bin", lzma_blocks())
+        page = self.prepare(show_changes=True)
+        self.assertEqual(page.route, "wine")
+        self.assertIn("gitfurl could unpack these archives itself", page.native_offer)
+        self.assertIn("'Show what the installer changed on my system' needs Setup, so Setup "
+                      "runs", page.native_offer)
+        self.assertEqual(page.native_why, "")
+        both = self.prepare(show_changes=True, runtime="proton")
+        self.assertIn("and 'Runtime for Setup: Proton' need Setup", both.native_offer)
+
+    def test_default_route_unchanged(self):
+        self.arc("NAME-01.bin", lzma_blocks())
+        page = self.prepare()
+        self.assertEqual(page.route, "native")
+        self.assertEqual((page.native_offer, page.native_why), ("", ""))
+
+    def test_unattended_alone_does_not_choose_setup(self):
+        # The window's "Install without Setup's windows" applies only on the Wine/Proton
+        # route; it is not counted as a Setup-only option (the command line's --unattended
+        # is).
+        self.arc("NAME-01.bin", lzma_blocks())
+        self.assertEqual(self.prepare(unattended=True).route, "native")
+
+    def test_bad_crc_why_and_the_offer_to_read_it(self):
+        self.arc("NAME-01.bin", ([("storing", [F("a.txt", b"hello")])], ("",)),
+                 bad_desc_crc=True)
+        page = self.prepare(show_changes=True)
+        self.assertEqual(page.route, "wine")
+        self.assertTrue(page.crc_offer)
+        self.assertEqual(page.native_offer, "")
+        self.assertTrue(page.native_why.startswith("The native route is not possible:"))
+        self.assertIn("footer descriptor failed its CRC check", page.native_why)
+        self.assertNotIn("--accept-bad-index-crc", page.native_why)  # the window's words
+        page = self.prepare(show_changes=True, accept_bad_index_crc=True)
+        self.assertIn("gitfurl could unpack these archives itself", page.native_offer)
+
+    def test_method_and_module_why(self):
+        self.arc("NAME-01.bin", mpz_blocks())
+        self.assertIn("(mpz;", self.prepare(show_changes=True).native_why)
+        (self.src / "NAME-01.bin").unlink()
+        self.arc("NAME-01.bin", precomp_blocks())
+        with mock.patch("gitfurl.xtool.lz4_available", return_value=False):
+            why = self.prepare(show_changes=True).native_why
+        self.assertIn("The native module is not installed; the cm, tor, grzip and precomp "
+                      "methods need it", why)
+
+
+if __name__ == "__main__":
+    unittest.main()

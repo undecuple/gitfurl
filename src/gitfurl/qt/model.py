@@ -47,6 +47,7 @@ class Options:
     delete_image: bool = False  # the attached disc's image; back to off after each approval
     show_changes: bool = False  # Setup route: list what the installer changed
     find_program: bool = False  # Setup route: guess the installed program
+    mute_setup: bool = True  # Setup route: Wine's audio drivers off for the Setup run only
 
 
 def slug(name: str) -> str:
@@ -91,6 +92,10 @@ class Booklet:
     how: str = ""
     problems: list[str] = field(default_factory=list)
     crc_offer: bool = False  # the archive's index fails its checksum: offer "Read it anyway"
+    # Setup-only options chose the Wine/Proton route: native_offer says gitfurl could unpack
+    # the archives itself (with "Unpack natively instead"); native_why says why it could not
+    native_offer: str = ""
+    native_why: str = ""
     stages: list[str] = field(default_factory=list)
     summary: str = ""  # the approval's short text
     native_plan: object = None  # route.NativeInstallPlan for the native route
@@ -284,6 +289,7 @@ def prepare(installer_text: str, opts: Options, title: str | None = None,
     page.archives = _archive_count(installer, choice)
     reasons = " ".join(choice.reasons)
     page.crc_offer = "--accept-bad-index-crc" in reasons and not opts.accept_bad_index_crc
+    page.native_offer, page.native_why = native_words(choice, opts)
     if page.route == "unsupported":
         page.problems.append("; ".join(choice.reasons).capitalize() + ".")
         return page
@@ -297,6 +303,43 @@ def prepare(installer_text: str, opts: Options, title: str | None = None,
     else:
         _wine(page, opts, which)
     return page
+
+
+def setup_only_titles(opts: Options) -> list[str]:
+    """The window's switches that only a Setup run uses and that are on, by their titles."""
+    return [title for on, title in (
+        (opts.show_changes, f"'{core.CHANGES_TITLE}'"),
+        (opts.portable, f"'{core.PORTABLE_TITLE}'"),
+        (opts.runtime == "proton", "'Runtime for Setup: Proton'")) if on]
+
+
+NATIVE_SWITCH = "Unpack natively instead"
+
+
+def native_words(choice, opts: Options) -> tuple[str, str]:
+    """(offer, why) when Setup-only switches chose the Wine/Proton route: the offer when the
+    native route would be possible without them, else why it is not. ("", "") otherwise."""
+    from gitfurl.route import ROUTE_NATIVE
+
+    alt = getattr(choice, "native_alt", None)
+    if alt is None or choice.route != "wine":
+        return "", ""
+    titles = setup_only_titles(opts)
+    if alt.route == ROUTE_NATIVE:
+        named = " and ".join(titles) or "an option you chose"
+        verb = "need" if len(titles) > 1 else "needs"
+        return (f"gitfurl could unpack these archives itself; {named} {verb} Setup, so Setup "
+                f"runs. '{NATIVE_SWITCH}' turns {'them' if len(titles) > 1 else 'it'} off "
+                "for this installer; your saved defaults stay as they are."), ""
+    why = "; ".join(alt.reasons[1:])
+    if not why:
+        return "", ""
+    text = sentence(core.window_words("The native route is not possible: " + why))
+    if "native decoder module" in why:
+        from gitfurl.farc_codecs import NATIVE_MODULE_LINE
+
+        text += " " + NATIVE_MODULE_LINE
+    return "", text
 
 
 def _native(page: Booklet, opts: Options, which) -> None:
@@ -398,7 +441,7 @@ def wine_plan(page: Booklet, opts: Options, now, scan_plan=None,
                                    memory_limit=opts.memory_limit, unattended=opts.unattended,
                                    now=now, wine_addons=opts.wine_addons,
                                    link_names=opts.link_names, choices=page.picked,
-                                   dest=opts.destination)
+                                   dest=opts.destination, mute_setup=opts.mute_setup)
     if err:
         raise ValueError(err)
     # the same folder and switches as in the approved text (same time stamp)
@@ -406,7 +449,8 @@ def wine_plan(page: Booklet, opts: Options, now, scan_plan=None,
     plan = build_plan(page.installer, page.prefix, runtime=opts.runtime, proton_path=proton,
                       portable=opts.portable, scan=scan_plan,
                       memory_limit=opts.memory_limit, unattended=unattended,
-                      wizard_folder=wizard, wine_addons=opts.wine_addons)
+                      wizard_folder=wizard, wine_addons=opts.wine_addons,
+                      mute_setup=opts.mute_setup)
     staging, _lines, links = core.window_links(page.installer, page.prefix, opts.link_names,
                                                opts.portable, now)
     if staging is not None:

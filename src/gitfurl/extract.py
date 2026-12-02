@@ -575,14 +575,18 @@ def plan_extract(installer: Path, prefix_name: str,
             arc = farc.read_archive(path, accept_bad_index_crc=accept_bad_index_crc)
         except farc.FarcError as exc:
             raise ExtractRefused(f"{name}: {clean(str(exc), 200)}") from exc
+        missing = next((m for m in (farc_codecs.native_missing(blk.method)
+                                    for blk in arc.blocks if blk.method.supported) if m), None)
         if arc.unsupported:
+            named = sorted({b.method.named for b in arc.unsupported if b.method.named})
+            which = f"{', '.join(named)}; " if named else ""
             raise ExtractRefused(f"{name} uses {farc.KIND_OTHER} "
-                                 f"({len(arc.unsupported)} of {len(arc.blocks)} data blocks); "
+                                 f"({which}{len(arc.unsupported)} of {len(arc.blocks)} data "
+                                 "blocks); "
                                  "only storing, lzma, exe, x86, delta, rep, 4x4 (with "
                                  "lzma or tor inside), srep, cm, rolz, tor, grzip and "
-                                 "precomp, alone or chained, can be extracted")
-        missing = next((m for m in (farc_codecs.native_missing(blk.method)
-                                    for blk in arc.blocks) if m), None)
+                                 "precomp, alone or chained, can be extracted"
+                                 + (f"; also, {missing}" if missing else ""))
         if missing:
             raise ExtractRefused(f"{name}: {missing}")
         if arc.crc_poly != farc.CRC_STANDARD and not farc.crc_native():
