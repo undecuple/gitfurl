@@ -34,7 +34,7 @@ Gitfurl is a Linux app with a window and a command line. You give it a Windows i
   </a>
 </p>
 
-> **Current release: [v1.6.0](https://github.com/undecuple/gitfurl/releases/tag/v1.6.0).** The Linux x86-64 program includes the native cm and rolz decoders. The release build checked that the program reports both decoders and that its window stays open for 6 seconds on a virtual display. Whether any particular installer works is not known. See [tested setups and known issues](docs/status.md).
+> **Current release: [v1.7.0](https://github.com/undecuple/gitfurl/releases/tag/v1.7.0).** The Linux x86-64 program includes the booklet (Qt) window and the native cm, rolz, tor, grzip, mpz and bz3 decoders. The release build checked that the program reports all six decoders, that the booklet window's self-check passes, and that both windows stay open for 6 seconds on a virtual display. The booklet window needs the system's OpenGL library (`libGL.so.1`); without it, `cli doctor` reports PySide6 as unavailable (seen with the published program on NixOS, 2026-12-02). Whether any particular installer works is not known. See [tested setups and known issues](docs/status.md).
 
 ![The booklet window's Build page with a synthetic installer chosen: step 1 lists the parts (setup.exe, one archive, the prefix "default") beside the house outline, step 2 says gitfurl unpacks the files itself and shows Setup's tasks, step 3 has the Build it button](docs/screenshot.png)
 
@@ -46,17 +46,17 @@ Gitfurl is a Linux app with a window and a command line. You give it a Windows i
 
 ### Get it
 
-Download all four files from the [v1.6.0 release](https://github.com/undecuple/gitfurl/releases/tag/v1.6.0) into one folder: the Linux x86-64 program, `SHA256SUMS`, `THIRD_PARTY.md`, and `BUNDLED.txt`. In that folder:
+Download all four files from the [v1.7.0 release](https://github.com/undecuple/gitfurl/releases/tag/v1.7.0) into one folder: the Linux x86-64 program, `SHA256SUMS`, `THIRD_PARTY.md`, and `BUNDLED.txt`. In that folder:
 
     sha256sum -c SHA256SUMS &&
-      chmod +x gitfurl-v1.6.0-linux-x86_64 &&
-      ./gitfurl-v1.6.0-linux-x86_64 cli doctor
+      chmod +x gitfurl-v1.7.0-linux-x86_64 &&
+      ./gitfurl-v1.7.0-linux-x86_64 cli doctor
 
 Go on only if the check reports all three files as OK. `SHA256SUMS` comes from the same release as the files, so the check finds a damaged or incomplete download. It does not find a release that was changed on purpose: whoever changed the files could change `SHA256SUMS` too.
 
 Releases after v1.6.0 also carry a signed build provenance attestation for each file, made by the release workflow. With the [GitHub CLI](https://cli.github.com/) you can check that the program was built by that workflow from the release's tagged source:
 
-    gh attestation verify gitfurl-vX.Y.Z-linux-x86_64 --repo undecuple/gitfurl \
+    gh attestation verify gitfurl-v1.7.0-linux-x86_64 --repo undecuple/gitfurl \
       --signer-workflow undecuple/gitfurl/.github/workflows/release.yml
 
 This needs a network connection to GitHub. v1.6.0 and earlier releases have no attestation.
@@ -65,16 +65,16 @@ Run the program from that folder, or put it on your PATH as `gitfurl` (the name 
 
 The [install script](docs/user-guide.md#install-script) can also download and check the program for you, without sudo. It checks against the same release's `SHA256SUMS`, so it has the same limit. To read the script first:
 
-    curl -fsSL https://raw.githubusercontent.com/undecuple/gitfurl/v1.6.0/install.sh -o install.sh &&
+    curl -fsSL https://raw.githubusercontent.com/undecuple/gitfurl/v1.7.0/install.sh -o install.sh &&
       less install.sh
 
 After you have read it:
 
-    sh install.sh --version v1.6.0
+    sh install.sh --version v1.7.0
 
 With `--run` you can preview a plan without installing gitfurl:
 
-    sh install.sh --version v1.6.0 --run cli install /path/to/setup.exe --dry-run
+    sh install.sh --version v1.7.0 --run cli install /path/to/setup.exe --dry-run
 
 ### Nix (source checkout)
 
