@@ -172,6 +172,44 @@ class RecordTests(unittest.TestCase):
             with self.subTest(what), self.assertRaises(XtoolError):
                 list(xtool.Reader(w.reader(data)).records())
 
+    def test_fields_outside_the_layout_are_refused_in_plain_words(self):
+        # Nothing names the version, so the reader refuses what its layouts do not define.
+        dup = w.P(kind=xtool.KIND_DUPLICATED, option=0)
+        listed = {"store": xtool.STORE_LIST, "dups": [(0, 1)]}
+        base = w.stream([w.R([none_piece(b"abc")]), w.R([dup])], **listed)
+        head = dup.header()
+        header_cases = {
+            "made by another version of its precompressor": b"XTL9" + base[4:],
+            "an unknown nesting depth": w.stream(depth=0),
+            "an unknown deduplication mode": w.stream(store=-3),
+            "an unknown compression mode": w.stream(compressed=255),
+        }
+        for why, data in header_cases.items():
+            with self.subTest(why), self.assertRaises(XtoolError) as cm:
+                xtool.Reader(w.reader(data)).read_header()
+            self.assertEqual(str(cm.exception), xtool.NOT_READ + why)
+        piece_cases = [
+            ("a piece of an unknown kind", w.stream([w.R([w.P(kind=k)])]))
+            for k in (3, 5, 6, 7, 8, 16, 0x80, 0xFF)
+        ] + [
+            ("a piece of an unknown codec group", w.stream([w.R([w.P(codec=c)])]))
+            for c in (14, 15, 0xFF)
+        ] + [
+            ("a piece of an unknown codec group",
+             w.stream([w.R([w.P(codec=12)])], layout="0.7.0"), "0.7.0"),
+            ("a repeated piece with fields gitfurl does not know",
+             base.replace(head, head[:13] + b"\1" + head[14:])),
+            ("a repeated piece with fields gitfurl does not know",
+             base.replace(head, head[:9] + w.i32(5) + head[13:])),
+        ]
+        for why, data, *layout in piece_cases:
+            with self.subTest(why), self.assertRaises(XtoolError) as cm:
+                list(xtool.Reader(w.reader(data), *layout).records())
+            self.assertEqual(str(cm.exception), xtool.NOT_READ + why)
+        # the stream these were made from still reads, and so do the old layouts' groups
+        self.assertEqual(xtool.census(w.reader(base)).duplicated, 1)
+        self.assertEqual(xtool.census(w.reader(w.stream([w.R([w.P(codec=13)])]))).records, 1)
+
     def test_payload_size_must_match(self):
         data = bytearray(w.stream([w.R([w.P()])]))
         at = data.index(w.i32(1) + w.i64(8)) + 4  # the record's payload size
@@ -239,6 +277,26 @@ class Lz4OptionTests(unittest.TestCase):
         for word, bits in ((3, "b"), (7, "b"), (3, "a"), (31, "a")):
             with self.subTest(word=word, bits=bits), self.assertRaises(XtoolError):
                 xtool.lz4_option(word, bits)
+
+
+    def test_unused_bits_are_refused(self):
+        lz4hc = 1 | 12 << 3
+        for word, bits in ((lz4hc | 1 << 28, "b"), (lz4hc | 1 << 29, "b"),
+                           (lz4hc | 1 << 30, "b"), (1 | 9 << 5 | 1 << 22, "a"),
+                           (1 | 9 << 5 | 1 << 30, "a")):
+            with self.subTest(word=hex(word), bits=bits), self.assertRaises(XtoolError) as cm:
+                xtool.lz4_option(word, bits)
+            self.assertEqual(str(cm.exception),
+                             xtool.NOT_READ + "an lz4 piece with option bits gitfurl does not "
+                                              "know")
+        # every bit an order uses is still read
+        full_b = 2 | 15 << 3 | 127 << 7 | 1 << 14 | 0x1FFF << 15 | 1 << 31
+        self.assertEqual(xtool.lz4_option(full_b, "b").block, 0x1FFF + 4)
+        full_a = 2 | 127 << 5 | 3 << 12 | 1 << 14 | 127 << 15 | 1 << 31
+        self.assertEqual(xtool.lz4_option(full_a, "a").acceleration, 127)
+        with self.assertRaises(XtoolError) as cm:
+            xtool.lz4_option(3, "b")
+        self.assertTrue(str(cm.exception).startswith(xtool.NOT_READ))
 
 
 class CensusTests(unittest.TestCase):

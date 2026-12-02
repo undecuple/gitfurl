@@ -26,6 +26,11 @@ except ImportError:  # pragma: no cover - depends on the installation
     _codecs = None
 
 MAGIC = b"XTL0"  # the stream's first 4 bytes (0x304C5458 little-endian)
+# Nothing in the stream names the version that wrote it (docs/xtool-design.md, "Version
+# drift"). So the reader accepts only the fields, codec groups, piece kinds and option bits
+# of the layouts it implements, and refuses anything else before decoding it, with
+# NOT_READ and a short reason: a later version may have changed the layout.
+NOT_READ = "a precomp stream gitfurl does not read: "
 END = -(1 << 31)  # the piece count that ends the records
 PIECE_HEADER = 18  # kind u8, old i32, new i32, resource i32, codec u8, option i32
 
@@ -58,6 +63,11 @@ class Unsupported(XtoolError):
     """The precomp stream uses a form this reader does not handle."""
 
 
+def not_read(why: str) -> XtoolError:
+    """The refusal for a field outside the layouts gitfurl reads (see NOT_READ)."""
+    return XtoolError(NOT_READ + why)
+
+
 @dataclass(frozen=True)
 class Layout:
     """One version family of the format. Nothing in the stream names its version."""
@@ -77,6 +87,8 @@ LAYOUTS = {
     "0.6.9": Layout("0.6.9", False, False, _GROUPS_12, "a"),
 }
 LZ4_VARIANTS = ("lz4", "lz4hc", "lz4f")
+# The lz4 option bits no layout uses: "b" uses bits 0-27 and 31, "a" bits 0-21 and 31
+_LZ4_RESERVED = {"b": 0x70000000, "a": 0x7FC00000}
 
 
 @dataclass(frozen=True)
@@ -92,8 +104,8 @@ class Lz4Option:
 
 
 def lz4_option(option: int, bits: str) -> Lz4Option:
-    """Decode the lz4 group's option word for a layout's bit order. Raises XtoolError for a
-    variant number outside the three."""
+    """Decode the lz4 group's option word for a layout's bit order. Raises XtoolError (with
+    NOT_READ) for a variant number outside the three or a bit the order does not use."""
     o = option & 0xFFFFFFFF
 
     def get(at: int, n: int) -> int:
@@ -107,7 +119,9 @@ def lz4_option(option: int, bits: str) -> Lz4Option:
         v, level, accel, dep = get(0, 5), get(5, 7), get(15, 7), get(14, 1)
         block = get(12, 2) + 4 if v == 2 else 0
     if v >= len(LZ4_VARIANTS):
-        raise XtoolError("an lz4 piece with an unknown variant")
+        raise not_read("an lz4 piece of an unknown variant")
+    if o & _LZ4_RESERVED[bits]:
+        raise not_read("an lz4 piece with option bits gitfurl does not know")
     return Lz4Option(LZ4_VARIANTS[v], level, accel, block, bool(dep), bool(get(31, 1)))
 
 
@@ -240,11 +254,14 @@ class Reader:
         return out
 
     def read_header(self) -> Header:
-        if self.inp.exact(4) != MAGIC:
+        magic = self.inp.exact(4)
+        if magic != MAGIC:
+            if magic[:3] == MAGIC[:3]:  # the same family, another layout mark
+                raise not_read("made by another version of its precompressor")
             raise XtoolError("not a precomp stream")
         depth = self.inp.i32()
         if not 1 <= depth <= MAX_DEPTH:
-            raise XtoolError("a precomp stream with an unknown depth")
+            raise not_read("an unknown nesting depth")
         raw = self.inp.exact(self.inp.i8())
         if any(c < 0x20 or c > 0x7E for c in raw):
             raise XtoolError("a precomp stream with an unreadable codec list")
@@ -252,10 +269,10 @@ class Reader:
         resources = tuple(self._resources())
         store = self.inp.i32()
         if not STORE_NONE <= store <= 9:
-            raise XtoolError("a precomp stream with an unknown deduplication mode")
+            raise not_read("an unknown deduplication mode")
         compressed = self.inp.i8()
         if compressed not in (0, 1, 2):
-            raise XtoolError("a precomp stream with an unknown compression mode")
+            raise not_read("an unknown compression mode")
         if compressed:
             raise Unsupported("a precomp stream that is compressed again inside")
         dups: list[tuple[int, int]] = []
@@ -306,12 +323,16 @@ class Reader:
             old, new, res, opt = (int.from_bytes(h[a:a + 4], "little", signed=True)
                                   for a in (1, 5, 9, 14))
             if kind not in _KINDS:
-                raise XtoolError("a damaged precomp record (piece kind)")
+                raise not_read("a piece of an unknown kind")
             if kind == KIND_DUPLICATED:
+                if res or codec:  # the writer leaves them 0
+                    raise not_read("a repeated piece with fields gitfurl does not know")
                 if old or new or opt < 0:
                     raise XtoolError("a damaged precomp record (duplicate)")
             else:
-                if old <= 0 or new <= 0 or codec >= groups:
+                if codec >= groups:
+                    raise not_read("a piece of an unknown codec group")
+                if old <= 0 or new <= 0:
                     raise XtoolError("a damaged precomp record (piece sizes)")
                 if kind == KIND_EXTENDED and new < 4:
                     raise XtoolError("a damaged precomp record (extra data)")

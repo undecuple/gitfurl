@@ -2454,7 +2454,10 @@ class PrecompStage(_Stage):
     exactly its recorded size. The output is the plain data and the rebuilt pieces, in order;
     a duplicate gives the restored bytes of the earlier piece it names again.
 
-    Only the 0.7.9 layout is read, and only lz4 and lz4hc pieces of one block: a piece of any
+    Only the 0.7.9 layout is read. Nothing in the stream names its version, so a header
+    field, codec group, piece kind or lz4 option bit outside that layout is refused by the
+    reader ("a precomp stream gitfurl does not read: ...") before the block, or the record,
+    gives a byte. Only lz4 and lz4hc pieces of one block are rebuilt: a piece of any
     other group (plugins, encryption, a closed codec, other codecs), an extended, nested,
     patched, split or framed piece, a stream compressed again inside or with its own srep
     pass, and a stream that does not read exactly to its end are refused with gitfurl's own
