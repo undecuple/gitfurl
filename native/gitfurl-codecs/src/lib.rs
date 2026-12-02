@@ -1,4 +1,4 @@
-//! gitfurl's native decoders (the cm, rolz, tor and grzip stages), a CRC-32 with any
+//! gitfurl's native decoders (the cm, rolz, tor, grzip and mpz stages), a CRC-32 with any
 //! polynomial (crc) and LZ4 1.8.3's block compressors (lz4, the vendored C library, for the
 //! precomp stage). The decoders and crc forbid `unsafe`; lz4.rs uses it only for its calls
 //! into the C library, and the Python bindings (py.rs, built with the `python` feature) use
@@ -11,6 +11,7 @@ pub mod cm;
 pub mod crc;
 pub mod grzip;
 pub mod lz4;
+pub mod mpz;
 pub mod rolz;
 pub mod tor;
 

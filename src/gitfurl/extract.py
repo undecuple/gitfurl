@@ -1,8 +1,8 @@
 """Native extraction of FreeArc archives, without running the installer.
 
 Methods decoded: storing, lzma, exe, x86, delta, rep, 4x4 (with lzma or tor inside), srep,
-rolz, and the cm, tor, grzip and precomp stages (with gitfurl's optional native module), alone
-or chained (farc_codecs.py, farc_rolz.py). The precomp stage rebuilds compressed pieces inside
+rolz, and the cm, tor, grzip, precomp and mpz stages (with gitfurl's optional native module),
+alone or chained (farc_codecs.py, farc_rolz.py). The precomp stage rebuilds compressed pieces inside
 the files with the open LZ4 library, only as the archive's own data describes them.
 
 Off unless asked for, per run, after an approval that shows the plan. gitfurl reads each
@@ -87,6 +87,12 @@ MD5_NOT_INNO = ("--verify-md5-list: the installer is not an Inno Setup installer
 MD5_NONE = ("--verify-md5-list: the setup ships no MD5 list (a file of its own whose name ends "
             "in .md5)")
 MD5_NAMES_NONE = "--verify-md5-list: the setup's MD5 list names none of the files this run writes"
+MPZ_NOTE = (
+    "mpz: MP3 files are rebuilt exactly from their coded form, one file per block, with the "
+    "public ISO Layer III Huffman tables (gitfurl's native decoder module); the largest is "
+    "{size} and is held whole with its coded form, up to {memory} (counted in the memory "
+    "line). A file whose coded form is damaged stops the extraction with an error, and each "
+    "file is still checked.")
 PRECOMP_NOTE = (
     "precomp: compressed pieces inside the files are rebuilt with the open LZ4 library "
     "(version 1.8.3, in gitfurl's native decoder module) exactly as the archive's own data "
@@ -452,7 +458,7 @@ class ExtractPlan:
     def describe(self) -> list[str]:
         lines = [
             ("NATIVE EXTRACTION (FreeArc: storing, lzma, exe, x86, delta, rep, 4x4, srep, "
-             "cm, rolz, tor, grzip and precomp): "
+             "cm, rolz, tor, grzip, precomp and mpz): "
             "gitfurl reads the archives itself."),
         ]
         if self.keep_bad_file_crc:
@@ -596,8 +602,8 @@ def plan_extract(installer: Path, prefix_name: str,
                                  f"({len(arc.unsupported)} of {len(arc.blocks)} data "
                                  "blocks); "
                                  "only storing, lzma, exe, x86, delta, rep, 4x4 (with "
-                                 "lzma or tor inside), srep, cm, rolz, tor, grzip and "
-                                 "precomp, alone or chained, can be extracted"
+                                 "lzma or tor inside), srep, cm, rolz, tor, grzip, "
+                                 "precomp and mpz, alone or chained, can be extracted"
                                  + (f"; also, {missing}" if missing else ""))
         if missing:
             raise ExtractRefused(f"{name}: {missing}")
@@ -727,9 +733,9 @@ def md5_list_offered(installer: Path) -> bool:
 
 
 def _budget(archives: list[ArchivePlan]) -> tuple[int, list[str]]:
-    """(the most bytes one data block's decoders may hold at once, the srep, cm and precomp
-    notes) for these archives."""
-    memory = srep = cm = precomp = 0
+    """(the most bytes one data block's decoders may hold at once, the srep, cm, precomp and
+    mpz notes) for these archives."""
+    memory = srep = cm = precomp = mpz = 0
     srep_precomp = False  # srep's cap is raised for a block whose srep feeds the precomp stage
     for ap in archives:
         for blk in ap.archive.blocks:
@@ -742,6 +748,7 @@ def _budget(archives: list[ArchivePlan]) -> tuple[int, list[str]]:
                     srep = p.budget
             cm = max([cm] + [p.budget for p in stages if p.stage.name == "cm"])
             precomp = max([precomp] + [p.budget for p in stages if p.stage.name == "precomp"])
+            mpz = max([mpz] + [p.budget for p in stages if p.stage.name == "mpz"])
     notes = []
     if srep:
         why = (" (more than its usual 1 GiB: its output feeds the precomp stage, so its need "
@@ -758,6 +765,9 @@ def _budget(archives: list[ArchivePlan]) -> tuple[int, list[str]]:
         notes.append(PRECOMP_NOTE.format(
             threads=f"{precomp} thread{'s' if precomp > 1 else ''}",
             memory=farc._size(farc_codecs.precomp_memory(precomp))))
+    if mpz:
+        notes.append(MPZ_NOTE.format(size=farc._size(mpz),
+                                     memory=farc._size(farc_codecs.mpz_memory(mpz))))
     return memory, notes
 
 

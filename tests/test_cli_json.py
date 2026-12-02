@@ -213,7 +213,7 @@ def _report():
         "xdotool": ToolReport("xdotool", None, None, "not found on PATH"),
         "tkinter": ToolReport("tkinter", None, "available (importable)", None),
         "memory_limit": "unavailable (no user manager); runs need --no-memory-limit",
-        "native": "cm, rolz, tor, grzip",
+        "native": "cm, rolz, tor, grzip, mpz",
         "games_folder": "/home/u/.local/share/gitfurl/prefixes (default)",
         "portable": [],
     }

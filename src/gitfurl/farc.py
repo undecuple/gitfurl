@@ -5,8 +5,8 @@ to (the archive's own index), with bounded reads. From those it reports the file
 sizes, where the archive starts (the size of a self-extracting program before it, if any),
 whether the archive is locked, and for each data block whether its method is one gitfurl
 decodes (a chain of `storing`, `lzma`, `exe`, `x86`, `delta`, `rep`, `4x4` (with `lzma` or
-`tor` inside), `srep`, cm, `rolz`, `tor`, `grzip` and precomp stages) or a method gitfurl
-does not handle.
+`tor` inside), `srep`, cm, `rolz`, `tor`, `grzip`, precomp and mpz stages) or a method
+gitfurl does not handle.
 
 What it never does (extraction is in extract.py, which uses this reader): it never
 extracts, decodes or verifies file data, never writes or
@@ -84,6 +84,11 @@ ROLZ_NAMES = frozenset(["rzwb"])
 # text for it; it is kept only here and never shown.
 PRECOMP_NAMES = frozenset(["xt3u"])
 
+# The external method gitfurl calls the mpz stage: a lossless recompressor of MPEG audio
+# Layer III files (one file per data block; format and decoder: native/gitfurl-codecs/src/mpz).
+# This is the archive's text for it; it is kept only here and never shown.
+MPZ_NAMES = frozenset(["mpz"])
+
 # tor (Tornado): presets 0..16 as (coder, buffer). Coder 0 (storing) streams are not decodable.
 TOR_PRESETS = ((0, 1 << 20), (1, 1 << 20), (2, 2 << 20), (3, 4 << 20), (3, 8 << 20),
                (4, 16 << 20), (4, 64 << 20), (4, 256 << 20), (4, 1 << 30), (4, 1 << 30),
@@ -109,8 +114,8 @@ KIND_UNKNOWN = "a method gitfurl does not recognise"
 # A stage name not in this table (or in the decoders' own tables) is "a method gitfurl does
 # not recognise" and is never shown.
 OTHER_NAMES = {name.casefold(): name for name in (
-    "mpz", "xt3d9a", "rzs", "fpng", "pja", "fmp3", "msc", "lolz", "ppmd", "lzp", "dict",
-    "mm", "tta", "zstd", "lz4", "bzip2", "deflate")}
+    "xt3d9a", "rzs", "fpng", "pja", "fmp3", "msc", "lolz", "ppmd", "lzp", "dict", "mm",
+    "tta", "zstd", "lz4", "bzip2", "deflate")}
 
 _MEM_UNITS = {"b": 1, "k": 1 << 10, "m": 1 << 20, "g": 1 << 30}
 _MATCH_FINDERS = {"bt2", "bt3", "bt4", "hc4", "ht4"}
@@ -197,7 +202,7 @@ class Stage:
     """One method of a supported chain, by gitfurl's own name (never the archive's text)."""
 
     # "storing", "lzma", "exe", "x86", "delta", "rep", "4x4", "srep", "cm", "rolz", "tor",
-    # "grzip" or "precomp"
+    # "grzip", "precomp" or "mpz"
     name: str
     lzma: dict | None = None  # lzma, and the lzma inside 4x4: dict_size, lc, lp, pb
     # delta, x86: block size; rep: window size; 4x4: piece size named in its fields (0: none);
@@ -565,6 +570,9 @@ def _parse_stage(text: str) -> tuple[Stage | None, str]:
     if name in PRECOMP_NAMES:  # it takes no parameters in the archive's text
         return (Stage("precomp"), "") if not rest else (None, "precomp settings gitfurl does "
                                                               "not understand")
+    if name in MPZ_NAMES:  # it takes no parameters in the archive's text
+        return (Stage("mpz"), "") if not rest else (None, "mpz settings gitfurl does not "
+                                                          "understand")
     if name == "tor":
         return _parse_tor(rest)
     if name == "grzip":
@@ -596,11 +604,12 @@ def _known_stage(name: str) -> bool:
 
 def parse_method(text: str) -> Method:
     """Classify one compressor string: a chain of storing, lzma, exe, x86, delta, rep, 4x4, srep,
-    cm, rolz, tor, grzip and precomp stages, or unsupported. The cm stage reads the block's stored bytes (its jobs
-    are found by their lengths in that data) and rolz reads its stored data at random (its index
-    is at the end), so each must be the last method, the one that reads the block. The precomp
-    stage must be the first method: its output is the file data, so its size is exact. Never
-    raises; the string itself is not kept."""
+    cm, rolz, tor, grzip, precomp and mpz stages, or unsupported. The cm stage reads the block's
+    stored bytes (its jobs are found by their lengths in that data) and rolz reads its stored
+    data at random (its index is at the end), so each must be the last method, the one that
+    reads the block. The precomp and mpz stages must be the first method: their output is the
+    file data, so its size is exact (an mpz stream is one file's whole data). Never raises; the
+    string itself is not kept."""
     encrypted = any(c in text.lower() for c in _CIPHERS)
 
     def no(reason: str) -> Method:
@@ -633,6 +642,8 @@ def parse_method(text: str) -> Method:
         return no("rolz only as the last method of a chain")
     if any(st.name == "precomp" for st in stages[1:]):
         return no("the precomp stage only as the first method of a chain")
+    if any(st.name == "mpz" for st in stages[1:]):
+        return no("the mpz stage only as the first method of a chain")
     single = stages[0].lzma if len(stages) == 1 and stages[0].name == "lzma" else None
     return Method(True, lzma=single, stages=tuple(stages))
 

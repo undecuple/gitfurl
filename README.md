@@ -78,7 +78,7 @@ With `--run` you can preview a plan without installing gitfurl:
 
 ### Nix (source checkout)
 
-In the repository folder: `nix run .` starts the app, `nix build .` builds it, and `nix profile install .` installs it into your profile. The package includes PySide6 (for the booklet window; nixpkgs' PySide6 is the whole of Qt for Python, a large download), tkinter, the native cm, rolz, tor, grzip and precomp decoders (precomp rebuilds compressed pieces inside the files with the open LZ4 library, exactly as the archive describes them), the icons and a menu entry. Wine, umu-run and optional tools such as bubblewrap are not included; put the ones you need on PATH. `nix run . -- cli doctor` shows whether the decoders are there.
+In the repository folder: `nix run .` starts the app, `nix build .` builds it, and `nix profile install .` installs it into your profile. The package includes PySide6 (for the booklet window; nixpkgs' PySide6 is the whole of Qt for Python, a large download), tkinter, the native cm, rolz, tor, grzip, precomp and mpz decoders (precomp rebuilds compressed pieces inside the files with the open LZ4 library, exactly as the archive describes them; mpz rebuilds MP3 files exactly), the icons and a menu entry. Wine, umu-run and optional tools such as bubblewrap are not included; put the ones you need on PATH. `nix run . -- cli doctor` shows whether the decoders are there.
 
 ### Use it
 
