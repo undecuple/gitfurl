@@ -107,7 +107,7 @@ class SettingsPage:
                                     "to the log. New runs start with this switch set.")
         self.scan = self._check(setup, core.SCAN_TITLE, SCAN_NOTE)
         self.changes = self._check(setup, core.CHANGES_TITLE, core.CHANGES_NOTE + LAST_STEP)
-        self.find = self._check(setup, core.FIND_TITLE, core.FIND_NOTE + LAST_STEP)
+        self.find_box = self._check(setup, core.FIND_TITLE, core.FIND_NOTE + LAST_STEP)
         self._info(setup, "Limit memory", "On for every run. Turn it off for one installer "
                    "under Advanced on the Build page.")
         self._info(setup, "Install without the installer's windows",
@@ -251,7 +251,7 @@ class SettingsPage:
         self.detailed.setChecked(inst.detailed_log)
         self.scan.setChecked(inst.scan)
         self.changes.setChecked(inst.show_changes)
-        self.find.setChecked(inst.find_program)
+        self.find_box.setChecked(inst.find_program)
         self.games_pending = None
         self.games_show()
         view_path = viewprefs.prefs_path()
@@ -272,7 +272,7 @@ class SettingsPage:
                        language=lang)
         inst = replace(installprefs.load(), detailed_log=self.detailed.isChecked(),
                        scan=self.scan.isChecked(), show_changes=self.changes.isChecked(),
-                       find_program=self.find.isChecked())
+                       find_program=self.find_box.isChecked())
         return view, inst
 
     def language_picked(self, code: str) -> None:
@@ -309,7 +309,7 @@ class SettingsPage:
             return False
         self.loading = True
         for box, key in ((self.detailed, "detailed_log"), (self.scan, "scan"),
-                         (self.changes, "show_changes"), (self.find, "find_program")):
+                         (self.changes, "show_changes"), (self.find_box, "find_program")):
             box.setChecked(getattr(inst, key))
         self.loading = False
         if self.apply is not None:

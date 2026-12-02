@@ -54,7 +54,7 @@ class CheckDialog(QDialog):
     def __init__(self, parent, name: str, check=checkfiles.check):
         super().__init__(parent)
         self.name, self.check_fn = name, check
-        self.result = None
+        self.check_result = None
         self.cancel = threading.Event()
         self.setWindowTitle(f"Check files: {name}")
         self.setModal(True)
@@ -100,14 +100,14 @@ class CheckDialog(QDialog):
 
     @property
     def running(self) -> bool:
-        return self.worker is not None and self.result is None
+        return self.worker is not None and self.check_result is None
 
     def on_progress(self, done: int, total: int) -> None:
-        if self.result is None:
+        if self.check_result is None:
             self.box.setPlainText(f"{done} of {total} files checked")
 
     def on_ended(self, value) -> None:
-        self.result = value
+        self.check_result = value
         self.stop_btn.setEnabled(False)
         self.stop_btn.hide()
         if isinstance(value, Exception):

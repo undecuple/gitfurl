@@ -75,7 +75,7 @@ class CheckFilesTests(ParityBase):
                      total=700)
         dialog = self.run_check(lambda name, cancel, on_progress: res)
         height = dialog.height()
-        wait_for(lambda: dialog.result is not None)
+        wait_for(lambda: dialog.check_result is not None)
         self.assertEqual(dialog.lead.text(), "99 of 700 files match; 1 changed; 600 missing.")
         text = dialog.box.toPlainText()
         self.assertTrue(text.startswith("changed: data/a.bin (content differs)\nmissing: m0.dat"))
@@ -89,7 +89,7 @@ class CheckFilesTests(ParityBase):
         res = result()
         res.used[0].complete = False
         dialog = self.run_check(lambda name, cancel, on_progress: res)
-        wait_for(lambda: dialog.result is not None)
+        wait_for(lambda: dialog.check_result is not None)
         self.assertEqual(dialog.lead.text(), "5 of 5 files match; 0 changed; 0 missing. That "
                          "unpack did not finish, so the record lists only the files written "
                          "before it ended.")
@@ -99,7 +99,7 @@ class CheckFilesTests(ParityBase):
         res = result()
         res.unreadable, res.short = 2, ["r: the end line counts 7 files, the record lists 5"]
         dialog = self.run_check(lambda name, cancel, on_progress: res)
-        wait_for(lambda: dialog.result is not None)
+        wait_for(lambda: dialog.check_result is not None)
         self.assertEqual(dialog.lead.text(), "5 of 5 files match; 0 changed; 0 missing. The "
                          "record itself is not whole; see below.")
         self.assertTrue(dialog.box.toPlainText().startswith(
@@ -109,27 +109,27 @@ class CheckFilesTests(ParityBase):
         res = checkfiles.CheckResult("p1", Path("/x/p1"))
         res.error = "the file record could not be read: r.files.jsonl (not a file record)"
         dialog = self.run_check(lambda name, cancel, on_progress: res)
-        wait_for(lambda: dialog.result is not None)
+        wait_for(lambda: dialog.check_result is not None)
         self.assertEqual(dialog.lead.text(), res.error)
         self.assertEqual(dialog.box.toPlainText(), "")
 
     def test_an_empty_record_says_so(self):
         res = result(total=0)
         dialog = self.run_check(lambda name, cancel, on_progress: res)
-        wait_for(lambda: dialog.result is not None)
+        wait_for(lambda: dialog.check_result is not None)
         self.assertEqual(dialog.lead.text(), "The record lists no files. There is nothing to "
                                              "check.")
         self.assertNotIn("Every file", dialog.lead.text())
 
     def test_all_match(self):
         dialog = self.run_check(lambda name, cancel, on_progress: result())
-        wait_for(lambda: dialog.result is not None)
+        wait_for(lambda: dialog.check_result is not None)
         self.assertEqual(dialog.lead.text(), "5 of 5 files match; 0 changed; 0 missing. "
                                              "Every file is as gitfurl wrote it.")
 
     def test_no_record_with_the_real_check(self):
         dialog = self.run_check()
-        wait_for(lambda: dialog.result is not None)
+        wait_for(lambda: dialog.check_result is not None)
         self.assertTrue(dialog.lead.text().startswith(checkfiles.NO_RECORD))
 
     def test_stop_ends_the_check_and_the_window_stays_responsive(self):
@@ -145,7 +145,7 @@ class CheckFilesTests(ParityBase):
         wait_for(started.is_set)
         self.assertTrue(dialog.running)
         dialog.stop_btn.click()
-        wait_for(lambda: dialog.result is not None)
+        wait_for(lambda: dialog.check_result is not None)
         self.assertTrue(dialog.lead.text().startswith("Stopped after 1 of 5 files"))
 
     def test_close_while_running_stops_and_waits(self):

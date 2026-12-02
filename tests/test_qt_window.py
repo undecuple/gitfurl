@@ -157,7 +157,7 @@ class PageTests(QtBase):
         for size in ((1440, 900), (900, 800)):
             self.win.resize(*size)
             QTest.qWait(30)
-            self.assertEqual(self.win.scroll.verticalScrollBar().maximum(), 0, size)
+            self.assertEqual(self.win.scroll_area.verticalScrollBar().maximum(), 0, size)
 
     def test_house_while_running_lifts_the_stage_piece(self):
         self.win.set_installer(str(self.setup))

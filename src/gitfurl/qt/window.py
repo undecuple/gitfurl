@@ -403,9 +403,9 @@ class BookletWindow(QMainWindow):
         pl = QVBoxLayout(page)
         pl.setContentsMargins(0, 0, 0, 0)
         pl.setSpacing(0)
-        self.scroll = QScrollArea()
-        self.scroll.setWidgetResizable(True)
-        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.scroll_area = QScrollArea()
+        self.scroll_area.setWidgetResizable(True)
+        self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         body = QWidget(objectName="page")
         centre = QHBoxLayout(body)
         centre.setContentsMargins(S["xl"], S["xl"], S["xl"], S["lg"])
@@ -422,8 +422,8 @@ class BookletWindow(QMainWindow):
         lay.addWidget(self.games_note)
         self.banner = WineBanner(self.check_again)  # Wine missing, when this route needs it
         lay.addWidget(self.banner)
-        self.scroll.setWidget(body)
-        pl.addWidget(self.scroll, 1)
+        self.scroll_area.setWidget(body)
+        pl.addWidget(self.scroll_area, 1)
         self.pages = {"build": page, "library": self._library_page(),
                       "history": self._history_page(), "settings": self._settings_page()}
         for widget in self.pages.values():
@@ -1684,7 +1684,7 @@ class BookletWindow(QMainWindow):
         self.runview.tick(self.run)
         self.tick_timer.start()
         # the page turns to step 4 once it is laid out
-        QTimer.singleShot(0, lambda: self.scroll.ensureWidgetVisible(self.runview, 0, 0))
+        QTimer.singleShot(0, lambda: self.scroll_area.ensureWidgetVisible(self.runview, 0, 0))
 
     def start_native(self, page, opts, extras, scan_result=None, allow_hit=False):
         plan = page.native_plan

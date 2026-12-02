@@ -273,7 +273,7 @@ class ChangesFindTests(ParityBase):
             page = self.win.settings
             page.scan.setChecked(True)
             page.changes.setChecked(True)
-            page.find.setChecked(True)
+            page.find_box.setChecked(True)
             page.save()
             self.assertTrue(self.win.opts.scan and self.win.opts.show_changes
                             and self.win.opts.find_program)

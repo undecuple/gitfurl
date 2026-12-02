@@ -50,8 +50,8 @@ class SupportDialog(QDialog):
         lay.addWidget(self.lead)
         self.box = mono_box(self.text, BOX_LINES + 6)
         lay.addWidget(self.box)
-        self.done = label("", "muted")
-        lay.addWidget(self.done)
+        self.status = label("", "muted")
+        lay.addWidget(self.status)
         row = QHBoxLayout()
         row.addStretch(1)
         self.copy_btn = QPushButton("Copy")
@@ -73,7 +73,7 @@ class SupportDialog(QDialog):
 
     def copy(self) -> None:
         QGuiApplication.clipboard().setText(self.text)
-        self.done.setText("Copied to the clipboard. Nothing was sent anywhere.")
+        self.status.setText("Copied to the clipboard. Nothing was sent anywhere.")
 
     def save(self) -> None:
         from gitfurl import report
@@ -84,13 +84,13 @@ class SupportDialog(QDialog):
         try:
             report.write_report(Path(path), self.text)
         except FileExistsError:
-            self.done.setText("That file exists (or is a link); nothing was written. Choose a "
+            self.status.setText("That file exists (or is a link); nothing was written. Choose a "
                               "new name.")
             return
         except OSError as exc:
-            self.done.setText(f"The file could not be written ({exc.strerror or exc}).")
+            self.status.setText(f"The file could not be written ({exc.strerror or exc}).")
             return
-        self.done.setText(f"Saved to {short_home(Path(path))} (readable only by you). Nothing "
+        self.status.setText(f"Saved to {short_home(Path(path))} (readable only by you). Nothing "
                           "was sent anywhere.")
 
 
