@@ -60,7 +60,7 @@ flowchart TB
 ```
 
 - **Entry**: `app.main()` opens a window with no arguments, `--classic` or `--qt` (`app.choose()`: the argument, then `GITFURL_UI`, then the saved Window setting, then the booklet window; `app.open_booklet()` falls back to the classic window when Qt cannot load or start; the classic window is deprecated: `app.open_classic` prints `app.deprecated_line()`, the words of `viewprefs.CLASSIC_DEPRECATED`, on stderr, `gui.py` shows `viewprefs.classic_notice()` on the Library page, and it is removed only after the booklet window has been used on a real desktop), hands `cli …` to `cli.main()` and `tui …` to `tui.main()`, prints a short usage for `-h` or `--help`, and refuses anything else with status 2.
-- **Interfaces**: the window and the command line call the same core. Logic in `gui.py` that can be tested without a display is kept in plain functions (`describe_plan`, `plan_checklist`, `window_route_text`, …). The language texts, the artwork and the Setup choices card (`pages` above) only arrange and draw; none of them approves or starts a run. `approval.ask()` is the window's approval dialog: a short summary above the full plan, with Cancel as the default. `summary.py` turns a recorded result into three plain lines (what happened, where the files are, what to do next) for the window's end panel and the command line's end text. Neither starts anything. `tui.py` runs `cli.main()` with `install --dry-run` and shows its output.
+- **Interfaces**: the window and the command line call the same core. Logic in `gui.py` that can be tested without a display is kept in plain functions (`describe_plan`, `plan_checklist`, `window_route_text`, …). The language texts, the artwork and the Setup choices card (`pages` above) only arrange and draw; none of them approves or starts a run. `approval.ask()` is the window's approval dialog: a short summary above the full plan, with Cancel as the default. `summary.py` turns a recorded result into three plain lines (what happened, where the files are, what to do next) for the window's end panel and the command line's end text. `hints.py` adds, after a failed or stopped Setup run, up to three plain hints (what probably went wrong and one next step each) matched in logs gitfurl already kept; see [failure-hints.md](failure-hints.md). Neither starts anything. `tui.py` runs `cli.main()` with `install --dry-run` and shows its output.
 - **Read-only layer**: reads file headers, archive indexes, the setup's header and `/proc`, and builds plans. It starts no process except the read-only probes in `doctor.py`, `memlimit.availability()` and, for the database date, `scan.database_info()`.
 - **Run layer**: anything that starts Wine, `wineboot`, `clamscan`, `bwrap` or `systemd-run`, writes into a prefix, writes the setup's entries, makes a staging folder, or deletes a prefix; also the read-only `xwininfo` and `xprop` probes in `windows.py`, used only for the stall and crash notes, and `xdotool` in `setupprompt.py`, which presses a key in Setup's message box only with the answer you chose. It is reached only after the approval that shows the plan.
 - **Native module**: `gitfurl._codecs` is optional. `farc_codecs.py` imports it at the top inside `try`/`except ImportError`; without it the cm, tor, grzip, bz3, precomp and mpz stages are refused when the plan is made (the plan then says which methods need it), and rolz uses the pure-Python `farc_rolz.py`.
@@ -74,7 +74,7 @@ flowchart LR
   main["__main__"] --> app
   app --> cli & gui & tui
   tui --> cli & detect & prefixes
-  cli --> activity & cleanup & desktop & detect & doctor & extract & inno & memlimit & namelinks & portable & prefix_delete & prefixes & preflight & report & route & runner & safety & scan & setup_choices & setup_entries & summary & timeline & unattended
+  cli --> activity & cleanup & desktop & detect & doctor & extract & hints & inno & memlimit & namelinks & portable & prefix_delete & prefixes & preflight & report & route & runner & safety & scan & setup_choices & setup_entries & summary & timeline & unattended
   gui --> activity & approval & assembly_art & build_progress & choices_panel & cleanup & detect & doctor & extract & fonts_local & i18n & installprefs & memlimit & namelinks & portable & prefix_delete & prefixes & preflight & report & route & runner & safety & scan & setup_choices & setup_entries & summary & theme & timeline & unattended & viewprefs & widgets
   approval --> theme
   summary --> timeline
@@ -88,7 +88,8 @@ flowchart LR
   timeline --> setup_choices
   prefix_delete --> desktop & prefixes & procgroup & runner & timeline
   route --> changes & detect & extract & farc & inno & memlimit & namelinks & prefixes & runner & scan & setup_entries & timeline
-  report --> desktop & doctor & farc & farc_codecs & inno & namelinks & prefixes & route & runner
+  report --> desktop & doctor & farc & farc_codecs & hints & inno & namelinks & prefixes & route & runner
+  hints --> detect & unattended
   setup_entries --> desktop & detect & inno & procgroup & route
   runner --> changes & memlimit & portable & prefixes & preflight & procgroup & progress & scan & timeline & unattended & windows
   namelinks --> detect & extract & inno

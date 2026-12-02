@@ -88,6 +88,8 @@ The **Route** column says where an option has an effect: **both**, **native** (g
 
 When an option does not apply to the route taken, the plan says so: `--apply-setup-entries` and `--keep-bad-file-crc` on the Setup route; `--wine-addons`, `--stall-after`, `--setup-sound` and, with `--route native`, the Setup-only options on the native route. Two say nothing: `--find-exe` on the native route (which lists program candidates by itself), and `--accept-bad-index-crc` on the Setup route.
 
+After a Setup run that exited with a non-zero status or was stopped, `install` prints "What probably went wrong": at most three hints read from the run's logs, each with its next step and the log line it matched (paths relative to the prefix). They are advice only and change neither the run nor its exit status. `--json` has no hints, because it works only with `--dry-run`. See [When Setup fails](user-guide.md#when-setup-fails).
+
 ### `gitfurl cli extract INSTALLER`
 
 Files only: the FreeArc archives beside the installer go into `C:\Games\PREFIX` of an existing prefix. Setup is not run. Methods: storing, lzma, exe, x86, delta, rep, 4x4, srep, cm, rolz, tor, grzip, bz3 and precomp, alone or chained (cm, tor, grzip, bz3 and precomp need the native module). See [Native extraction (FreeArc)](user-guide.md#native-extraction-freearc).

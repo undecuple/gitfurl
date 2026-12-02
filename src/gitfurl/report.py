@@ -3,7 +3,8 @@
 It keeps what helps to debug gitfurl: its version, the route and the reason for it, gitfurl's
 names for the FreeArc stages, the Inno Setup data format version, the steps with times
 relative to the run's start, exit status, gitfurl's own warnings and errors, the options used,
-counts, the CRC outcome counts and the environment (Wine version, runtime, Python, the OS
+counts, the CRC outcome counts, the likely causes of a failed Setup run (gitfurl.hints, in
+fixed words) and the environment (Wine version, runtime, Python, the OS
 family, the distribution ID and version, the architecture and the native module). It removes
 what identifies the software or the user, with an allowlist mindset: when unsure, remove.
 
@@ -1511,6 +1512,14 @@ def build_report(source, *, run: str | None = None, all_runs: bool = False,
         s.origin = _origin(r, files.get("timeline"))
         lines += ["", f"== run {k} of {len(texts)} ==", *_facts_lines(facts, files, r.hives)]
         sections = []
+        if facts.status != "0" and ("log" in files or "setup" in files):
+            from gitfurl import hints
+
+            found = hints.find(files.get("log"), files.get("setup"))
+            if found:
+                sections.append((f"-- {hints.REPORT_TITLE.lower()} (signs gitfurl knows, read "
+                                 "from the run's logs; hints only) --",
+                                 [s.scrub(x) for x in hints.lines(found)]))
         if "timeline" in files:
             sections.append(("-- timeline (times from the run's start) --",
                              _timeline_lines(s, files["timeline"])))

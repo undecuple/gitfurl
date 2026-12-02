@@ -1414,6 +1414,7 @@ def _real_install(args, det, choice, links=None, picked=None, folders=(None, Non
         if describe_result(result):
             print(describe_result(result))
         print(CANCEL_REMAINS)
+        _print_hints(result, plan.prefix)
         for note in control.notes:
             print(f"note: {note}")
         if args.cleanup != "none":
@@ -1431,6 +1432,7 @@ def _real_install(args, det, choice, links=None, picked=None, folders=(None, Non
     print(f"installer exited with status {status}")
     if describe_result(result):
         print(describe_result(result))
+    _print_hints(result, plan.prefix)
     if args.cleanup != "none":
         if status == 0:
             deleted, problems = perform_cleanup(clean, status)
@@ -1463,6 +1465,18 @@ def _real_install(args, det, choice, links=None, picked=None, folders=(None, Non
         print("A non-zero status does not by itself say why it failed; read the log.")
     sys.stdout.flush()
     return 0 if status == 0 else 1
+
+
+def _print_hints(result, prefix) -> None:
+    """After a failed or stopped Setup run: what probably went wrong (gitfurl.hints), read
+    from the run's logs. Advice only; nothing changes."""
+    from gitfurl import hints
+
+    found = hints.for_result(result, prefix)
+    if found:
+        print(f"{hints.TITLE} (read from this run's logs; hints only):")
+        for line in hints.lines(found, details=True):
+            print(f"  {line}")
 
 
 def _prompt_line(args) -> str:
