@@ -6,6 +6,7 @@ import os
 import platform
 import shutil
 import subprocess
+import sys
 from collections.abc import Collection
 from dataclasses import dataclass
 
@@ -53,8 +54,13 @@ def probe_pyside6() -> ToolReport:
 
     problem = qt.load_problem()
     if problem is not None:
-        return ToolReport("PySide6", None, None,
-                          f"{problem}; try {PYSIDE6_HINT}")
+        if library := qt.missing_library(problem):
+            hint = f"install {qt.library_hint(library)}"
+        elif problem == qt.PYSIDE6_NOT_INSTALLED and getattr(sys, "frozen", False):
+            hint = "PySide6 is part of this program; please report this problem"
+        else:
+            hint = f"try {PYSIDE6_HINT}"
+        return ToolReport("PySide6", None, None, f"{problem}; {hint}")
     import PySide6
 
     return ToolReport("PySide6", None, f"{PySide6.__version__} (importable)", None)

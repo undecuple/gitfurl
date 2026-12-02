@@ -159,6 +159,8 @@ def open_booklet(named: bool) -> int:
 
     problem = qt.load_problem()
     if problem is not None:
+        if library := qt.missing_library(problem):
+            problem = f"{problem}; install {qt.library_hint(library)}"
         return give_up(f"load ({problem})")
     problem = qt.start_problem(os.environ)
     if problem is not None:
