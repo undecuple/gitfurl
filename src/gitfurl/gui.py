@@ -1926,7 +1926,8 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             return
         prefs = (installprefs.InstallPrefs() if reset else
                  installprefs.InstallPrefs(scan_var.get(), detail_var.get(),
-                                           changes_var.get(), find_var.get()))
+                                           changes_var.get(), find_var.get(),
+                                           installprefs.load().mute_setup))
         problem = installprefs.save(prefs)
         if problem:
             messagebox.showerror("Installation defaults", problem)
@@ -2146,7 +2147,8 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                                       portable_var.get(), scan_var.get(), memory_var.get(),
                                       unattended_var.get(), wine_addons=addons_var.get(),
                                       link_names=link_var.get(),
-                                      choices=choices_panel.picked(), dest=dest_var.get())
+                                      choices=choices_panel.picked(), dest=dest_var.get(),
+                                      mute_setup=defaults.mute_setup)
             preview = text or (err or "")
             rows = plan_checklist(installer_problem(installer_var.get()), prefix_error, exists,
                                   create_var.get(), runtime, bool(tool), err,
@@ -2399,7 +2401,8 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                                   proton_dir(), portable_var.get(), scan_var.get(),
                                   memory_var.get(), unattended_var.get(), now,
                                   wine_addons=addons_var.get(), link_names=link_var.get(),
-                                  choices=picked, dest=dest_var.get())
+                                  choices=picked, dest=dest_var.get(),
+                                  mute_setup=defaults.mute_setup)
         err = err or memory_limit_problem(memory_var.get())
         if err:
             messagebox.showerror("Cannot run", err)
@@ -2427,7 +2430,8 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                           runtime=runtime_var.get(), proton_path=proton_dir(),
                           portable=portable_var.get(), scan=scan_plan,
                           memory_limit=memory_var.get(), unattended=unattended_plan,
-                          wizard_folder=wizard, wine_addons=addons_var.get())
+                          wizard_folder=wizard, wine_addons=addons_var.get(),
+                          mute_setup=defaults.mute_setup)
         try:  # the same staging folder as in the approved text (same time stamp)
             staging, _lines, links = window_links(
                 validate_installer(installer_var.get().strip()), selected_prefix(),

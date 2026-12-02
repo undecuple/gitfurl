@@ -770,7 +770,9 @@ class GuiTests(Fixture):
             sys.exit(main(start="details", driver=drive))
         ''')
         env = {**os.environ, "PYTHONPATH": SRC, "HOME": str(self.t / "home"),
-               "XDG_DATA_HOME": str(self.t / "data"), "XDG_STATE_HOME": str(self.t / "state")}
+               "XDG_DATA_HOME": str(self.t / "data"), "XDG_STATE_HOME": str(self.t / "state"),
+               "XDG_CONFIG_HOME": str(self.t / "config")}  # never the user's saved defaults
+        env.pop("GITFURL_PORTABLE", None)
         proc = subprocess.run(["xvfb-run", "-a", sys.executable, "-c", code], env=env,
                               capture_output=True, text=True, check=False, timeout=120)
         lines = [ln for ln in proc.stdout.splitlines() if ln.startswith("RESULT ")]

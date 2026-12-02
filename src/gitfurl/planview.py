@@ -21,7 +21,7 @@ from gitfurl.gamesfolder import plan_lines
 from gitfurl.memlimit import availability as memory_availability
 from gitfurl.memlimit import describe as describe_memory
 from gitfurl.namelinks import plan_staging, propose_for, staged_plan
-from gitfurl.prefixes import MENU_LINE, wineboot_line
+from gitfurl.prefixes import MENU_LINE, SOUND_LINE, wineboot_line
 from gitfurl.prefixrecord import RECORD_LINE
 from gitfurl.runner import build_plan, validate_installer
 
@@ -123,7 +123,7 @@ def describe_plan(installer: str, prefix: str, runtime: str = "wine",
                   scan: bool = False, memory_limit: bool = False, unattended: bool = False,
                   now=None, wine_addons: bool = False,
                   link_names: bool = False, choices=None,
-                  dest: str = "") -> tuple[str, str | None]:
+                  dest: str = "", mute_setup: bool = False) -> tuple[str, str | None]:
     """Return (preview text, error). No side effects: the scan is described, never run; the
     memory limit lines read files only; with link_names the staging folder and its links are
     described, never made. `choices`: the Setup's choices card (a setup_choices.Picked).
@@ -143,7 +143,7 @@ def describe_plan(installer: str, prefix: str, runtime: str = "wine",
                           runtime=runtime, proton_path=proton_path, portable=portable,
                           scan=scan_plan, memory_limit=memory_limit,
                           unattended=unattended_plan, wizard_folder=wizard,
-                          wine_addons=wine_addons)
+                          wine_addons=wine_addons, mute_setup=mute_setup)
         portable_lines = []
         if portable:
             from gitfurl.portable import check_portable_supported, describe_portable, find_bwrap
@@ -169,9 +169,10 @@ def describe_plan(installer: str, prefix: str, runtime: str = "wine",
         f"prefix:      {plan.prefix}\n"
         + "".join(f"             {ln}\n" for ln in plan_lines(plan.prefix))
         + f"working dir: {plan.cwd}\n"
-        + "".join(f"env:         {k}={v}\n" for k, v in plan.env_overrides.items())
+        + "".join(f"env:         {k}={v}\n" for k, v in plan.setup_overrides().items())
         + f"desktop:     {MENU_LINE} (wineboot and Setup)\n"
         + f"records:     {RECORD_LINE}\n"
+        + (f"sound:       {SOUND_LINE}\n" if plan.mute_setup else "")
     )
     boot = boot_line(plan.runtime, wine_addons) if not plan.prefix.is_dir() else None
     if boot:

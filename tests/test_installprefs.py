@@ -24,7 +24,8 @@ def test_only_boolean_allowlisted_values_are_loaded(tmp_path):
                                 "cleanup": "all", "installer": "/private/setup.exe"}))
     assert prefs.load(path) == prefs.InstallPrefs(scan=True)
     assert prefs.save(prefs.load(path), path) is None
-    assert set(json.loads(path.read_text())) == {"scan", "detailed_log", "show_changes", "find_program"}
+    assert set(json.loads(path.read_text())) == {"scan", "detailed_log", "show_changes", "find_program",
+                                               "mute_setup"}
 
 
 def test_invalid_settings_are_ignored(tmp_path):

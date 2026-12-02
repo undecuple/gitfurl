@@ -752,7 +752,7 @@ def machine_names(env: dict | None = None, os_release_path: str = "/etc/os-relea
 def environment(wine_version: str | None = None, umu: bool | None = None,
                 os_release_path: str = "/etc/os-release") -> list[str]:
     """The environment lines (this machine, when the report is made)."""
-    from gitfurl import farc_codecs
+    from gitfurl import farc_codecs, xtool
 
     rel = os_release(os_release_path)
     distro = " ".join(x for x in (rel.get("ID"), rel.get("VERSION_ID")) if x) or "not known"
@@ -760,7 +760,8 @@ def environment(wine_version: str | None = None, umu: bool | None = None,
     if farc_codecs.cm_available():
         extra = [n for n, there in (("rolz", farc_codecs.rolz_native()),
                                     ("tor", farc_codecs.tor_native()),
-                                    ("grzip", farc_codecs.grzip_native())) if there]
+                                    ("grzip", farc_codecs.grzip_native()),
+                                    ("precomp", xtool.lz4_available())) if there]
         native = "present (cm stage" + "".join(f", {n}" for n in extra) + ")"
     m = re.match(r"wine-[\w.\-]+(?: \([\w .\-]+\))?", wine_version or "")
     lines = [f"gitfurl: {__version__}",
@@ -800,6 +801,7 @@ REASONS = (  # (words in the route's reasons, the category shown)
     ("not recognised as either", "not an Inno Setup installer or a FreeArc archive"),
     ("no FreeArc archives beside", "no FreeArc archives beside the installer"),
     ("does not handle", "a method gitfurl does not handle"),
+    ("does not recognise", "a method gitfurl does not recognise"),
     ("CRC", "an archive whose checksums do not match"),
     ("cannot be unpacked by gitfurl", "archives gitfurl cannot unpack"),
     ("not linked", "archives not linked to the installer"),

@@ -24,6 +24,7 @@ from gitfurl.memlimit import MemoryLimitError
 from gitfurl.namelinks import plan_staging, propose_for, run_staged, staged_plan
 from gitfurl.prefixes import (
     MENU_LINE,
+    SOUND_LINE,
     create_prefix,
     list_prefixes,
     plan_create,
@@ -154,6 +155,9 @@ def build_parser() -> argparse.ArgumentParser:
                       help="also write a JSON-lines event log next to the log")
     inst.add_argument("--wine-debug", metavar="CHANNELS",
                       help="set WINEDEBUG for the run (more output in the log), e.g. err+all")
+    inst.add_argument("--setup-sound", action="store_true",
+                      help="let Setup play its sound; by default Wine's audio drivers are off "
+                           "for the Setup run only (never for the program it installs)")
     inst.add_argument("--show-changes", action="store_true",
                       help="after the run, list what the installer changed (files, registry keys)")
     inst.add_argument("--cleanup", choices=MODES, default="none",
@@ -698,7 +702,8 @@ def _command(args) -> int:
         plan = build_plan(installer, args.prefix or DEFAULT_PREFIX, runtime=args.runtime,
                           proton_path=args.proton_path, portable=args.portable, scan=scan_plan,
                           memory_limit=not args.no_memory_limit, unattended=folders[0],
-                          wizard_folder=folders[1], wine_addons=args.wine_addons)
+                          wizard_folder=folders[1], wine_addons=args.wine_addons,
+                          mute_setup=not args.setup_sound)
         portable_lines = _portable_lines(plan, installer, shutil.which("wine") or "wine",
                                          full=True) if args.portable else []
         staging = _staging(args, installer, links, args.prefix or DEFAULT_PREFIX)
@@ -716,11 +721,12 @@ def _command(args) -> int:
     if boot and not plan.prefix.is_dir():
         out.section("if_created", [boot], indent="if created:  ")
     out.field("working_dir", plan.cwd, f"working dir: {plan.cwd}")
-    out.field("env", dict(plan.env_overrides))
-    for k, v in plan.env_overrides.items():
+    out.field("env", dict(plan.setup_overrides()))
+    for k, v in plan.setup_overrides().items():
         out.text(f"env:         {k}={v}")
     out.section("desktop", [f"{MENU_LINE} (wineboot and Setup)"], indent="desktop:     ")
     out.section("records", [RECORD_LINE], indent="records:     ")
+    out.section("sound", [SOUND_LINE] if plan.mute_setup else [], indent="sound:       ")
     out.section("prerequisites", plan.prerequisites, indent="  - ",
                 heading="needed for a real run:")
     out.section("portable", portable_lines)
@@ -1250,7 +1256,8 @@ def _real_install(args, det, choice, links=None, picked=None, folders=(None, Non
         plan = build_plan(installer, args.prefix, runtime=args.runtime,
                           proton_path=args.proton_path, portable=args.portable, scan=scan_plan,
                           memory_limit=not args.no_memory_limit, unattended=folders[0],
-                          wizard_folder=folders[1], wine_addons=args.wine_addons)
+                          wizard_folder=folders[1], wine_addons=args.wine_addons,
+                          mute_setup=not args.setup_sound)
         if args.portable and args.runtime != "wine":
             raise ValueError("portable install is only supported with the wine runtime")
         staging = _staging(args, installer, links, args.prefix)
@@ -1314,6 +1321,8 @@ def _real_install(args, det, choice, links=None, picked=None, folders=(None, Non
     if boot:
         print(boot)
     print(f"{MENU_LINE}.")
+    if plan.mute_setup:
+        print(f"{SOUND_LINE}.")
     if args.portable:
         for line in portable_lines:
             print(line)
@@ -1570,6 +1579,8 @@ def _native_install(args, installer, det, choice, links=None, picked=None) -> in
     if args.stall_after is not None:
         out.note("--stall-after does not apply to the native route: Setup is not run, and the "
                  "unpack prints its own progress (Ctrl-C stops it)")
+    if getattr(args, "setup_sound", False):
+        out.note("--setup-sound does not apply to the native route: Setup is not run")
     if links is not None and not links.ok:
         out.section("link_names", links.lines())
     elif links is not None:

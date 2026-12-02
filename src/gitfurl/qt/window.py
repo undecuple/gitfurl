@@ -145,6 +145,9 @@ NEEDED_COLOURS = {"installer": theme.WORKSHOP_BLUE, "archives": theme.WORKSHOP_L
 CLEANUP_WORDS = {"none": "Keep the installer", "installer": "Delete the installer",
                  "folder": "Delete the installer's whole folder"}
 CHANGES_SHORT = "What the installer changed"
+MUTE_TITLE = "Mute Setup's sound"
+MUTE_NOTE = ("Wine's audio drivers are off while Setup runs, so its music is not heard. The "
+             "installed program keeps its sound.")
 ADVANCED_MAX = 900  # Advanced's box grows to its rows up to this height, then scrolls
 FIND_SHORT = "The installed program (a guess)"
 DISC_LEAD = ("gitfurl detaches it when you choose another installer, press Detach or close the "
@@ -278,12 +281,16 @@ class BookletWindow(QMainWindow):
         prefs = installprefs.load()
         self.opts = model.Options(detailed_log=prefs.detailed_log, scan=prefs.scan,
                                   show_changes=prefs.show_changes,
-                                  find_program=prefs.find_program)
+                                  find_program=prefs.find_program,
+                                  mute_setup=prefs.mute_setup)
         self.disc = core.DiscSlot()  # the disc image this window attached, if any
         self.choices = core.ChoicesState()  # step 2b: Setup's questions and the answers
         self.choices_drawn = -1  # the ChoicesState version the card shows
         self.choice_controls: dict = {}  # row key: QCheckBox or {value: QRadioButton}
         self.setup_for: str | None = None  # the installer "Choose tasks here" switched
+        # "Unpack natively instead": (installer, the switches it turned off, as they were)
+        self.native_for: tuple[str, dict] | None = None
+        self.runtime_radios: dict[str, QRadioButton] = {}
         self.switches: dict[str, QCheckBox] = {}
         self.advanced_notes: dict = {}  # a switch's note label, by its key
         self.entered: dict = {}  # page key: called when the page is shown
@@ -512,6 +519,15 @@ class BookletWindow(QMainWindow):
         self.crc_box.toggled.connect(lambda on: self._set(accept_bad_index_crc=on))
         cl.addWidget(self.crc_lead)
         cl.addWidget(self.crc_box)
+        # Setup-only switches chose Setup: whether gitfurl could unpack the archives itself
+        # (model.native_words), with a one-click switch that turns them off for this installer
+        self.native_lead = label("", "muted")
+        self.native_lead.hide()
+        cl.addWidget(self.native_lead)
+        self.native_btn = QPushButton(model.NATIVE_SWITCH)
+        self.native_btn.clicked.connect(self.unpack_natively)
+        self.native_btn.hide()
+        cl.addWidget(self.native_btn, 0, Qt.AlignLeft)
         # 2a Scan first: the ClamAV scan as the check step's callout
         self.scan_box, scl, shead = inset("2a")
         self.scan_check = QCheckBox(core.SCAN_TITLE)
@@ -814,7 +830,7 @@ class BookletWindow(QMainWindow):
         """After Settings' Save: the text size now, the detailed-log switch for new runs."""
         self._apply_text_size(view)
         if not self.busy():
-            for key in ("detailed_log", "scan", "show_changes", "find_program"):
+            for key in ("detailed_log", "scan", "show_changes", "find_program", "mute_setup"):
                 self.switches[key].setChecked(getattr(install, key))
 
     def _apply_text_size(self, view) -> None:
@@ -940,6 +956,7 @@ class BookletWindow(QMainWindow):
             radio = QRadioButton(text)
             radio.setChecked(self.opts.runtime == key)
             radio.toggled.connect(lambda on, k=key: on and self._runtime(k))
+            self.runtime_radios[key] = radio
             group.addButton(radio)
             rt.addWidget(radio)
         rt.addStretch(1)
@@ -958,6 +975,7 @@ class BookletWindow(QMainWindow):
         lay.addWidget(self.proton_row)
         self._switch(lay, core.PORTABLE_TITLE, core.PORTABLE_NOTE, "portable")
         self.portable_note = self.advanced_notes["portable"]
+        self._switch(lay, MUTE_TITLE, MUTE_NOTE, "mute_setup")
         self._switch(lay, "Let Wine offer Mono and Gecko", "Wine may then download them.",
                      "wine_addons")
         self._switch(lay, "Link archives under the names Setup expects",
@@ -1041,6 +1059,10 @@ class BookletWindow(QMainWindow):
             self.opts.setup_instead = self.opts.unattended = False
             synced(self.switches["setup_instead"], False)
             synced(self.switches["unattended"], False)
+        if self.native_for is not None and path.strip() != self.native_for[0]:
+            # "Unpack natively instead" applied to that installer only: the switches as before
+            self._restore_switches(self.native_for[1])
+            self.native_for = None
         self.installer = path
         self.title_override = None
         self.opts.accept_bad_index_crc = self.opts.keep_bad_file_crc = False
@@ -1050,6 +1072,30 @@ class BookletWindow(QMainWindow):
         self.runview.hide()
         self._fit()
         self.refresh()
+
+    def unpack_natively(self):
+        """'Unpack natively instead': turn off the switches that only a Setup run uses, for
+        this installer only (they come back for the next one; the saved defaults are not
+        touched). The plan is made again; nothing runs until it is approved."""
+        if self.busy() or self.page.installer is None:
+            return
+        before = {"show_changes": self.opts.show_changes, "portable": self.opts.portable,
+                  "runtime": self.opts.runtime}
+        if self.native_for is None or self.native_for[0] != self.installer.strip():
+            self.native_for = (self.installer.strip(), before)
+        self._restore_switches({"show_changes": False, "portable": False, "runtime": "wine"})
+        self.refresh()
+
+    def _restore_switches(self, values: dict) -> None:
+        self.opts.show_changes = values["show_changes"]
+        self.opts.portable = values["portable"]
+        self.opts.runtime = values["runtime"]
+        radio = self.runtime_radios.get(values["runtime"])
+        if radio is not None:
+            radio.blockSignals(True)
+            radio.setChecked(True)
+            radio.blockSignals(False)
+        self.proton_row.setVisible(values["runtime"] == "proton")
 
     def detach_disc(self, window: bool = True) -> bool:
         """Detach the disc gitfurl attached; True when none is attached any more. A failure
@@ -1133,6 +1179,10 @@ class BookletWindow(QMainWindow):
         self._fill_checks(page)
         self.crc_lead.setVisible(page.crc_offer or self.opts.accept_bad_index_crc)
         self.crc_box.setVisible(page.crc_offer or self.opts.accept_bad_index_crc)
+        self.native_lead.setText(page.native_offer or page.native_why)
+        self.native_lead.setVisible(bool(page.native_offer or page.native_why))
+        self.native_btn.setVisible(bool(page.native_offer))
+        self.native_btn.setEnabled(not self.busy())
         self.dest_wine.setVisible(page.route == "wine")
         browse_ok, browse_why = (core.destination_browse_state(prefixes_root() / page.prefix)
                                  if page.prefix else (False, core.DEST_NO_BROWSE))

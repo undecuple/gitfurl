@@ -11,6 +11,7 @@ from unittest import mock
 
 from gitfurl import cli
 from gitfurl.prefixes import (
+    AUDIO_DRIVERS_OFF,
     MENU_BUILDER_OFF,
     MENU_LINE,
     merge_dll_overrides,
@@ -124,9 +125,10 @@ class RouteEnvTests(unittest.TestCase):
 
     def test_install_wine_and_proton_set_it_for_wineboot_and_setup(self):
         done = subprocess.CompletedProcess([], 0)
-        cases = (([], "/x/wine", [f"{OFF};mscoree,mshtml=", OFF]),
+        # Setup also gets Wine's audio drivers off (muted by default); wineboot never does
+        cases = (([], "/x/wine", [f"{OFF};mscoree,mshtml=", f"{OFF};{AUDIO_DRIVERS_OFF}"]),
                  (["--runtime", "proton", "--proton-path", str(self.proton)], "/x/umu-run",
-                  [OFF, OFF]))
+                  [OFF, f"{OFF};{AUDIO_DRIVERS_OFF}"]))
         for n, (extra, tool, want) in enumerate(cases):
             with self.subTest(tool=tool), \
                     mock.patch.dict("os.environ", {"WINEDLLOVERRIDES": "from-shell"}), \

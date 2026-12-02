@@ -1265,7 +1265,7 @@ class ChainedExtraction(unittest.TestCase):
         self.put(make_archive([("rep:1mb+zzzmethod:3+lzma", [F("a", b"1")])]))
         with self.assertRaises(extract.ExtractRefused) as cm:
             extract.plan_extract(self.setup, "p1")
-        self.assertIn(farc.KIND_OTHER, str(cm.exception))
+        self.assertIn(farc.KIND_UNKNOWN, str(cm.exception))  # a name gitfurl does not know
         self.assertNotIn("zzz", str(cm.exception))
 
 

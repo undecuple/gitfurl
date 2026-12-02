@@ -70,6 +70,7 @@ The **Route** column says where an option has an effect: **both**, **native** (g
 | `--tasks X,!Y` | Inno Setup: tasks to check (`X`) or uncheck (`!Y`); the others keep the script's default. | asked | as `--language` |
 | `--wine-debug CHANNELS` | Set `WINEDEBUG` for the run, for example `err+all`. Makes the automatic route Setup. | not set | Setup |
 | `--show-changes` | After the run, list what Setup changed (files, registry keys). Makes the automatic route Setup. | off | Setup |
+| `--setup-sound` | Let Setup play its sound. By default Wine's audio drivers are off for the Setup run only (`winealsa.drv,winepulse.drv,wineoss.drv,winecoreaudio.drv=d` merged into `WINEDLLOVERRIDES`); never for wineboot or the installed program. Does not change the route. | muted | Setup |
 | `--find-exe` | After the run, guess which new program was installed. | off | Setup |
 | `--setup-answer BUTTON` | With `--unattended`: the answer to a message box Setup shows itself (OK, Cancel, Yes, No, Retry, Ignore, Abort). Repeatable; used in order, each written in the timeline. Without it gitfurl asks on a terminal, otherwise only reports the box. Sending needs `xdotool`. | none | Setup with `--unattended` |
 | `--stall-after SECONDS` | Print an advisory note each time nothing moves for this long. Never stops anything. | off | Setup |
@@ -85,7 +86,7 @@ The **Route** column says where an option has an effect: **both**, **native** (g
 | `--delete-image` | Only for a disc image (`.iso`) gitfurl attaches: after a successful install (exit status 0 without a Stop; native: every CRC-32 matching), detach the disc, check that the image is the file that was read, ask a last question and delete only that file. `--yes` alone never deletes it; with `--yes` and `--delete-image` the question is answered yes. A refused or failed delete is a message ("Kept NAME.iso: reason") and does not change the exit status. See [Deleting the disc image](user-guide.md#deleting-the-disc-image). | off | both |
 | `--yes` | Approve without typing `yes`. | off | both |
 
-When an option does not apply to the route taken, the plan says so: `--apply-setup-entries` and `--keep-bad-file-crc` on the Setup route; `--wine-addons`, `--stall-after` and, with `--route native`, the Setup-only options on the native route. Two say nothing: `--find-exe` on the native route (which lists program candidates by itself), and `--accept-bad-index-crc` on the Setup route.
+When an option does not apply to the route taken, the plan says so: `--apply-setup-entries` and `--keep-bad-file-crc` on the Setup route; `--wine-addons`, `--stall-after`, `--setup-sound` and, with `--route native`, the Setup-only options on the native route. Two say nothing: `--find-exe` on the native route (which lists program candidates by itself), and `--accept-bad-index-crc` on the Setup route.
 
 ### `gitfurl cli extract INSTALLER`
 
@@ -260,7 +261,7 @@ Prints a completion script for that shell to stdout. It writes no file; see [She
 | `argv` | Wine/Proton route: that command as a list of arguments; else `null` |
 | `working_dir` | Wine/Proton route: Setup's working folder; else `null` |
 | `env` | Wine/Proton route: the environment variables set for Setup (`WINEPREFIX`, ...), as an object; else `null` |
-| `sections` | the plan's text, by part: an object of lists of lines, as the text prints them without their indent and in the same order. The parts that can appear: `setup_choices`, `games_folder`, `if_created`, `desktop`, `prerequisites`, `portable`, `link_names`, `setup_folder`, `setup_prompts`, `scan`, `memory_limit`, `plan` (the native and extract plans), `detection` (it holds the `route:` line with the reasons), `preflight`. A part with nothing to say is left out |
+| `sections` | the plan's text, by part: an object of lists of lines, as the text prints them without their indent and in the same order. The parts that can appear: `setup_choices`, `games_folder`, `if_created`, `desktop`, `sound`, `prerequisites`, `portable`, `link_names`, `setup_folder`, `setup_prompts`, `scan`, `memory_limit`, `plan` (the native and extract plans), `detection` (it holds the `route:` line with the reasons), `preflight`. A part with nothing to say is left out |
 | `stops` | why a real run would stop now (the text's "a real run would stop now: ..." lines, without that start); empty when nothing stops it |
 | `notes` | the other lines: "DRY RUN: ...", options that do not apply to the route, the reminders at the end |
 

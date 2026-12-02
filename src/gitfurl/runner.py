@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from gitfurl.prefixes import child_env as build_child_env
-from gitfurl.prefixes import MENU_LINE, prefix_path, without_wine_menus
+from gitfurl.prefixes import MENU_LINE, prefix_path, setup_env, without_wine_menus
 from gitfurl.preflight import memory_available
 from gitfurl.procgroup import SigintGuard as _SigintGuard
 from gitfurl.procgroup import wineserver_for
@@ -53,6 +53,15 @@ class InstallPlan:
     # The original installer when Setup is started from a staging folder of links
     # (gitfurl.namelinks); progress reads the payload beside it. None otherwise.
     source: Path | None = None
+    # Wine's audio drivers off for the Setup run only (prefixes.AUDIO_DRIVERS_OFF), so music
+    # its script plays is not heard. Off in this library default; the command line and the
+    # windows turn it on unless the user allows Setup's sound. Never for wineboot.
+    mute_setup: bool = False
+
+    def setup_overrides(self) -> dict[str, str]:
+        """The environment overrides the Setup run gets (prefixes.setup_env): the plan's
+        own, the menu builder off, and Wine's audio drivers off when mute_setup."""
+        return setup_env(self.env_overrides, self.mute_setup)
 
     @property
     def installer(self) -> Path:
@@ -100,7 +109,8 @@ def build_plan(installer: Path, prefix_name: str, env: dict[str, str] | None = N
                runtime: str = "wine", proton_path: str | None = None,
                portable: bool = False, scan=None,
                memory_limit: bool = False, unattended=None,
-               wine_addons: bool = False, wizard_folder=None) -> InstallPlan:
+               wine_addons: bool = False, wizard_folder=None,
+               mute_setup: bool = False) -> InstallPlan:
     prefix = prefix_path(prefix_name, env)
     # Wine's menu builder is off for every run (Wine and Proton, portable or not).
     extra = without_wine_menus(runtime_env(runtime, proton_path))
@@ -135,6 +145,7 @@ def build_plan(installer: Path, prefix_name: str, env: dict[str, str] | None = N
         unattended=unattended,
         wizard_folder=wizard_folder if unattended is None else None,
         wine_addons=wine_addons,
+        mute_setup=mute_setup,
     )
 
 
@@ -546,8 +557,9 @@ def execute(plan: InstallPlan, wine: str, env: dict[str, str] | None = None, run
     argv = [wine, *plan.argv[1:]]
     base_env = os.environ if env is None else env
     # The plan already has the menu-builder override; merged again (idempotent) so a plan
-    # built some other way still starts no Wine process with the menu builder on.
-    overrides = without_wine_menus(plan.env_overrides)
+    # built some other way still starts no Wine process with the menu builder on. Setup's
+    # sound: Wine's audio drivers off for this run only (plan.mute_setup).
+    overrides = plan.setup_overrides()
     if options.wine_debug:
         overrides["WINEDEBUG"] = validate_wine_debug(options.wine_debug)
     if plan.portable:  # no silent fallback: refuse before anything is created or run

@@ -15,6 +15,8 @@ class InstallPrefs:
     detailed_log: bool = False
     show_changes: bool = False
     find_program: bool = False
+    # Wine's audio drivers off for each Setup run (never for the installed program)
+    mute_setup: bool = True
 
 
 def path_for(env=None) -> Path:

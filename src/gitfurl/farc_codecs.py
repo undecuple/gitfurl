@@ -95,6 +95,9 @@ PRECOMP_PIECE_CAP = 64 << 20  # bytes of one piece, payload or output
 PRECOMP_WINDOW = 256 << 20  # payload copies and rebuilt output in flight
 PRECOMP_DUP_CAP = 256 << 20  # restored pieces kept for later copies
 PRECOMP_THREAD_MEMORY = 1 << 20  # LZ4 state and stack per thread (LZ4HC's is about 256 KiB)
+# One plain line for a plan when an archive needs the module and it is not there.
+NATIVE_MODULE_LINE = ("The native module is not installed; the cm, tor, grzip and precomp "
+                      "methods need it (rolz is decoded without it, more slowly).")
 PRECOMP_MISSING = ("the precomp stage needs gitfurl's native decoder module (a build with its "
                    "LZ4 library), which is not installed")
 # grzip: one block (at most 8 MiB - 512 decoded) with its payload, its transform's work space

@@ -239,6 +239,20 @@ EXTRACTS_ONLY = ("This extracts files only. The installer is not run: no registr
                  "not work.")
 
 
+def unsupported_text(arc) -> str:
+    """What an archive's unsupported blocks use, in words gitfurl chose: the methods it knows
+    of by name (farc.OTHER_NAMES, its own spelling), "a method gitfurl does not recognise"
+    for any other name, or "a method gitfurl does not handle" (settings, encryption, a chain
+    gitfurl does not decode). No text from the archive is ever part of it."""
+    named = sorted({b.method.named for b in arc.unsupported if b.method.named})
+    unknown = any(b.method.unknown for b in arc.unsupported)
+    other = any(not b.method.named and not b.method.unknown for b in arc.unsupported)
+    parts = [f"{farc.KIND_OTHER}: {', '.join(named)}" if named else "",
+             farc.KIND_UNKNOWN if unknown else "",
+             farc.KIND_OTHER if other and not named else ""]
+    return " and ".join(p for p in parts if p)
+
+
 class ExtractRefused(ValueError):
     """Native extraction cannot be used for this installer, or not now. No file was written.
 
@@ -575,14 +589,16 @@ def plan_extract(installer: Path, prefix_name: str,
             arc = farc.read_archive(path, accept_bad_index_crc=accept_bad_index_crc)
         except farc.FarcError as exc:
             raise ExtractRefused(f"{name}: {clean(str(exc), 200)}") from exc
+        missing = next((m for m in (farc_codecs.native_missing(blk.method)
+                                    for blk in arc.blocks if blk.method.supported) if m), None)
         if arc.unsupported:
-            raise ExtractRefused(f"{name} uses {farc.KIND_OTHER} "
-                                 f"({len(arc.unsupported)} of {len(arc.blocks)} data blocks); "
+            raise ExtractRefused(f"{name} uses {unsupported_text(arc)} "
+                                 f"({len(arc.unsupported)} of {len(arc.blocks)} data "
+                                 "blocks); "
                                  "only storing, lzma, exe, x86, delta, rep, 4x4 (with "
                                  "lzma or tor inside), srep, cm, rolz, tor, grzip and "
-                                 "precomp, alone or chained, can be extracted")
-        missing = next((m for m in (farc_codecs.native_missing(blk.method)
-                                    for blk in arc.blocks) if m), None)
+                                 "precomp, alone or chained, can be extracted"
+                                 + (f"; also, {missing}" if missing else ""))
         if missing:
             raise ExtractRefused(f"{name}: {missing}")
         if arc.crc_poly != farc.CRC_STANDARD and not farc.crc_native():
