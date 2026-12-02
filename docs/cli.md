@@ -90,7 +90,7 @@ When an option does not apply to the route taken, the plan says so: `--apply-set
 
 ### `gitfurl cli extract INSTALLER`
 
-Files only: the FreeArc archives beside the installer go into `C:\Games\PREFIX` of an existing prefix. Setup is not run. See [Native extraction (FreeArc)](user-guide.md#native-extraction-freearc).
+Files only: the FreeArc archives beside the installer go into `C:\Games\PREFIX` of an existing prefix. Setup is not run. Methods: storing, lzma, exe, x86, delta, rep, 4x4, srep, cm, rolz, tor, grzip, bz3 and precomp, alone or chained (cm, tor, grzip, bz3 and precomp need the native module). See [Native extraction (FreeArc)](user-guide.md#native-extraction-freearc).
 
 | Option | What it does | Default | Route |
 |---|---|---|---|
@@ -160,7 +160,7 @@ Read-only. `--json` prints the report as one JSON object (see [JSON output](#jso
 - the versions of `wine`, `bwrap`, `umu-run`, `innoextract` and `clamscan` (with the ClamAV database date);
 - `PySide6: <version> (importable) (the booklet window)`, from the same import check the window makes before it starts; when it fails, the reason and the hint `pip install PySide6-Essentials` (gitfurl installs nothing);
 - `tkinter: available (importable) (the classic window)`, or why not;
-- which stages the native module decodes (`native decoders: cm, rolz, tor, grzip, mpz`, or "not installed");
+- which stages the native module decodes (`native decoders: cm, rolz, tor, grzip, mpz, bz3`, or "not installed");
 - whether the memory limit can be used;
 - the games folder in use, with its file system and free space;
 - in portable mode, `portable: <folder> (<file system>)`, with a note when the drive cannot hold prefixes or keep logs private.

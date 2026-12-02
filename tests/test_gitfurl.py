@@ -1045,22 +1045,26 @@ class ReviewFixTests(unittest.TestCase):
 
         with mock.patch.object(farc_codecs, "_codecs", None):
             gone = doctor.native_decoders()
-        self.assertEqual(gone, "not installed (the cm, tor, grzip and mpz stages are refused; "
+        self.assertEqual(gone, "not installed (the cm, tor, grzip, mpz and bz3 stages are refused; "
                                "rolz is decoded in Python)")
-        full = mock.Mock(spec=["rolz_block", "tor_stream", "grzip_block", "mpz_decode"])
+        full = mock.Mock(spec=["rolz_block", "tor_stream", "grzip_block", "mpz_decode",
+                               "Bz3Decoder"])
         with mock.patch.object(farc_codecs, "_codecs", full):
-            self.assertEqual(doctor.native_decoders(), "cm, rolz, tor, grzip, mpz")
+            self.assertEqual(doctor.native_decoders(), "cm, rolz, tor, grzip, mpz, bz3")
         before = mock.Mock(spec=["rolz_block", "tor_stream", "grzip_block"])
         with mock.patch.object(farc_codecs, "_codecs", before):
             self.assertEqual(doctor.native_decoders(), "cm, rolz, tor, grzip")  # before mpz
+        no_bz3 = mock.Mock(spec=["rolz_block", "tor_stream", "grzip_block", "mpz_decode"])
+        with mock.patch.object(farc_codecs, "_codecs", no_bz3):
+            self.assertEqual(doctor.native_decoders(), "cm, rolz, tor, grzip, mpz")  # before bz3
         with mock.patch.object(farc_codecs, "_codecs", mock.Mock(spec=["rolz_block"])):
             self.assertEqual(doctor.native_decoders(), "cm, rolz")  # a module built before tor
         with mock.patch.object(farc_codecs, "_codecs", mock.Mock(spec=["cm_header"])):
             self.assertEqual(doctor.native_decoders(), "cm")  # a module built before rolz
         r = doctor.ToolReport("x", "/x", "v", None)
         base = {"platform": "p", "wine": r, "bwrap": r, "umu": r, "innoextract": r, "tkinter": r}
-        self.assertIn("\nnative decoders: cm, rolz, tor, grzip, mpz\n",
-                      doctor.format_report({**base, "native": "cm, rolz, tor, grzip, mpz"}))
+        self.assertIn("\nnative decoders: cm, rolz, tor, grzip, mpz, bz3\n",
+                      doctor.format_report({**base, "native": "cm, rolz, tor, grzip, mpz, bz3"}))
         self.assertIn("\nnative decoders: not installed (",
                       doctor.format_report({**base, "native": gone}))
 

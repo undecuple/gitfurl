@@ -105,9 +105,10 @@ def native_decoders() -> str:
                                        ("rolz", farc_codecs.rolz_native()),
                                        ("tor", farc_codecs.tor_native()),
                                        ("grzip", farc_codecs.grzip_native()),
-                                       ("mpz", farc_codecs.mpz_native())) if there]
+                                       ("mpz", farc_codecs.mpz_native()),
+                                       ("bz3", farc_codecs.bz3_native())) if there]
     if not stages:
-        return ("not installed (the cm, tor, grzip and mpz stages are refused; rolz is decoded "
+        return ("not installed (the cm, tor, grzip, mpz and bz3 stages are refused; rolz is decoded "
                 "in Python)")
     return ", ".join(stages)
 
