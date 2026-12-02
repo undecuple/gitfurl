@@ -4,6 +4,11 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Fixed
+- If a missing system library prevents the booklet window from loading, `gitfurl cli doctor`
+  and the startup message name the library and suggest what to install. Tested with fake
+  load errors only.
+
 ## [1.7.0] - 2026-12-02
 
 ### Changed
