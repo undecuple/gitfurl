@@ -4,11 +4,12 @@ What has been tried, on which setup, and what is known not to work. The [testing
 
 ## Status
 
-Last updated 2026-11-30 (UTC). Each row names what was run and when. Window checks used virtual displays only.
+Last updated 2026-12-01 (UTC). Each row names what was run and when. Window checks used virtual displays only.
 
 | Setup | How it runs | State | Tested on |
 |---|---|---|---|
 | Python tests | `pytest`, mocks and synthetic fixtures | verified | CI at `da4bf14` on 2026-11-29: Python 3.11 and 3.12, 1,245 passed and 32 skipped on each; with the native module, 1,270 passed and 7 skipped, and 28 Rust tests passed. See [docs/testing.md](testing.md#v160-2026-11-29-utc) |
+| Classic window deprecated | `--classic`, `GITFURL_UI=tk`, a saved "classic" and the fallback print a deprecation line; a note in the window; Settings reads "Classic (deprecated)" | implemented | unit tests with the windows replaced, the Tk window under `xvfb-run -a` and Settings offscreen, run locally on 2026-12-01; not tried on a real desktop. Removal waits until the booklet window has been used on a real desktop |
 | Graphical app | Tk and XWayland | verified on virtual displays | Xvfb tests covered the live log and text sizes (2026-11-28). Menus and shortcuts were checked in nested niri (2026-11-28). A physical desktop was not tested |
 | Language row in Settings > Window, installation defaults | the window | implemented | `tests/test_installprefs.py` passed in CI on 2026-11-29. `tests/test_onboarding.py` was changed for the Language row after 1.6.0 and has run only locally. The guided pages and first-run guide of 1.6.0 were removed. Not checked on a real display, and the translations were not reviewed by native speakers |
 | Bundled fonts and generated artwork (1.6.0) | `fonts_local.py`; `tools/make_manual_assets.py` | verified in CI | `tests/test_fonts_local.py`, `tests/test_manual_assets.py` and CI's `artwork` job (SVG check, two social PNG renders with pinned resvg 0.50.0) passed on 2026-11-29. How the fonts look on a real desktop was not checked |

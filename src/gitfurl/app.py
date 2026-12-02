@@ -12,6 +12,10 @@ loading and start are caught, before the booklet window exists; the classic wind
 are its own, and it never goes back to Qt. A fatal Qt message while Qt starts arrives inside
 Qt's message handler: there gitfurl replaces the process (os.execve) with a fresh
 `gitfurl --classic` and GITFURL_UI=tk, so no Tk runs beside a half-made Qt.
+The classic window is deprecated: every way of opening it (the argument, GITFURL_UI, the saved
+setting, the fallback and the restart) prints one more line on stderr (deprecated_line(), after
+any fallback line and before the window opens), and the window shows a short note of its own
+(viewprefs.classic_notice).
 """
 
 from __future__ import annotations
@@ -21,6 +25,14 @@ import sys
 
 TK, QT = "tk", "qt"
 FALLBACK = "gitfurl: the booklet window could not {why}; opening the classic window."
+
+
+def deprecated_line() -> str:
+    """The line on stderr each time the classic window opens."""
+    from gitfurl import viewprefs
+
+    text = viewprefs.CLASSIC_DEPRECATED
+    return f"gitfurl: {text[0].lower()}{text[1:]}"
 
 
 def saved_window() -> str:
@@ -49,6 +61,8 @@ def one_line(text: str) -> str:
 
 
 def open_classic() -> int:
+    """The classic window, after its deprecation line on stderr."""
+    print(deprecated_line(), file=sys.stderr)
     from gitfurl.gui import main as gui_main
 
     return gui_main()
@@ -219,7 +233,7 @@ def main(argv: list[str] | None = None) -> int:
         return tui_main(argv[1:])
     if argv and argv[0] in ("-h", "--help"):
         print("usage: gitfurl             open the graphical app (the booklet window)\n"
-              "       gitfurl --classic   open the classic window (also GITFURL_UI=tk;\n"
+              "       gitfurl --classic   open the classic window (deprecated; also GITFURL_UI=tk;\n"
               "                           --qt or GITFURL_UI=qt ask for the booklet one)\n"
               "       gitfurl cli ...     use the command line (gitfurl cli --help)\n"
               "       gitfurl tui FILE    preview a plan in the terminal")

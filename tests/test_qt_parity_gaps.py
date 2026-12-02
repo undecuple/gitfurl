@@ -251,6 +251,20 @@ class PreviewTests(GapBase):
         self.assertTrue(self.win.runview.isHidden())
 
 
+class ClassicDeprecatedTests(GapBase):
+    """Settings > Window names the classic window as deprecated; choosing it still saves
+    "classic" (stage (b) of removing it: deprecated, not removed)."""
+
+    def test_the_window_choice_reads_classic_deprecated(self):
+        self.win.show_page("settings")
+        page = self.win.settings
+        self.assertEqual(page.window_radio["classic"].text(), "Classic (deprecated)")
+        self.assertEqual(page.window_radio["booklet"].text(), "Booklet (Qt)")
+        page.window_radio["classic"].setChecked(True)
+        self.assertTrue(page.save())
+        self.assertEqual(viewprefs.load().window, "classic")
+
+
 class ResetDefaultsTests(GapBase):
     def test_reset_saves_the_defaults_and_resets_the_switches(self):
         installprefs.save(installprefs.InstallPrefs(True, True, True, True))

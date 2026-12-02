@@ -43,7 +43,7 @@ The `gui` service mounts your X11 socket. That lets a program in the container s
 ## Limits
 - The image has Wine only. Proton and umu-launcher are not in it.
 - Wayland-only sessions need XWayland for the `gui` service.
-- The image has no PySide6: the `gui` service opens the classic window (`GITFURL_UI=tk` in the Dockerfile), not the booklet window.
+- The image has no PySide6: the `gui` service opens the classic window (`GITFURL_UI=tk` in the Dockerfile), not the booklet window. The classic window is deprecated, so the service prints the deprecation line on each start; what the image does once the classic window is removed is not decided yet.
 - The image is large (Wine, 32-bit libraries).
 
 ## Synthetic smoke test

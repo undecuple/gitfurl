@@ -22,9 +22,21 @@ WINDOWS = ("classic", "booklet")
 # Settings > Window, the same words in both windows
 WINDOW_TITLE = "Window"
 WINDOW_BOOKLET = "Booklet (Qt)"
-WINDOW_CLASSIC = "Classic"
+WINDOW_CLASSIC = "Classic (deprecated)"
 WINDOW_NOTE = ("Which window gitfurl opens at the next start. gitfurl --classic or --qt "
                "chooses for one start.")
+# The classic (Tk) window is deprecated: said on stderr whenever it opens (gitfurl.app) and as
+# a short note in the window itself (classic_notice). Removed only after the booklet window has
+# been used on a real desktop.
+CLASSIC_DEPRECATED = ("The classic window is deprecated and will be removed in a later release; "
+                      "the booklet window is the default.")
+
+
+def classic_notice() -> str:
+    """The classic window's own one-line note: the same words as the line on stderr. No
+    pointer to Settings > Window: it does not help on the fallback (Qt cannot start) or when
+    --classic or GITFURL_UI=tk is given, since those win over the saved setting."""
+    return CLASSIC_DEPRECATED
 
 
 @dataclass(frozen=True)

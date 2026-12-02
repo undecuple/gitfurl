@@ -37,6 +37,10 @@ def _tkinter() -> bool:
     return True
 
 
+DEPRECATED = ("gitfurl: the classic window is deprecated and will be removed in a later release; "
+              "the booklet window is the default.")
+
+
 class SwitchTests(unittest.TestCase):
     """Which window plain gitfurl opens (gitfurl.app), one test per row of the table in
     app.py's docstring. Qt itself is replaced; nothing opens."""
@@ -74,13 +78,11 @@ class SwitchTests(unittest.TestCase):
         gui.assert_not_called()
 
     def assert_classic(self, result, line=None):
+        """The classic window opened, after its deprecation line (and `line` before it)."""
         code, err, gui, qt = result
         self.assertEqual(code, 0)
         gui.assert_called_once()
-        if line is None:
-            self.assertEqual(err, "")
-        else:
-            self.assertEqual(err.splitlines(), [line])
+        self.assertEqual(err.splitlines(), ([] if line is None else [line]) + [DEPRECATED])
 
     def test_no_argument_opens_the_booklet_window(self):
         self.assert_booklet(self.run_app([]))
@@ -113,6 +115,23 @@ class SwitchTests(unittest.TestCase):
         self.view.write_text('{"window": "other"}')  # unknown: the default
         self.assert_booklet(self.run_app([]))
 
+    def test_each_way_to_the_classic_window_says_it_is_deprecated(self):
+        """The argument, GITFURL_UI=tk, the saved setting and both fallbacks: the deprecation
+        line on stderr, last, before the window; the booklet window never prints it."""
+        self.assert_classic(self.run_app(["--classic"]))
+        self.assert_classic(self.run_app([], {"GITFURL_UI": "tk"}))
+        self.save_window("classic")
+        self.assert_classic(self.run_app([]))
+        self.save_window("booklet")
+        self.assert_classic(self.run_app([], load="PySide6 is not installed"),
+                            "gitfurl: the booklet window could not load (PySide6 is not "
+                            "installed); opening the classic window.")
+        self.assert_classic(self.run_app([], start="no display"),
+                            "gitfurl: the booklet window could not start (no display); "
+                            "opening the classic window.")
+        self.assert_booklet(self.run_app([]))
+        self.assertEqual(app.deprecated_line(), DEPRECATED)
+
     def test_no_pyside6(self):
         """Not asked for by name: one line, then the classic window. --qt or GITFURL_UI=qt:
         one line and status 2, no window."""
@@ -126,7 +145,7 @@ class SwitchTests(unittest.TestCase):
         gui.assert_called_once()
         self.assertEqual(err.getvalue().splitlines(), [
             "gitfurl: the booklet window could not load (PySide6 is not installed); opening "
-            "the classic window."])
+            "the classic window.", DEPRECATED])
         for argv, env in ((["--qt"], {}), ([], {"GITFURL_UI": "qt"})):
             code, err, gui, qt = self.run_app(argv, env, load="PySide6 is not installed")
             self.assertEqual(code, 2)
@@ -476,7 +495,9 @@ class SwitchTests(unittest.TestCase):
         self.assertTrue(alive, f"exited with {proc.returncode}: {output}")
         self.assertNotIn(proc.returncode, (134, -signal.SIGABRT))
         self.assertIn(classic, commands, commands)
-        fallback = [line for line in output.splitlines() if line.startswith("gitfurl: ")]
+        fallback = [line for line in output.splitlines()
+                    if line.startswith("gitfurl: the booklet window")]
+        self.assertIn(DEPRECATED, output.splitlines())  # from the restarted process
         self.assertEqual(len(fallback), 1, output)
         self.assertTrue(fallback[0].startswith("gitfurl: the booklet window could not start ("))
         self.assertTrue(fallback[0].endswith("); opening the classic window."))

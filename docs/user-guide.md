@@ -77,6 +77,8 @@ For a manual download, put the program, `THIRD_PARTY.md`, `BUNDLED.txt` and `SHA
 ## Start the app
 Start `gitfurl` with no arguments (from a source checkout: `PYTHONPATH=src python -m gitfurl`). It opens the **booklet window**: one instruction-booklet page per installer, built with Qt. The **classic window** (Tk), the only window up to v1.6.0, is still there: `gitfurl --classic`.
 
+**The classic window is deprecated.** It still opens in every way listed below, but each time it prints one line on stderr, "gitfurl: the classic window is deprecated and will be removed in a later release; the booklet window is the default.", and shows the same words as a short amber line on its Library page (no dialog). It will be removed only after the booklet window has been used on a real desktop (X11 and Wayland through XWayland: a full install, a Stop and a disc image), and that check is recorded in [testing.md](testing.md); until then nothing is taken away. After the removal, a saved "window": "classic" will be ignored, and `--classic` and `GITFURL_UI=tk` will say that the classic window was removed.
+
 **Which window opens.** The first of these that applies:
 
 | You start | Window |
@@ -85,14 +87,15 @@ Start `gitfurl` with no arguments (from a source checkout: `PYTHONPATH=src pytho
 | `gitfurl --qt` | booklet |
 | `gitfurl` with `GITFURL_UI=tk` | classic |
 | `gitfurl` with `GITFURL_UI=qt` | booklet |
-| `gitfurl`, with **Window: Classic** saved in Settings | classic |
+| `gitfurl`, with **Window: Classic (deprecated)** saved in Settings | classic |
 | `gitfurl` | booklet |
 
-Settings > Window > **Window: Booklet (Qt) / Classic** is in both windows and is saved in `view.json`; it takes effect at the next start. `gitfurl cli` and `gitfurl tui` are not windows and do not change.
+Settings > Window > **Window: Booklet (Qt) / Classic (deprecated)** is in both windows and is saved in `view.json`; it takes effect at the next start. `gitfurl cli` and `gitfurl tui` are not windows and do not change.
 
 **When the booklet window cannot start.** If PySide6 is not installed, or Qt cannot start (no display, a platform plugin or a library it needs is missing, or the system's C library is older than glibc 2.34), plain `gitfurl` prints one line to stderr and opens the classic window instead, for example:
 
     gitfurl: the booklet window could not load (PySide6 is not installed); opening the classic window.
+    gitfurl: the classic window is deprecated and will be removed in a later release; the booklet window is the default.
 
 Only Qt's own start is handled this way, before the booklet window exists. If the classic window cannot start either (no tkinter, no display), you get its own message, and gitfurl does not try Qt again. With `--qt` or `GITFURL_UI=qt` you asked for the booklet window by name: gitfurl prints the same reason, opens nothing and exits with status 2.
 
@@ -140,14 +143,14 @@ The booklet window has no Reduce motion (it has no motion to reduce).
 *The result: the stage ticked, the timeline's last lines, and What happened with Open folder, Details and Support report. The same run as above, after the script let it finish.*
 
 ### View settings
-The **Window** card in Settings (in both windows) has the text size, the language (English, Español, Русский; the window is in English for now, so the choice changes only that row's note), Remember window size (gitfurl starts with the size it had when you closed it; where the window opens is up to your desktop), Reduce motion (the classic window's page glide), **Tell me when a run ends** (booklet window only; see above) and **Window: Booklet (Qt) / Classic**, which window plain `gitfurl` opens.
+The **Window** card in Settings (in both windows) has the text size, the language (English, Español, Русский; the window is in English for now, so the choice changes only that row's note), Remember window size (gitfurl starts with the size it had when you closed it; where the window opens is up to your desktop), Reduce motion (the classic window's page glide), **Tell me when a run ends** (booklet window only; see above) and **Window: Booklet (Qt) / Classic (deprecated)**, which window plain `gitfurl` opens.
 
 The view settings are kept in `$XDG_CONFIG_HOME/gitfurl/view.json` (usually `~/.config/gitfurl/view.json`, mode 0600; `config/view.json` in portable mode), with the language, the window choice and the run-end switch (`notify_end`). It is written only when one of these changes, or when you close the window with Remember window size on. A `view.json` from an older version still loads. Its `tutorial_seen` and `guided` keys (the removed first-run guide and guided pages) are ignored and not written back. A file that already says `"window": "classic"` keeps the classic window.
 
 **Installation defaults** (in Settings). Saving them remembers four options for the next start: the ClamAV scan, the detailed log, the changes report and "Find the installed program" (in the booklet window, the **Running Setup** switches and **Save**; in the classic window, **Save defaults**). **Reset defaults** (in both windows; in the booklet window under Running Setup) turns all four off again and saves that at once; the games folder is kept. They are kept in `install-defaults.json` beside `view.json` (mode 0600). Nothing else is remembered: no installer path, prefix, cleanup choice, CRC opt-in, unattended choice or other safety override. Every run still shows the plan and asks for approval. Note that the changes report is a Setup-only option, so saving it on makes the automatic route Wine/Proton.
 
 ### The classic window
-`gitfurl --classic` (or `GITFURL_UI=tk`, or Window: Classic in Settings) opens the classic Tk window, also when the booklet window cannot start. It does the same work with the same plans and approvals. Its sidebar has **Library** and **Settings**; a prefix's page holds everything for one installer.
+`gitfurl --classic` (or `GITFURL_UI=tk`, or Window: Classic (deprecated) in Settings) opens the classic Tk window, also when the booklet window cannot start. It is deprecated (see "Start the app"): it says so on stderr and in one amber line on its Library page, and will be removed in a later release, only after the booklet window has been used on a real desktop. It does the same work with the same plans and approvals. Its sidebar has **Library** and **Settings**; a prefix's page holds everything for one installer.
 
 - **Library.** **+ New prefix** adds a name to the list (the folder is created only when you create it or run an installer). Click a prefix, or move to it with Up/Down and press Enter, to open it. "ready" means the folder exists; "not created yet" means it does not. **Delete...** on a ready prefix (or File > Delete prefix...) deletes it after an approval; see "Deleting a prefix". gitfurl keeps its prefixes in the games folder (see "The games folder") and **never uses `~/.wine`**.
 - **Running an installer.** Open a prefix, type or browse to the installer, and read the **Checklist** (what Run needs, each with a tick or a cross and a sentence) and the **Plan** (the exact command, the prefix, the working folder and the environment variable gitfurl will set). Choose options (below) and press **Run installer**: the approval shows two or three lines on what runs and where, then the full plan in a scrolling box, with **Cancel** as the default (Enter and Esc also cancel). **Run installer**, **Create now** and **Stop** sit in a bar at the bottom that stays in view; when Run is off, the bar says why. After an unpack, Run stays off: gitfurl only unpacks into a new folder, so choose another prefix to unpack the same installer again.
@@ -692,7 +695,8 @@ The full list, with dates, is in [status.md](status.md); the details of each run
 - **Not tested:** a complete install of a third-party installer, or running an installed program. Treat gitfurl as unverified for any particular installer.
 
 ## Troubleshooting
-- **"the booklet window could not load (PySide6 is not installed); opening the classic window"** Install PySide6 (`pip install PySide6-Essentials`) for the booklet window, or start `gitfurl --classic` (or choose Window: Classic in Settings) to keep the classic window without the line. See "Start the app" for the other reasons in that line.
+- **"the booklet window could not load (PySide6 is not installed); opening the classic window"** Install PySide6 (`pip install PySide6-Essentials`) for the booklet window, or start `gitfurl --classic` (or choose Window: Classic (deprecated) in Settings) to keep the classic window without that line; the classic window is deprecated, so its own deprecation line stays. See "Start the app" for the other reasons in that line.
+- **"the classic window is deprecated and will be removed in a later release"** You opened the classic window (`--classic`, `GITFURL_UI=tk`, Window: Classic (deprecated) in Settings, or the fallback when the booklet window cannot start). Plain `gitfurl` opens the booklet window once the setting is Booklet (Qt) and `GITFURL_UI` is not `tk`. The line is only a notice; the classic window works as before.
 - **"The graphical interface could not load tkinter"** The classic window needs your distribution's tkinter package; or use `gitfurl cli`.
 - **"wine not found on PATH"** Install Wine, then check `gitfurl cli doctor`.
 - **A `.exe` does nothing, or Wine prints "no driver could be loaded"** There is no display. Run it inside a graphical session.
