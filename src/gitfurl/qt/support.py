@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from gitfurl import planview as core
+from gitfurl.qt.access import name as a11y_name
 from gitfurl.qt.common import BOX_LINES, label, mono_box, restyle
 from gitfurl.qt.settings_page import short_home
 from gitfurl.qt.style import S
@@ -38,6 +39,7 @@ class SupportDialog(QDialog):
                  ask_path=save_path):
         super().__init__(parent)
         self.setWindowTitle("Support report")
+        a11y_name(self, "Support report")
         self.setModal(True)
         self.ask_path = ask_path
         notice, self.text, self.shareable = core.support_report_view(source, names,
@@ -48,15 +50,15 @@ class SupportDialog(QDialog):
         self.lead = label(notice, "lead")
         restyle(self.lead, tone="warn" if self.shareable else "")
         lay.addWidget(self.lead)
-        self.box = mono_box(self.text, BOX_LINES + 6)
+        self.box = a11y_name(mono_box(self.text, BOX_LINES + 6), "The support report")
         lay.addWidget(self.box)
         self.status = label("", "muted")
         lay.addWidget(self.status)
         row = QHBoxLayout()
         row.addStretch(1)
-        self.copy_btn = QPushButton("Copy")
+        self.copy_btn = a11y_name(QPushButton("Copy"), "Copy the report")
         self.copy_btn.clicked.connect(self.copy)
-        self.save_btn = QPushButton("Save…")
+        self.save_btn = a11y_name(QPushButton("Save…"), "Save the report to a file")
         self.save_btn.clicked.connect(self.save)
         for b in (self.copy_btn, self.save_btn):
             b.setAutoDefault(False)
@@ -109,7 +111,7 @@ class WineBanner(QFrame):
         self.preview.hide()
         col.addWidget(self.preview)
         row.addLayout(col, 1)
-        self.button = QPushButton("Check again")
+        self.button = a11y_name(QPushButton("Check again"), "Look for Wine again")
         self.button.clicked.connect(check_again)
         row.addWidget(self.button)
         self.hide()

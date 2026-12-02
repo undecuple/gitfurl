@@ -98,6 +98,57 @@ class ClippingTests(QtBase):
             QTest.qWait(50)
             self.check(page, "shown")
 
+    def larger_text(self):
+        """Settings' largest text size (viewprefs.TEXT_SIZES["larger"]), back to normal after."""
+        from gitfurl import viewprefs
+        from gitfurl.qt import style
+
+        def back():
+            style.TEXT_SCALE = 1.0
+            qw.apply_stylesheet()
+
+        self.addCleanup(back)
+        style.TEXT_SCALE = max(viewprefs.TEXT_SIZES.values())
+        qw.apply_stylesheet()
+
+    def check_at(self, page: str, what: str, size: tuple[int, int]):
+        with self.subTest(page=page, what=what, size=f"{size[0]}x{size[1]}"):
+            self.win.resize(*size)
+            QTest.qWait(50)
+            self.assertEqual(cut_off(self.win.pages[page]), [])
+            # usable: Build it (or the page's own Save) can be reached and is not cut off
+            button = {"build": self.win.install, "settings": self.win.settings.save_btn}.get(page)
+            if button is not None and button.isVisible():
+                self.assertGreaterEqual(button.width() + 1, button.sizeHint().width())
+
+    def test_largest_text_size(self):
+        """The largest text size: every page at 1440x900, and the Build page also at the
+        900x800 minimum, with Setup's tasks, the timeline preview and Advanced open."""
+        from gitfurl.qt import style
+
+        self.larger_text()
+        self.win.set_installer(str(self.setup))
+        self.win.resize(*SIZES[0])
+        QTest.qWait(50)
+        body = style.sizes()["body"]
+        self.assertGreater(body, 14)  # the larger size is in use
+        self.win.summary.ensurePolished()
+        self.assertEqual(self.win.summary.font().pixelSize(), body)
+        self.check_at("build", "installer chosen", SIZES[0])
+        self.check_at("build", "installer chosen", SIZES[2])
+        self.win.resize(*SIZES[0])
+        QTest.qWait(50)
+        self.win.runview.toggle_preview()
+        self.check_at("build", "timeline preview open", SIZES[0])
+        self.win.runview.toggle_preview()
+        self.win.toggle_advanced()
+        self.check_at("build", "Advanced open", SIZES[0])
+        self.check_at("build", "Advanced open", SIZES[2])
+        for page in ("library", "history", "settings"):
+            self.win.show_page(page)
+            QTest.qWait(50)
+            self.check_at(page, "shown", SIZES[0])
+
     def test_advanced_opens_at_a_readable_height(self):
         """With Advanced open, the page scrolls; the box shows its rows, not a sliver."""
         self.win.set_installer(str(self.setup))

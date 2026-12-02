@@ -31,12 +31,15 @@ from PySide6.QtCore import (
     qInstallMessageHandler,
 )
 from PySide6.QtGui import (
+    QAction,
     QActionGroup,
     QFont,
     QFontDatabase,
     QGuiApplication,
+    QColor,
     QIcon,
     QKeySequence,
+    QPalette,
     QShortcut,
 )
 from PySide6.QtWidgets import (
@@ -54,7 +57,6 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMenu,
     QPlainTextEdit,
-    QProgressBar,
     QPushButton,
     QRadioButton,
     QScrollArea,
@@ -85,7 +87,7 @@ from gitfurl import timeline as tlmod
 from gitfurl.cleanup import MODES, perform_cleanup, plan_cleanup
 from gitfurl.gamesfolder import protected_roots
 from gitfurl.prefixes import list_prefixes, prefixes_root
-from gitfurl.qt import model, style
+from gitfurl.qt import access, model, style
 from gitfurl.qt.blocks import BlockBand, KnobBlock, block_pixmap
 from gitfurl.qt.common import (  # noqa: F401 - mono_box and BOX_LINES for tests
     BOX_LINES,
@@ -157,6 +159,9 @@ NAV = (("build", "Build", theme.WORKSHOP_BLUE, 2),  # the rail's tabs: key, word
        ("library", "Library", theme.WORKSHOP_ORANGE, 2),
        ("history", "History", theme.WORKSHOP_LIME, 2),
        ("settings", "Settings", theme.WORKSHOP_YELLOW, 1))
+KEYS = core.BOOKLET_SHORTCUTS  # the window's keys (Help > Keyboard shortcuts, the tooltips)
+KEYS_TITLE = "Keyboard shortcuts"
+NO_LOG = "No run log yet. A run you start from Build writes one; History lists past runs."
 
 
 def build_text(summary: str) -> str:
@@ -221,13 +226,14 @@ class TextDialog(QDialog):
             self.plan = self.boxes["plan"] = PlanView(sections)
             lay.addWidget(self.plan)
         elif tabs:
-            self.tabs = QTabWidget()
+            self.tabs = access.name(QTabWidget(), title)
+            access.name(self.tabs.tabBar(), f"{title}: parts")
             for name, body in tabs:
-                self.boxes[name] = mono_box(body, BOX_LINES + 6)
+                self.boxes[name] = access.name(mono_box(body, BOX_LINES + 6), name)
                 self.tabs.addTab(self.boxes[name], name)
             lay.addWidget(self.tabs)
         elif text:
-            self.boxes["plan"] = mono_box(text)
+            self.boxes["plan"] = access.name(mono_box(text), f"{title}: the full text")
             lay.addWidget(self.boxes["plan"])
         row = QHBoxLayout()
         row.addStretch(1)
@@ -241,6 +247,7 @@ class TextDialog(QDialog):
         self.cancel.clicked.connect(self.reject)
         row.addWidget(self.cancel)
         lay.addLayout(row)
+        access.name(self, title, lead)
         width = 820 if tabs else 720
         self.setFixedWidth(width)
         self.setFixedHeight(lay.totalHeightForWidth(width) if lay.hasHeightForWidth()
@@ -277,6 +284,7 @@ class BookletWindow(QMainWindow):
 
     def __init__(self, which=None):
         super().__init__()
+        access.install()  # the progress bar's words as its accessible value
         self.which = which or shutil.which  # looked up now, not when the module was read
         self.create_prefix = route.native_prefix_create  # how a native run makes its prefix
         # the saved defaults (Settings): the detailed log, the changes report and the
@@ -328,6 +336,7 @@ class BookletWindow(QMainWindow):
         self.entered["build"] = self.refresh_games
         self.refresh_games()
         self.refresh()
+        self.focus_page(self.current_page)
 
     # --- building ------------------------------------------------------------------------
     def _build(self):
@@ -350,7 +359,7 @@ class BookletWindow(QMainWindow):
         sl = QVBoxLayout(side)
         sl.setContentsMargins(0, 0, 0, S["lg"])
         sl.setSpacing(S["xs"])
-        sl.addWidget(BlockBand())
+        sl.addWidget(access.decorative(BlockBand()))
         mark = label("gitfurl", "wordmark")
         mark.setContentsMargins(S["lg"], S["lg"], S["lg"], S["lg"])
         sl.addWidget(mark)
@@ -365,6 +374,8 @@ class BookletWindow(QMainWindow):
             tab.setIconSize(QSize(24, 24))
             tab.setCursor(Qt.PointingHandCursor)
             tab.clicked.connect(lambda _on=False, k=key: self.show_page(k))
+            tab.setToolTip(access.with_key(text, KEYS[key]))
+            access.name(tab, text, f"Shows the {text} page ({KEYS[key]}).")
             group.addButton(tab)
             sl.addWidget(tab)
             self.nav[key] = tab
@@ -373,28 +384,46 @@ class BookletWindow(QMainWindow):
         self.menu_btn = QToolButton(objectName="menubtn")
         self.menu_btn.setText("Menu \u25be")
         self.menu_btn.setPopupMode(QToolButton.InstantPopup)
+        access.name(self.menu_btn, "Menu", "Choose installer, new prefix, run log, text size, "
+                    "help and quit.")
         self.menu = QMenu(self.menu_btn)
         self.menu_actions = {}
-        for key, text, seq, slot in (("choose", "Choose installer\u2026", "Ctrl+O",
+        self.help_menu = None
+        for key, text, seq, slot in (("choose", "Choose installer\u2026", KEYS["choose"],
                                       self.choose_from_menu),
-                                     ("new", "New prefix\u2026", "Ctrl+N", self.new_prefix),
+                                     ("new", "New prefix\u2026", KEYS["new"], self.new_prefix),
+                                     ("log", "Run log", KEYS["log"], self.show_log),
                                      ("size", "Text size", "", None),
-                                     ("keys", "Keys", "F1", self.show_keys),
+                                     ("keys", KEYS_TITLE, KEYS["help"], self.show_keys),
                                      ("about", "About gitfurl", "", self.show_about),
-                                     ("quit", "Quit", "Ctrl+Q", self.close)):
+                                     ("quit", "Quit", KEYS["quit"], self.close)):
             if slot is None:  # Text size: the classic window's View menu radios
-                self.size_menu = self.menu.addMenu(text)
+                # the menus and actions are made here, not by addMenu(text) or
+                # addAction(text): the wrappers those return could go stale ("already
+                # deleted") while the window still uses them
+                self.size_menu = QMenu(text, self.menu)
+                self.menu.addMenu(self.size_menu)
                 self.size_actions = {}
                 sizes = QActionGroup(self.size_menu)
                 for size, name in SIZES:
-                    act = self.size_menu.addAction(f"{name} text")
+                    act = QAction(f"{name} text", self.size_menu)
+                    self.size_menu.addAction(act)
                     act.setCheckable(True)
                     sizes.addAction(act)
                     act.triggered.connect(lambda _on=False, k=size: self.set_text_size(k))
                     self.size_actions[size] = act
                 self.menu_actions[key] = self.size_menu.menuAction()
                 continue
-            act = self.menu.addAction(text)
+            if key in ("keys", "about"):  # Help: the keyboard shortcuts and About
+                if self.help_menu is None:
+                    self.help_menu = QMenu("Help", self.menu)
+                    self.menu.addMenu(self.help_menu)
+                    self.menu_actions["help"] = self.help_menu.menuAction()
+                act = QAction(text, self.help_menu)
+                self.help_menu.addAction(act)
+            else:
+                act = QAction(text, self.menu)
+                self.menu.addAction(act)
             if seq:
                 act.setShortcut(QKeySequence(seq))
                 act.setShortcutContext(Qt.WindowShortcut)
@@ -420,6 +449,7 @@ class BookletWindow(QMainWindow):
         pl.setContentsMargins(0, 0, 0, 0)
         pl.setSpacing(0)
         self.scroll_area = QScrollArea()
+        self.scroll_area.setFocusPolicy(Qt.NoFocus)  # Tab goes to the controls; it follows
         self.scroll_area.setWidgetResizable(True)
         self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         body = QWidget(objectName="page")
@@ -445,9 +475,13 @@ class BookletWindow(QMainWindow):
         for widget in self.pages.values():
             self.stack.addWidget(widget)
         self.setCentralWidget(root)
-        for seq, key in (("Ctrl+1", "build"), ("Ctrl+2", "library"), ("Ctrl+3", "history"),
-                         ("Ctrl+4", "settings"), ("Ctrl+,", "settings")):
+        for seq, key in ((KEYS["build"], "build"), (KEYS["library"], "library"),
+                         (KEYS["history"], "history"), (KEYS["settings"], "settings"),
+                         ("Ctrl+,", "settings")):
             QShortcut(QKeySequence(seq), self, activated=lambda k=key: self.show_page(k))
+        # Build it from the keyboard: the same approval as the button, never skipped
+        for seq in (KEYS["run"], "Ctrl+Enter"):
+            QShortcut(QKeySequence(seq), self, activated=self.run_from_keys)
         # the text size, as the classic window's keys: one step larger or smaller, or normal
         for seq, fn in (("Ctrl+=", lambda: self.text_size_step(1)),
                         ("Ctrl++", lambda: self.text_size_step(1)),
@@ -465,11 +499,14 @@ class BookletWindow(QMainWindow):
         top.addWidget(step_header(1, "Pick your installer"))
         self.choose = QPushButton("Choose installer\u2026")
         self.choose.clicked.connect(self.choose_installer)
+        self.choose.setToolTip(access.with_key("Choose the installer or a disc image",
+                                               KEYS["choose"]))
         top.addWidget(self.choose, 0, Qt.AlignVCenter)
         top.addStretch(1)
         left.addLayout(top)
         self.title = QLineEdit(objectName="title")
         self.title.setPlaceholderText("No installer yet")
+        access.name(self.title, "Game name", "The new prefix is named after it.")
         self.title.editingFinished.connect(self._title_edited)
         left.addWidget(self.title)
         self.needed = QFrame(objectName="needed")
@@ -483,7 +520,7 @@ class BookletWindow(QMainWindow):
         left.addLayout(needed_row)
         # 1a Attach the disc: shown while the installer is the Setup on a disc gitfurl attached
         self.disc_step, dl, dhead = inset("1a", "Attach the disc")
-        self.detach_btn = QPushButton("Detach")
+        self.detach_btn = access.name(QPushButton("Detach"), "Detach the disc image")
         self.detach_btn.clicked.connect(self.detach_clicked)
         dhead.addStretch(1)
         dhead.addWidget(self.detach_btn)
@@ -495,7 +532,7 @@ class BookletWindow(QMainWindow):
         header.addLayout(left, 1)
         right = QVBoxLayout()
         right.setSpacing(S["xs"])
-        self.house = HouseView(HOUSE_WIDE)
+        self.house = HouseView(HOUSE_WIDE, "House picture")
         right.addWidget(self.house, 0, Qt.AlignHCenter)
         self.house_label = label("", "houselabel", wrap=False)
         self.house_label.setAlignment(Qt.AlignHCenter)
@@ -514,7 +551,8 @@ class BookletWindow(QMainWindow):
         check_col.setContentsMargins(0, 0, 0, 0)
         check_col.setSpacing(S["sm"])
         check_col.addWidget(step_header(2, "Check the plan"))
-        self.check_box = check = QFrame(objectName="section")
+        self.check_box = check = access.name(QFrame(objectName="section"),
+                                             "Step 2: Check the plan")
         cl = QVBoxLayout(check)
         cl.setContentsMargins(S["lg"], S["lg"], S["lg"], S["lg"])
         cl.setSpacing(S["sm"])
@@ -569,6 +607,7 @@ class BookletWindow(QMainWindow):
         chl.addWidget(self.choices_note)
         self.choices_scroll = QScrollArea(objectName="advanced")
         self.choices_scroll.setWidgetResizable(True)
+        self.choices_scroll.setFocusPolicy(Qt.NoFocus)  # its answers take the focus
         self.choices_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.choices_scroll.setFixedHeight(CHOICES_HEIGHT)
         inner = QWidget(objectName="advancedinner")
@@ -583,7 +622,8 @@ class BookletWindow(QMainWindow):
         build_col = QVBoxLayout()
         build_col.setSpacing(S["sm"])
         build_col.addWidget(step_header(3, "Build it"))
-        self.build_box = approve = QFrame(objectName="section")
+        self.build_box = approve = access.name(QFrame(objectName="section"),
+                                               "Step 3: Build it")
         al = QVBoxLayout(approve)
         al.setContentsMargins(S["lg"], S["lg"], S["lg"], S["lg"])
         al.setSpacing(S["md"])
@@ -595,6 +635,7 @@ class BookletWindow(QMainWindow):
         for key in MODES:
             self.cleanup_pick.addItem(CLEANUP_WORDS[key], key)
         self.cleanup_pick.setToolTip(core.CLEANUP_NOTE)
+        access.name(self.cleanup_pick, "After a good run", core.CLEANUP_NOTE)
         self.cleanup_pick.currentIndexChanged.connect(
             lambda _i: self._set(cleanup=self.cleanup_pick.currentData()))
         xhead.addWidget(self.cleanup_pick)
@@ -632,14 +673,19 @@ class BookletWindow(QMainWindow):
         row = QHBoxLayout()
         self.install = QPushButton("Build it", objectName="primary")
         self.install.clicked.connect(self.install_clicked)
+        self.install.setToolTip(access.with_key("Shows the plan to approve first", KEYS["run"]))
+        access.name(self.install, "Build it", "Shows the plan to approve first; nothing runs "
+                    "before you approve it.")
         row.addWidget(self.install)
         self.reason = label("", "muted")
         row.addWidget(self.reason, 1)
         self.adv_toggle = QPushButton("Advanced \u25b8", objectName="link")
         self.adv_toggle.clicked.connect(self.toggle_advanced)
+        access.name(self.adv_toggle, "Advanced options", "Shown: no.")
         row.addWidget(self.adv_toggle, 0, Qt.AlignVCenter)
         al.addLayout(row)
         self.advanced = QScrollArea(objectName="advanced")
+        self.advanced.setFocusPolicy(Qt.NoFocus)  # its switches take the focus
         self.advanced.setWidgetResizable(True)
         self.advanced.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.advanced.setWidget(self._advanced_rows())
@@ -661,10 +707,13 @@ class BookletWindow(QMainWindow):
 
         # What happened
         self.what = QFrame(objectName="section")
+        self.what.setProperty("card", "result")
+        self.what.setFocusPolicy(Qt.StrongFocus)  # a run's end moves the focus here
+        access.name(self.what, "What happened")
         wrow0 = QHBoxLayout(self.what)
         wrow0.setContentsMargins(S["lg"], S["lg"], S["lg"], S["lg"])
         wrow0.setSpacing(S["lg"])
-        self.small_house = HouseView(72)
+        self.small_house = access.decorative(HouseView(72))
         self.small_house.show_house(model.House(3, True))
         wrow0.addWidget(self.small_house, 0, Qt.AlignTop)
         wl = QVBoxLayout()
@@ -701,7 +750,7 @@ class BookletWindow(QMainWindow):
         fl.setContentsMargins(S["xl"], S["sm"], S["xl"], S["sm"])
         self.stage_line = label("", "muted", wrap=False)
         fl.addWidget(self.stage_line)
-        self.bar = QProgressBar()
+        self.bar = access.name(access.ProgressBar(), "Progress")
         self.bar.setTextVisible(False)
         self.bar.setRange(0, 100)
         fl.addWidget(self.bar, 1)
@@ -709,6 +758,7 @@ class BookletWindow(QMainWindow):
         fl.addWidget(self.rate)
         self.stop = QPushButton("Stop")
         self.stop.clicked.connect(self.stop_clicked)
+        access.name(self.stop, "Stop the run", "Asks first; only what gitfurl started stops.")
         fl.addWidget(self.stop)
         self.footer.hide()
         pl.addWidget(self.footer)
@@ -723,6 +773,25 @@ class BookletWindow(QMainWindow):
         entered = self.entered.get(key)
         if entered is not None:
             entered()
+        self.focus_page(key)
+
+    def focus_page(self, key: str) -> None:
+        """The keyboard focus to the page's first control (the first one Tab would reach),
+        once the page is laid out; not when a control of the page has the focus by then
+        (Ctrl+N's name field, Ctrl+L's log)."""
+        QTimer.singleShot(0, lambda: self._focus_first(key))
+
+    def _focus_first(self, key: str) -> None:
+        page = self.pages.get(key) if hasattr(self, "pages") else None
+        if page is None or self.current_page != key:
+            return
+        now = self.focusWidget()
+        if now is not None and now is not page and page.isAncestorOf(now) \
+                and access.focusable(now, page):
+            return
+        first = access.first_field(page)
+        if first is not None:
+            first.setFocus(Qt.OtherFocusReason)
 
     def busy(self) -> bool:
         """A run, or the Library's Create now or Delete prefix, is in progress."""
@@ -972,6 +1041,8 @@ class BookletWindow(QMainWindow):
 
     def _switch(self, lay, text, note, key):
         box = QCheckBox(text)
+        if note:
+            box.setAccessibleDescription(note)
         box.setChecked(getattr(self.opts, key))
         box.toggled.connect(lambda on: self._switched(key, on))
         self.advanced_notes[key] = self._row(lay, box, note)
@@ -989,18 +1060,18 @@ class BookletWindow(QMainWindow):
         lay.setSpacing(S["xs"])
         self._switch(lay, core.CREATE_TITLE, core.CREATE_NOTE, "create_prefix")
         lay.addWidget(label("Install into an existing prefix"))
-        self.prefix_pick = QComboBox()
+        self.prefix_pick = access.name(QComboBox(), "Install into an existing prefix")
         self.prefix_pick.currentIndexChanged.connect(self._prefix_picked)
         self._row(lay, self.prefix_pick, "")
         lay.addWidget(label(core.DEST_TITLE))
         dest_row = QWidget()
         drow = QHBoxLayout(dest_row)
         drow.setContentsMargins(0, 0, 0, 0)
-        self.dest = QLineEdit()
+        self.dest = access.name(QLineEdit(), core.DEST_TITLE, core.DEST_NOTE)
         self.dest.setPlaceholderText("C:\\Games\\<prefix>")
         self.dest.editingFinished.connect(lambda: self._set(destination=self.dest.text()))
         drow.addWidget(self.dest, 1)
-        self.dest_browse = QPushButton("Browse\u2026")  # inside an existing prefix's drive C:
+        self.dest_browse = access.name(QPushButton("Browse\u2026"), "Browse for the install folder")  # inside an existing prefix's drive C:
         self.dest_browse.clicked.connect(self.browse_dest)
         drow.addWidget(self.dest_browse)
         self._row(lay, dest_row, core.DEST_NOTE)
@@ -1020,6 +1091,7 @@ class BookletWindow(QMainWindow):
         rt = QHBoxLayout()
         for key, text in (("wine", "Wine"), ("proton", "Proton")):
             radio = QRadioButton(text)
+            radio.setAccessibleDescription("Runtime for Setup")
             radio.setChecked(self.opts.runtime == key)
             radio.toggled.connect(lambda on, k=key: on and self._runtime(k))
             self.runtime_radios[key] = radio
@@ -1030,11 +1102,11 @@ class BookletWindow(QMainWindow):
         self.proton_row = QWidget()
         prow = QHBoxLayout(self.proton_row)
         prow.setContentsMargins(0, 0, 0, 0)
-        self.proton = QLineEdit()
+        self.proton = access.name(QLineEdit(), "Proton folder (optional)")
         self.proton.setPlaceholderText("Proton folder (optional)")
         self.proton.editingFinished.connect(lambda: self._set(proton_path=self.proton.text()))
         prow.addWidget(self.proton, 1)
-        self.proton_btn = QPushButton("Folder\u2026")
+        self.proton_btn = access.name(QPushButton("Folder\u2026"), "Choose the Proton folder")
         self.proton_btn.clicked.connect(self.choose_proton)
         prow.addWidget(self.proton_btn)
         self.proton_row.hide()
@@ -1381,6 +1453,12 @@ class BookletWindow(QMainWindow):
                         radios[value] = radio
                     self.choice_controls[r.key] = radios
             self.choice_rows.addStretch(1)
+            # new rows join the end of the focus chain: put them after the mode buttons
+            prev = self.wizard_btn
+            for control in self.choice_controls.values():
+                for w in (control.values() if isinstance(control, dict) else [control]):
+                    QWidget.setTabOrder(prev, w)
+                    prev = w
         for control in self.choice_controls.values():
             for w in (control.values() if isinstance(control, dict) else [control]):
                 if busy:
@@ -1434,7 +1512,8 @@ class BookletWindow(QMainWindow):
                 chip = label(count, "chip", wrap=False)
                 chip.setAlignment(Qt.AlignCenter)
                 self.needed_grid.addWidget(chip, i, 0)
-                block = KnobBlock(NEEDED_COLOURS.get(kind, theme.PAPER_BORDER), 2, "", 26)
+                block = access.decorative(
+                    KnobBlock(NEEDED_COLOURS.get(kind, theme.PAPER_BORDER), 2, "", 26))
                 block.setObjectName("block")
                 block.setProperty("kind", kind)
                 self.needed_grid.addWidget(block, i, 1, Qt.AlignVCenter)
@@ -1453,10 +1532,12 @@ class BookletWindow(QMainWindow):
             state = "done" if i < done else "current" if i == current else "todo"
             num = label("\u2713" if state == "done" else str(i + 1), "stagenum", wrap=False)
             text = label(name, "stagename", wrap=False)
-            text.setVisible(not self.narrow or state == "current")
             for w in (num, text):
                 restyle(w, state=state)
                 self.strip.addWidget(w)
+            # shown or hidden once it has its parent: a parentless widget shown would open as
+            # a window of its own for a moment (and take the window's activation)
+            text.setVisible(not self.narrow or state == "current")
         self.strip.addStretch(1)
 
     def _fill_checks(self, page):
@@ -1477,6 +1558,7 @@ class BookletWindow(QMainWindow):
         show = self.advanced.isHidden()
         self.advanced.setVisible(show)
         self.adv_toggle.setText("Advanced \u25be" if show else "Advanced \u25b8")
+        self.adv_toggle.setAccessibleDescription(f"Shown: {'yes' if show else 'no'}.")
         if show:
             self._fill_prefixes()
             self._fit_advanced()
@@ -1679,9 +1761,59 @@ class BookletWindow(QMainWindow):
         self.choose_installer()
 
     def show_keys(self) -> None:
-        self.notice("Keys", "The keys this window knows. Your desktop's keys move and close "
-                    "the window.", core.key_help_text(os.environ.get("XDG_CURRENT_DESKTOP", ""),
-                                                      core.BOOKLET_KEYS))
+        """Help > Keyboard shortcuts (F1): the list in a fixed-size dialog."""
+        self.notice(KEYS_TITLE, "The keys this window knows. Your desktop's keys move and "
+                    "close the window.",
+                    core.key_help_text(os.environ.get("XDG_CURRENT_DESKTOP", ""),
+                                       core.BOOKLET_KEYS))
+
+    def run_from_keys(self) -> None:
+        """Ctrl+Return: Build it, as its button does. The plan to approve opens first; the
+        key never skips it, and it does nothing while Build it is off."""
+        if self.busy():
+            return
+        if self.current_page != "build":
+            self.show_page("build")
+        self._title_edited()  # a name typed but not yet confirmed counts
+        if self.install.isEnabled():
+            self.install_clicked()
+
+    def last_log(self):
+        """(the log path, which run) of this window's last run, else of the newest run in
+        the log folder (gitfurl.runhistory); (None, "") when there is none."""
+        if self.last and self.last.get("log"):
+            return Path(self.last["log"]), "the last run in this window"
+        from gitfurl import runhistory
+
+        try:
+            runs = runhistory.past_runs(logs_root())
+        except OSError:
+            runs = []
+        run = next((r for r in runs if r.log is not None), None)
+        if run is None:
+            return None, ""
+        return run.log, f"the last run of {run.prefix} ({run.date_words})"
+
+    def show_log(self) -> None:
+        """Ctrl+L: during a run, the run's own log box on the Build page gets the focus;
+        otherwise the last run's log, read-only, in a dialog. Nothing is written."""
+        if self.run is not None:
+            if self.current_page != "build":
+                self.show_page("build")
+            self.scroll_area.ensureWidgetVisible(self.runview.log)
+            self.runview.log.setFocus(Qt.ShortcutFocusReason)
+            return
+        path, which = self.last_log()
+        if path is None:
+            self.notice("Run log", NO_LOG)
+            return
+        try:
+            text = core.read_log_tail(path)
+        except OSError as exc:
+            text = f"The run log could not be read: {exc.strerror or exc}"
+        self.confirm(TextDialog(self, "Run log", f"The log of {which}, read from "
+                                f"{short_home(path)}.", text or "The log is empty.",
+                                cancel="Close"))
 
     def show_about(self) -> None:
         head, _sep, rest = core.about_text(__version__).partition("\n\n")
@@ -1865,6 +1997,12 @@ class BookletWindow(QMainWindow):
         self.set_house(model.house_for(stages, index))
         what = "Stopping" if run["stopping"] else stages[index]
         self.stage_line.setText(f"Stage {index + 1} of {len(stages) - 1}: {what}")
+        self._progress_words()
+
+    def _progress_words(self) -> None:
+        """The progress bar's accessible value: the stage line and the rate, as shown."""
+        parts = [self.stage_line.text(), self.rate.text()]
+        self.bar.set_words(". ".join(p for p in parts if p))
 
     def _sample(self, smp):
         run = self.run
@@ -1879,6 +2017,7 @@ class BookletWindow(QMainWindow):
             if core.keeps_note(smp) and not run["stopping"]:  # a crash or a stall: it stays
                 self.rate.setText(smp.splitlines()[0])
                 restyle(self.rate, tone="warn")
+                self._progress_words()
             if smp.startswith("ClamAV scan") and stages[run["stage"]] == model.SCAN_STAGE:
                 self._show_stage(run["stage"] + 1)  # the scan passed
             return
@@ -1896,10 +2035,12 @@ class BookletWindow(QMainWindow):
             line = "Progress is unavailable for this run."
         if self.rate.property("tone") != "warn":
             self.rate.setText(line.splitlines()[0] if line else "")
+        self._progress_words()
 
     def ask_setup(self, req) -> SetupAsksDialog:
         """Show one of Setup's message boxes; the answer (or None) goes back to the run."""
         self.stage_line.setText(f"Setup asks: {req.prompt.one_line}")
+        self._progress_words()
         dialog = SetupAsksDialog(self, req.prompt, req.reply.put)
         self.asks.append(dialog)
         dialog.show()
@@ -2047,6 +2188,9 @@ class BookletWindow(QMainWindow):
         self.footer.hide()
         self._show_what()
         self.refresh()
+        if self.current_page == "build":  # the focus to the result (not on another page)
+            self.what.setFocus(Qt.OtherFocusReason)
+            QTimer.singleShot(0, lambda: self.scroll_area.ensureWidgetVisible(self.what, 0, 0))
         verdict = "stopped" if stopped else "finished" if good else "failed"
         self.notifier.tell(end_line(page.prefix, verdict, what.outcome))
 
@@ -2105,6 +2249,8 @@ class BookletWindow(QMainWindow):
         self.open_btn.setEnabled(what.folder is not None)
         self.keep_btn.setVisible(self.last["crc"])
         self.small_house.setVisible(self.last["good"])
+        self.what.setAccessibleDescription(" ".join(
+            t for t in (what.outcome, what.where, self.next.text(), *lines) if t))
         self.what.show()
         self._fit()
 
@@ -2215,6 +2361,17 @@ def make_qapplication(on_start_failure=None) -> QApplication:
     return app
 
 
+def light_palette() -> QPalette:
+    """Qt's own colours pinned to the light look (style.PALETTE), whatever the desktop's
+    theme: menus, tooltips, lists and Qt's file dialog stay dark text on light paper."""
+    pal = QPalette()
+    for group, roles in ((QPalette.All, style.PALETTE),
+                         (QPalette.Disabled, style.PALETTE_DISABLED)):
+        for role, colour in roles.items():
+            pal.setColor(group, getattr(QPalette.ColorRole, role), QColor(colour))
+    return pal
+
+
 def apply_stylesheet() -> None:
     """The stylesheet again (after the text size changed). Qt re-polishes every widget."""
     app = QApplication.instance()
@@ -2240,7 +2397,9 @@ def application(on_start_failure=None) -> QApplication:
     if size > 0:
         font.setPointSizeF(size)
     app.setFont(font)
+    app.setPalette(light_palette())
     app.setStyleSheet(stylesheet())
+    access.install()
     return app
 
 

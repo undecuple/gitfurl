@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 from gitfurl import planview as core
 from gitfurl import theme
 from gitfurl import timeline as tlmod
+from gitfurl.qt.access import name as a11y_name
 from gitfurl.qt.blocks import KnobBlock
 from gitfurl.qt.common import clear, label, restyle, scroll_page
 from gitfurl.qt.settings_page import short_home
@@ -66,6 +67,10 @@ class PrefixCard(QFrame):
         self.keys = keys
         self.setProperty("card", "prefix")
         self.setFocusPolicy(Qt.StrongFocus)
+        a11y_name(self, f"Prefix {name}, {state}",
+                  " ".join(t for t in (str(short_home(path)), detail,
+                                       "Enter uses it in Build." if any(
+                                           a[0] == "use" for a in actions) else "") if t))
         row = QHBoxLayout(self)
         row.setContentsMargins(S["md"], S["sm"], S["md"], S["sm"])
         row.setSpacing(S["md"])
@@ -86,6 +91,7 @@ class PrefixCard(QFrame):
         self.buttons: dict[str, QPushButton] = {}
         for key, text, slot in actions:
             b = QPushButton(text)
+            a11y_name(b, f"{text.rstrip('…')}: {name}")
             b.clicked.connect(lambda _c=False, f=slot, n=name: f(n))
             row.addWidget(b, 0, Qt.AlignVCenter)
             self.buttons[key] = b
@@ -125,12 +131,13 @@ class LibraryPage:
         head.addWidget(label("New prefix", "subtitle", wrap=False))
         self.name = QLineEdit()
         self.name.setPlaceholderText("a name: letters, digits, '-' or '_'")
+        a11y_name(self.name, "New prefix name", "Letters, digits, '-' or '_'.")
         self.name.returnPressed.connect(self.create_clicked)
         head.addWidget(self.name, 1)
         self.create_btn = QPushButton("Create now")
         self.create_btn.clicked.connect(self.create_clicked)
         head.addWidget(self.create_btn)
-        self.stop_btn = QPushButton("Stop")
+        self.stop_btn = a11y_name(QPushButton("Stop"), "Stop creating the prefix")
         self.stop_btn.clicked.connect(stop)
         self.stop_btn.hide()
         head.addWidget(self.stop_btn)

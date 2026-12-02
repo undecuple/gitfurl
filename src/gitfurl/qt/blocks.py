@@ -1,6 +1,7 @@
 """Small knobbed blocks (gitfurl.blockicons) as Qt widgets and pixmaps: the plan sections' and
 Settings groups' markers, the rail's tab icons, the needed box's blocks and the rail's band.
-The colour is always beside a word, never the only cue."""
+The colour is always beside a word, never the only cue, so the blocks are decorative: an
+empty accessible name, and no keyboard focus."""
 from __future__ import annotations
 
 from PySide6.QtCore import QByteArray, QRectF, QSize, Qt
@@ -9,6 +10,7 @@ from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QWidget
 
 from gitfurl import blockicons, theme
+from gitfurl.qt.access import decorative
 
 SHAPES = {1: (2, 1), 2: (2, 2)}  # knobs: the block's knobs across and deep
 
@@ -44,6 +46,7 @@ class KnobBlock(QWidget):
         self.svg = renderer(color, knobs, size)
         self.setFixedSize(QSize(size, size))
         self.setAttribute(Qt.WA_TranslucentBackground)
+        decorative(self)
 
     def paintEvent(self, _event):  # noqa: N802 - Qt's name
         p = QPainter(self)
@@ -68,6 +71,7 @@ class BlockBand(QWidget):
         self.band_h = height
         self.setFixedHeight(height)
         self.svg = None
+        decorative(self)
 
     def resizeEvent(self, event):  # noqa: N802 - Qt's name
         super().resizeEvent(event)

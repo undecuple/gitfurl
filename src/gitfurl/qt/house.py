@@ -1,5 +1,7 @@
 """The house picture (gitfurl.qt.art) as a widget: faint before anything is built, a red
-dashed outline after a failed run."""
+dashed outline after a failed run. With a name it is a picture a screen reader names, with how
+far the build got as its description; without one it only decorates (the words beside it say
+the same) and has an empty accessible name."""
 from __future__ import annotations
 
 from PySide6.QtCore import QRectF, Qt
@@ -16,10 +18,12 @@ SMALL = 80  # below this side the settled picture is used: a lifted piece would 
 class HouseView(QWidget):
     """The house that builds as the run goes (gitfurl.qt.art); a failed run gets a red outline."""
 
-    def __init__(self, side: int = 220):
+    def __init__(self, side: int = 220, name: str = ""):
         super().__init__()
         self.house = model.House(1, True, faint=True)
         self.renderer = None
+        self.setFocusPolicy(Qt.NoFocus)
+        self.setAccessibleName(name)
         self.set_side(side)
         self.show_house(self.house)
 
@@ -31,6 +35,8 @@ class HouseView(QWidget):
     def show_house(self, house: model.House):
         self.house = house
         self.renderer = art.renderer(house.stage, house.plain or self.width() < SMALL)
+        if self.accessibleName():
+            self.setAccessibleDescription(house.label)
         self.update()
 
     def paintEvent(self, _event):

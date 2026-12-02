@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 
 from gitfurl import activity
 from gitfurl import planview as core
+from gitfurl.qt.access import name as a11y_name
 from gitfurl.qt.common import BOX_LINES, clear, label, mono_box, restyle
 from gitfurl.qt.style import S
 
@@ -65,6 +66,7 @@ class RunView(QFrame):
         bar.addStretch(1)
         self.preview_btn = QPushButton(PREVIEW_OPEN, objectName="link")
         self.preview_btn.clicked.connect(self.toggle_preview)
+        a11y_name(self.preview_btn, "Timeline preview", "Shown: no.")
         bar.addWidget(self.preview_btn)
         self.preview_bar.hide()
         lay.addWidget(self.preview_bar)
@@ -84,6 +86,7 @@ class RunView(QFrame):
         right.addWidget(self.activity_title)
         self.activity = mono_box(activity.panel_text(None), BOX_SHORT)
         self.activity.setObjectName("activity")
+        a11y_name(self.activity, "What it is doing now")
         right.addWidget(self.activity)
         row.addLayout(right, 1)
         self.preview_note = label(PREVIEW_LEAD, "muted")
@@ -94,6 +97,7 @@ class RunView(QFrame):
         lay.addWidget(self.timeline_title)
         self.timeline = QPlainTextEdit(objectName="steps")
         self.timeline.setReadOnly(True)
+        a11y_name(self.timeline, "Timeline")
         self.timeline.ensurePolished()
         self.timeline.setFixedHeight(self.timeline.fontMetrics().lineSpacing() * BOX_SHORT + 14)
         self.timeline.setPlainText(TL_EMPTY)
@@ -107,7 +111,7 @@ class RunView(QFrame):
         self.follow.toggled.connect(lambda on: on and self.tick(self.source))
         head.addWidget(self.follow)
         lay.addLayout(head)
-        self.log = mono_box("", BOX_LINES)
+        self.log = a11y_name(mono_box("", BOX_LINES), "Run log", LOG_NOTE)
         lay.addWidget(self.log)
         self.log_note = label(LOG_NOTE, "muted")
         lay.addWidget(self.log_note)
@@ -144,6 +148,8 @@ class RunView(QFrame):
     def toggle_preview(self) -> None:
         self.preview_open = not self.preview_open
         self.preview_btn.setText(PREVIEW_CLOSE if self.preview_open else PREVIEW_OPEN)
+        self.preview_btn.setAccessibleDescription(
+            f"Shown: {'yes' if self.preview_open else 'no'}.")
         self._show_parts()
 
     def begin(self, stages: list[str]) -> None:
@@ -167,8 +173,8 @@ class RunView(QFrame):
             mark = "✓" if state == "done" else "▸" if state == "current" else " "
             lab = label(f"{mark} 4{chr(ord('a') + i)}  {name}", "runstage", wrap=False)
             restyle(lab, state=state)
+            self.steps.addWidget(lab)  # first: a parentless label shown would be a window
             lab.setVisible(not self.previewing or self.preview_open)
-            self.steps.addWidget(lab)
             self.stage_labels.append(lab)
 
     def current_stage(self) -> str:

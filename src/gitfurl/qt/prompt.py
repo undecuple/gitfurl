@@ -31,6 +31,8 @@ class SetupAsksDialog(QDialog):
         self.prompt, self.on_answer = prompt, on_answer
         self.answered = False
         self.setWindowTitle("Setup asks")
+        self.setAccessibleName("Setup asks")
+        self.setAccessibleDescription(prompt.text or "")
         self.setModal(False)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(S["xl"], S["lg"], S["xl"], S["lg"])

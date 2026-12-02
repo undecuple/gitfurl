@@ -1,7 +1,13 @@
 """One Qt stylesheet, built only from the colours and sizes in gitfurl.theme.
 
 Text sizes scale from the application's font (the desktop's setting): body text is never
-smaller than 14 px, and the other sizes keep the booklet's ratios to it."""
+smaller than 14 px, and the other sizes keep the booklet's ratios to it.
+
+Two looks share it: the light page (paper) and the dark rail on the left. CONTRAST lists every
+text and background pair the stylesheet draws, and every part of a control that must be seen
+(a field's edge, the progress fill, the focus ring), with the WCAG AA level each must reach;
+tests/test_qt_access.py checks them. PALETTE pins Qt's own colours to the same light ones, so
+a dark desktop theme cannot put dark text on a dark menu, tooltip or list."""
 from __future__ import annotations
 
 from gitfurl import theme as t
@@ -10,6 +16,67 @@ S = t.SPACE
 RATIOS = {"body": 14, "small": 12, "heading": 18, "title": 26, "numeral": 44, "mono": 12,
           "wordmark": 26, "dialoglead": 15, "nav": 15}
 TEXT_SCALE = 1.0  # the saved text size (viewprefs.TEXT_SIZES); body text stays at least 14 px
+
+# The window's own colours beside gitfurl.theme's, each the smallest change of a theme colour
+# that reaches WCAG AA (3:1 for a part of a control):
+INPUT_EDGE = "#8D8679"  # a field's edge: theme.PAPER_BORDER mixed 34 % towards black
+PROGRESS_FILL = "#5F7A22"  # the progress fill: theme.WORKSHOP_LIME mixed 39 % towards black
+AA = {"text": 4.5, "large": 3.0, "ui": 3.0}  # body text; large text; parts of controls
+
+_PAPERS = (("page", t.PAPER), ("box", t.PAPER_INPUT), ("dialog", t.PAPER_SURFACE))
+# (look, what, foreground, background, kind): kind is a key of AA
+CONTRAST = [
+    # the light page
+    *[("light", f"{what} on the {where}", ink, paper, "text")
+      for what, ink in (("body text", t.PAPER_TEXT), ("headings", t.CHARCOAL),
+                        ("step titles", t.FOREST_SLATE), ("muted text", t.PAPER_MUTED),
+                        ("ok text", t.PAPER_OK), ("warning text", t.PAPER_WARNING),
+                        ("error text", t.PAPER_ERROR), ("links", t.SELECTION_INK))
+      for where, paper in _PAPERS],
+    ("light", "button label", t.PAPER_TEXT, t.PAPER_HOVER, "text"),
+    ("light", "button label, hover", t.PAPER_TEXT, t.PAPER_BORDER, "text"),
+    ("light", "tab label", t.PAPER_TEXT, t.PAPER_HOVER, "text"),
+    ("light", "Build it label", t.CHARCOAL, t.PRIMARY_ACTION, "text"),
+    ("light", "Build it label, hover", t.CHARCOAL, t.PRIMARY_HOVER, "text"),
+    ("light", "current run stage", t.CHARCOAL, t.CREAM, "text"),
+    ("light", "selected text", t.PAPER_INPUT, t.SELECTION_INK, "text"),
+    ("light", "menu item, highlighted", t.PAPER_INPUT, t.SELECTION_INK, "text"),
+    ("light", "tooltip", t.PAPER_TEXT, t.PAPER_INPUT, "text"),
+    ("light", "step numeral (44 px)", t.PAPER_MUTED, t.PAPER, "large"),
+    *[("light", f"focus ring on the {where}", t.PAPER_FOCUS_RING, paper, "ui")
+      for where, paper in (*_PAPERS, ("button", t.PAPER_HOVER))],
+    ("light", "focus ring on Build it", t.FOCUS_RING_ON_ACCENT, t.PRIMARY_ACTION, "ui"),
+    *[("light", f"field edge on the {where}", INPUT_EDGE, paper, "ui")
+      for where, paper in _PAPERS],
+    ("light", "switch edge", t.CHARCOAL, t.PAPER_INPUT, "ui"),
+    ("light", "switch, on", t.SELECTION_INK, t.PAPER_INPUT, "ui"),
+    ("light", "progress fill on its track", PROGRESS_FILL, t.PAPER_BORDER, "ui"),
+    ("light", "progress fill on the page", PROGRESS_FILL, t.PAPER, "ui"),
+    ("light", "current stage mark", t.WORKSHOP_BLUE, t.CREAM, "ui"),
+    # the dark rail
+    ("dark", "rail text", t.CREAM, t.CHARCOAL, "text"),
+    ("dark", "page tab, selected or hover", t.CREAM, t.FOREST_SLATE, "text"),
+    ("dark", "version", t.PAPER_BORDER, t.CHARCOAL, "text"),
+    ("dark", "focus ring on the rail", t.CREAM, t.CHARCOAL, "ui"),
+    ("dark", "focus ring on a selected tab", t.CREAM, t.FOREST_SLATE, "ui"),
+    *[("dark", f"{page} tab mark", colour, t.FOREST_SLATE, "ui")
+      for page, colour in (("Build", t.WORKSHOP_BLUE), ("Library", t.WORKSHOP_ORANGE),
+                           ("History", t.WORKSHOP_LIME), ("Settings", t.WORKSHOP_YELLOW))],
+]
+# Qt's palette roles (QPalette.ColorRole names): the light look, whatever the desktop's theme
+PALETTE = {
+    "Window": t.PAPER, "WindowText": t.PAPER_TEXT, "Base": t.PAPER_INPUT,
+    "AlternateBase": t.CREAM, "Text": t.PAPER_TEXT, "Button": t.PAPER_HOVER,
+    "ButtonText": t.PAPER_TEXT, "Highlight": t.SELECTION_INK, "HighlightedText": t.PAPER_INPUT,
+    "ToolTipBase": t.PAPER_INPUT, "ToolTipText": t.PAPER_TEXT,
+    "PlaceholderText": t.PAPER_MUTED, "Link": t.SELECTION_INK, "BrightText": t.PAPER_INPUT,
+}
+PALETTE_DISABLED = {"WindowText": t.PAPER_MUTED, "Text": t.PAPER_MUTED,
+                    "ButtonText": t.PAPER_MUTED}
+# what the palette draws on what (checked with CONTRAST)
+PALETTE_PAIRS = [("WindowText", "Window"), ("Text", "Base"), ("ButtonText", "Button"),
+                 ("HighlightedText", "Highlight"), ("ToolTipText", "ToolTipBase"),
+                 ("PlaceholderText", "Base"), ("Link", "Base"), ("Text", "AlternateBase")]
 
 
 def sizes(app_px: float | None = None) -> dict[str, int]:
@@ -28,7 +95,9 @@ def sizes(app_px: float | None = None) -> dict[str, int]:
                 app_px = font.pointSizeF() * dpi / 72
         except ImportError:
             app_px = None
-    base = max(14.0, (app_px or 14.0) * TEXT_SCALE)
+    # The 14 px floor applies before the text size too, so Larger is larger even when the
+    # desktop font is small (11 px * 1.2 would stay under the floor).
+    base = max(14.0, max(14.0, app_px or 14.0) * TEXT_SCALE)
     out = {k: round(base * v / 14) for k, v in RATIOS.items()}
     out["mono"] = max(12, round(base * 0.75))  # the plan box stays small beside the text
     return out
@@ -38,7 +107,15 @@ def stylesheet(app_px: float | None = None) -> str:
     z = sizes(app_px)
     yellow = t.PRIMARY_ACTION
     return f"""
-QWidget {{ font-family: "Open Sans"; font-size: {z['body']}px; color: {t.PAPER_TEXT}; }}
+QWidget {{ font-family: "Open Sans"; font-size: {z['body']}px; color: {t.PAPER_TEXT};
+           selection-background-color: {t.SELECTION_INK}; selection-color: {t.PAPER_INPUT}; }}
+QToolTip {{ color: {t.PAPER_TEXT}; background: {t.PAPER_INPUT}; border: 1px solid {INPUT_EDGE};
+            padding: {S['xs']}px; }}
+QMenu {{ color: {t.PAPER_TEXT}; background: {t.PAPER_INPUT}; border: 1px solid {INPUT_EDGE};
+         padding: {S['xs']}px 0; }}
+QMenu::item {{ padding: {S['xs']}px {S['xl']}px; background: transparent; }}
+QMenu::item:selected {{ color: {t.PAPER_INPUT}; background: {t.SELECTION_INK}; }}
+QMenu::item:disabled {{ color: {t.PAPER_MUTED}; }}
 QMainWindow, #page {{ background: {t.PAPER}; }}
 #side {{ background: {t.CHARCOAL}; }}
 #side QLabel {{ color: {t.CREAM}; }}
@@ -98,13 +175,16 @@ QPlainTextEdit#steps {{ font-family: "Open Sans"; font-size: {z['body']}px;
 #houselabel[failed="true"] {{ color: {t.PAPER_ERROR}; font-weight: bold; }}
 #lead {{ font-size: {z['body']}px; }}
 #title {{ font-size: {z['title']}px; font-weight: bold; border: none;
-          background: transparent; padding: 0; }}
+          border-bottom: {t.FOCUS_WIDTH}px solid transparent;
+          margin-top: -{t.FOCUS_WIDTH}px; background: transparent; padding: 0; }}
+#title:focus {{ border-bottom: {t.FOCUS_WIDTH}px solid {t.PAPER_FOCUS_RING}; }}
 #numeral {{ font-size: {z['numeral']}px; font-weight: 300; color: {t.PAPER_MUTED}; }}
 #steptitle {{ font-size: {z['heading']}px; font-weight: bold; color: {t.FOREST_SLATE}; }}
 #needed, #section {{ background: {t.PAPER_INPUT}; border: 1px solid {t.CHARCOAL};
                      border-radius: 3px; }}
 #needed QLabel, #section QLabel {{ background: transparent; border: none; }}
-#section[card="prefix"]:focus {{ border: {t.FOCUS_WIDTH}px solid {t.PAPER_FOCUS_RING}; }}
+#section[card="prefix"]:focus, #section[card="result"]:focus {{
+    border: {t.FOCUS_WIDTH}px solid {t.PAPER_FOCUS_RING}; }}
 #needed QLabel#chip {{ border: 1px solid {t.CHARCOAL}; border-radius: 3px; font-weight: bold;
                        min-width: 30px; padding: 1px 4px; background: {t.PAPER}; }}
 #needed QLabel#dest {{ color: {t.PAPER_MUTED}; }}
@@ -151,16 +231,21 @@ QPushButton#primary:disabled {{ background: {t.mix(yellow, t.PAPER, 0.6)};
 QPushButton#link {{ background: transparent; border: none; color: {t.SELECTION_INK};
                     text-align: left; padding: {S['xs']}px 0; }}
 QPushButton#link:focus {{ border-bottom: {t.FOCUS_WIDTH}px solid {t.PAPER_FOCUS_RING}; }}
-QLineEdit, QComboBox {{ background: {t.PAPER_INPUT}; border: 1px solid {t.PAPER_BORDER};
+QLineEdit, QComboBox {{ background: {t.PAPER_INPUT}; border: 1px solid {INPUT_EDGE};
                         padding: {S['xs']}px; }}
-QLineEdit:focus, QComboBox:focus {{ border: {t.FOCUS_WIDTH}px solid {t.PAPER_FOCUS_RING}; }}
+QListWidget {{ background: {t.PAPER_INPUT}; border: 1px solid {INPUT_EDGE}; }}
+QLineEdit:focus, QComboBox:focus, QListWidget:focus, QPlainTextEdit:focus,
+QScrollArea#planbox:focus {{ border: {t.FOCUS_WIDTH}px solid {t.PAPER_FOCUS_RING}; }}
 QPlainTextEdit {{ background: {t.PAPER_INPUT}; border: 1px solid {t.PAPER_BORDER};
                   font-family: "DejaVu Sans Mono", "Noto Sans Mono", monospace;
                   font-size: {z['mono']}px; }}
 QScrollArea {{ border: none; background: transparent; }}
 QScrollArea#advanced {{ border: 1px solid {t.PAPER_BORDER}; border-radius: 3px; }}
 #advancedinner {{ background: {t.PAPER_INPUT}; }}
-QCheckBox, QRadioButton {{ spacing: {S['sm']}px; }}
+QCheckBox, QRadioButton {{ spacing: {S['sm']}px; padding: 0 2px; border-radius: 3px;
+                           border: {t.FOCUS_WIDTH}px solid transparent;
+                           margin: -{t.FOCUS_WIDTH}px 0; }}
+QCheckBox:focus, QRadioButton:focus {{ border-color: {t.PAPER_FOCUS_RING}; }}
 QCheckBox::indicator, QRadioButton::indicator {{ width: 16px; height: 16px;
     border: 1px solid {t.CHARCOAL}; background: {t.PAPER_INPUT}; }}
 QCheckBox::indicator {{ border-radius: 2px; }}
@@ -174,12 +259,15 @@ QCheckBox::indicator:disabled, QRadioButton::indicator:disabled {{
 QCheckBox:disabled, QRadioButton:disabled {{ color: {t.PAPER_MUTED}; }}
 QCheckBox:focus, QRadioButton:focus {{ color: {t.SELECTION_INK}; }}
 QProgressBar {{ background: {t.PAPER_BORDER}; border: none; max-height: 6px; }}
-QProgressBar::chunk {{ background: {t.WORKSHOP_LIME}; }}
+QProgressBar::chunk {{ background: {PROGRESS_FILL}; }}
 #footer {{ background: {t.PAPER}; border-top: 1px solid {t.PAPER_BORDER}; }}
 QDialog {{ background: {t.PAPER_SURFACE}; }}
 QTabWidget::pane {{ border: 1px solid {t.PAPER_BORDER}; }}
 QTabBar::tab {{ background: {t.PAPER_HOVER}; padding: {S['xs']}px {S['md']}px; }}
 QTabBar::tab:selected {{ background: {t.PAPER_INPUT}; font-weight: bold; }}
+QTabBar:focus {{ outline: none; }}
+QTabBar::tab {{ border-bottom: {t.FOCUS_WIDTH}px solid transparent; }}
+QTabBar::tab:selected:focus {{ border-bottom: {t.FOCUS_WIDTH}px solid {t.PAPER_FOCUS_RING}; }}
 QDialog #lead {{ font-size: {z['dialoglead']}px; color: {t.CHARCOAL}; }}
 QScrollArea#planbox {{ border: 1px solid {t.PAPER_BORDER}; border-radius: 3px; }}
 #planinner {{ background: {t.PAPER_INPUT}; }}
@@ -189,8 +277,10 @@ QScrollArea#planbox {{ border: 1px solid {t.PAPER_BORDER}; border-radius: 3px; }
 #plansection[zebra="odd"] {{ background: {t.CREAM}; }}
 #plantitle, #plantoggle {{ font-size: {z['body']}px; font-weight: bold; color: {t.CHARCOAL};
                           background: transparent; border: none; padding: 0; }}
+#plantoggle {{ border-bottom: {t.FOCUS_WIDTH}px solid transparent; }}
 #plantoggle:hover {{ text-decoration: underline; }}
-#plantoggle:focus {{ color: {t.SELECTION_INK}; }}
+#plantoggle:focus {{ color: {t.SELECTION_INK};
+                     border-bottom: {t.FOCUS_WIDTH}px solid {t.PAPER_FOCUS_RING}; }}
 #planitem {{ font-size: {z['body']}px; color: {t.CHARCOAL}; background: transparent; }}
 #plandetails {{ background: transparent; border: none; color: {t.CHARCOAL};
                 font-family: "DejaVu Sans Mono", "Noto Sans Mono", monospace;

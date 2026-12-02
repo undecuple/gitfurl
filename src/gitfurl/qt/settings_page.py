@@ -22,6 +22,7 @@ from gitfurl import gamesfolder, installprefs, theme, viewprefs
 from gitfurl.i18n import LANGUAGES, tr
 from gitfurl import planview as core
 from gitfurl.prefixes import prefixes_root
+from gitfurl.qt.access import name as a11y_name
 from gitfurl.qt.blocks import KnobBlock
 from gitfurl.qt.common import label, restyle, scroll_page
 
@@ -93,12 +94,14 @@ class SettingsPage:
         for text, slot in (("Choose...", self.games_choose),
                            ("Use the default", self.games_default),
                            ("Save", self.games_save)):
-            b = QPushButton(text)
+            b = a11y_name(QPushButton(text), {"Choose...": "Choose the games folder",
+                                              "Use the default": "Use the default games folder",
+                                              "Save": "Save the games folder"}[text])
             b.clicked.connect(slot)
             row.addWidget(b)
             self.games_btns[text] = b
         row.addStretch(1)
-        self.open_btn = QPushButton("Open folder")
+        self.open_btn = a11y_name(QPushButton("Open folder"), "Open the prefixes folder")
         self.open_btn.clicked.connect(self.open_prefixes)
         row.addWidget(self.open_btn, 0, Qt.AlignTop)
         where.addLayout(row)
@@ -142,7 +145,7 @@ class SettingsPage:
         self.env_previews.hide()
         env.addWidget(self.env_previews)
         env_row = QHBoxLayout()
-        self.env_btn = QPushButton("Check again")
+        self.env_btn = a11y_name(QPushButton("Check again"), "Check the environment again")
         self.env_btn.clicked.connect(lambda: check_env and check_env())
         env_row.addWidget(self.env_btn)
         self.env_status = label(ENV_NOT_YET, "muted")
@@ -155,7 +158,7 @@ class SettingsPage:
         self.size_group = QButtonGroup(self.widget)
         self.size_radio: dict[str, QRadioButton] = {}
         for key, text in SIZES:
-            radio = QRadioButton(text)
+            radio = a11y_name(QRadioButton(text), f"{text} text", "Text size")
             radio.toggled.connect(self.changed)
             self.size_group.addButton(radio)
             size_row.addWidget(radio)
@@ -169,7 +172,7 @@ class SettingsPage:
         self.lang_group = QButtonGroup(self.widget)
         self.lang_radio: dict[str, QRadioButton] = {}
         for code, name in LANGUAGES.items():
-            radio = QRadioButton(name)
+            radio = a11y_name(QRadioButton(name), name, "Language")
             radio.toggled.connect(lambda on, c=code: on and self.language_picked(c))
             self.lang_group.addButton(radio)
             lang_row.addWidget(radio)
@@ -192,7 +195,7 @@ class SettingsPage:
         self.window_radio: dict[str, QRadioButton] = {}
         for key, text in (("booklet", viewprefs.WINDOW_BOOKLET),
                           ("classic", viewprefs.WINDOW_CLASSIC)):
-            radio = QRadioButton(text)
+            radio = a11y_name(QRadioButton(text), text, viewprefs.WINDOW_TITLE)
             radio.toggled.connect(self.changed)
             self.window_group.addButton(radio)
             win_row.addWidget(radio)
@@ -202,7 +205,7 @@ class SettingsPage:
         window.addWidget(label(viewprefs.WINDOW_NOTE, "muted"))
 
         save_row = QHBoxLayout()
-        self.save_btn = QPushButton("Save", objectName="primary")
+        self.save_btn = a11y_name(QPushButton("Save", objectName="primary"), "Save settings")
         self.save_btn.clicked.connect(self.save)
         save_row.addWidget(self.save_btn)
         self.status = label("", "savestatus")
@@ -233,6 +236,7 @@ class SettingsPage:
 
     def _check(self, col, text: str, note: str) -> QCheckBox:
         box = QCheckBox(text)
+        box.setAccessibleDescription(note)
         box.toggled.connect(self.changed)
         col.addWidget(box)
         n = label(note, "muted")

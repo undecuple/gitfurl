@@ -1,4 +1,4 @@
-"""The Qt booklet window's menu button (Choose installer, Keys, About, Quit), the window-wide
+"""The Qt booklet window's menu button (Choose installer, Run log, Help, Quit), the window-wide
 "Something went wrong" dialog (sys.excepthook) and the language row in Settings. Offscreen
 (or under xvfb-run -a); nothing is started. Skipped when PySide6 is not installed."""
 
@@ -32,15 +32,17 @@ class MenuTests(ParityBase):
     def test_menu_holds_the_classic_menu_bars_rest(self):
         acts = self.win.menu_actions
         self.assertEqual([a.text() for a in self.win.menu.actions()],
-                         ["Choose installer…", "New prefix…", "Text size", "Keys",
-                          "About gitfurl", "Quit"])
+                         ["Choose installer…", "New prefix…", "Run log", "Text size", "Help",
+                          "Quit"])
+        self.assertEqual([a.text() for a in self.win.help_menu.actions()],
+                         ["Keyboard shortcuts", "About gitfurl"])
         self.assertEqual(acts["keys"].shortcut().toString(), "F1")
         self.assertEqual(acts["quit"].shortcut().toString(), "Ctrl+Q")
         self.assertEqual(acts["choose"].shortcut().toString(), "Ctrl+O")
 
     def test_keys_lists_this_windows_keys(self):
         self.win.menu_actions["keys"].trigger()
-        text = self.full(self.dialog("Keys"))
+        text = self.full(self.dialog("Keyboard shortcuts"))
         self.assertIn("Ctrl+1 ... Ctrl+4 Build, Library, History, Settings", text)
         self.assertIn("Up / Down         move between the Library's prefixes", text)
         with mock.patch.dict(os.environ, {"XDG_CURRENT_DESKTOP": "niri"}):

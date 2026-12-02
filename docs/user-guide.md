@@ -149,6 +149,30 @@ The view settings are kept in `$XDG_CONFIG_HOME/gitfurl/view.json` (usually `~/.
 
 **Installation defaults** (in Settings). Saving them remembers these options for the next start: the ClamAV scan, the detailed log, the changes report, "Find the installed program" and, in the booklet window, "Mute Setup's sound" (in the booklet window, the **Running Setup** switches and **Save**; in the classic window, **Save defaults**, which keeps the saved mute setting as it is). The ClamAV scan is remembered as your choice as soon as you turn its switch in either window (or change it in Settings and save); until then it starts on or off by itself (see "ClamAV scan" below). **Reset defaults** (in both windows; in the booklet window under Running Setup) turns the detailed log, the changes report and "Find the installed program" off and "Mute Setup's sound" on again, forgets your scan choice and saves that at once; the games folder is kept. They are kept in `install-defaults.json` beside `view.json` (mode 0600). Nothing else is remembered: no installer path, prefix, cleanup choice, CRC opt-in, unattended choice or other safety override. Every run still shows the plan and asks for approval. Note that the changes report is a Setup-only option, so saving it on makes the automatic route Wine/Proton; the plan then says whether gitfurl could unpack the archives itself and offers **Unpack natively instead** (see "How gitfurl picks the route").
 
+### Keyboard and screen readers
+The booklet window can be used from the keyboard alone. **Help > Keyboard shortcuts** (in the Menu button, or **F1**) lists the keys in a dialog of fixed size, and the tooltips of the buttons name their keys:
+
+| Key | What it does |
+| --- | --- |
+| Ctrl+O | Choose an installer (or a disc image). |
+| Ctrl+Return | **Build it**: opens the plan to approve, as the button does. It never skips the approval, and it does nothing while Build it is off or something runs. |
+| Ctrl+L | The log of the run going on now (the run's log box gets the focus), else of the last run (in a read-only dialog). Nothing is written. |
+| Ctrl+1 ... Ctrl+4 | The Build, Library, History and Settings pages. |
+| Ctrl+N | New prefix in the Library. |
+| Esc | Closes a dialog, as Cancel or Close. In the window itself it does nothing, also during a run: Stop still asks first. |
+| F1 | Help: the list of keys. |
+| Ctrl+Q | Quit (asks first while something runs). |
+
+**Return alone never approves.** In every approval (install, create or delete a prefix, Stop, Quit while running, attach or delete a disc image, run anyway after a ClamAV match) the default button is Cancel (or Keep, Keep running or Close), and the approve button does not take Return even when it has the focus: press Space on it, or click it.
+
+**Focus.** Tab moves through each page from top to bottom: on the Build page step 1, step 2 (with Setup's answers right after its two buttons), step 3, Advanced, step 4 and What happened. When a page opens, the focus goes to its first control (Choose installer…, the New prefix name, the newest run, or the games folder's Choose…). When a run ends, the focus goes to **What happened**, whose screen-reader description is the outcome. Every control shows a focus ring: dark on the light page, cream on the dark rail.
+
+**Screen readers.** Controls whose text is not a good name have one of their own: the Menu button, Advanced, the timeline preview, each prefix card ("Prefix NAME, ready") and its buttons ("Delete: NAME"), each run in History, the text boxes and the fields. The switches carry their note as a description. The house beside step 1 is named "House picture", with how far the build got as its description; the other pictures (the blocks, the band on the rail, the small houses) only decorate and have no name. The progress bar's accessible value is its words ("Stage 2 of 3: Unpack the archives. 1.2 GiB of 4.0 GiB, ..."), not only a number.
+
+**Colours.** Every text colour reaches 4.5:1 against its background, and every part of a control that must be seen (a field's edge, the progress fill, the focus ring) reaches 3:1, on the light page and on the dark rail; a test computes the ratios from the window's colours. The window keeps its own light colours whatever your desktop's theme, so menus, tooltips and lists stay dark text on light paper. With the largest text size, every page still fits its text at 1440x900, and the Build page also at 900x800 (it then scrolls).
+
+Not tried yet: a real screen reader (Orca or another) and a real desktop. The names, the tab order and the focus were checked offscreen through Qt's own accessibility interface, which is what a screen reader reads.
+
 ### The classic window
 `gitfurl --classic` (or `GITFURL_UI=tk`, or Window: Classic (deprecated) in Settings) opens the classic Tk window, also when the booklet window cannot start. It is deprecated (see "Start the app"): it says so on stderr and in one amber line on its Library page, and will be removed in a later release, only after the booklet window has been used on a real desktop. It does the same work with the same plans and approvals. Its sidebar has **Library** and **Settings**; a prefix's page holds everything for one installer.
 

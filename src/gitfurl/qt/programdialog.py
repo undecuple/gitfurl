@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 
 from gitfurl import prefixrecord as pr
 from gitfurl.prefixes import prefix_path
+from gitfurl.qt.access import name as a11y_name
 from gitfurl.qt.common import label
 from gitfurl.qt.style import S
 
@@ -48,6 +49,7 @@ class ProgramDialog(QDialog):
         self.name = name
         self.clipboard = clipboard or QApplication.clipboard
         self.setWindowTitle(f"Program: {name}")
+        a11y_name(self, f"Program: {name}")
         self.setModal(True)
         record = pr.load(name)
         # the runtime, and why a start command cannot use it (not usable, not there)
@@ -64,7 +66,7 @@ class ProgramDialog(QDialog):
         lay.addWidget(self.runtime)
         self.lead = label("", "lead")
         lay.addWidget(self.lead)
-        self.list = QListWidget()
+        self.list = a11y_name(QListWidget(), "Programs under drive_c")
         self.list.setSelectionMode(QListWidget.SingleSelection)
         self.list.setFixedHeight(self.list.fontMetrics().lineSpacing() * LIST_ROWS + 8)
         lay.addWidget(self.list)
