@@ -31,8 +31,10 @@ SCAN_NOTE = (f"{core.SCAN_NOTE} New runs start with this switch set (step 2 on t
 LAST_STEP = " New runs start with this switch set (step 3 on the Build page)."
 ENV_NOT_YET = ("Checked when you open this page: each tool's version, read with a short "
                "time limit.")
-RESET_NOTE = ("Return the four switches above to their original defaults (all off) and save "
-              "that now. The plan and approval are still required.")
+RESET_NOTE = ("Return the switches above to their original defaults and save that now: the "
+              "scan starts on again when ClamAV is usable and its database is at most 7 days "
+              "old, Mute Setup's sound on, the others off. The plan and approval are still "
+              "required.")
 NOTIFY_TITLE = "Tell me when a run ends"
 NOTIFY_NOTE = ("When a run ends while this window is not the one in front: a desktop "
                "notification, or the taskbar entry asks for attention where there is none. "
@@ -59,13 +61,17 @@ class SettingsPage:
     Save, so the window can use the new values."""
 
     def __init__(self, apply=None, open_folder=core.open_folder, tell=None, busy=None,
-                 games_saved=None, choose_dir=choose_folder, check_env=None):
+                 games_saved=None, choose_dir=choose_folder, check_env=None,
+                 scan_default=None):
         """`tell(title, text)` shows a message (the window's dialog); `busy()` is True while a
         run is in progress (the games folder cannot change then); `games_saved()` is called
         after the games folder was saved; `choose_dir(parent, start)` is the folder dialog;
         `check_env()` asks the window to run the environment check (doctor's version
-        probes) again."""
+        probes) again; `scan_default()` is how the scan switch starts when you have not
+        chosen (planview.scan_start_state), shown until you change it."""
         self.apply = apply
+        self.scan_default = scan_default or (lambda: False)
+        self.scan_shown = False  # what the scan box showed when the files were read
         self.open_folder_fn = open_folder
         self.tell = tell or (lambda _title, text: self._status(text, "error"))
         self.busy = busy or (lambda: False)
@@ -253,7 +259,8 @@ class SettingsPage:
         self.notify.setChecked(view.notify_end)
         self.window_radio[view.window].setChecked(True)
         self.detailed.setChecked(inst.detailed_log)
-        self.scan.setChecked(inst.scan)
+        self.scan_shown = inst.scan if inst.scan is not None else bool(self.scan_default())
+        self.scan.setChecked(self.scan_shown)
         self.changes.setChecked(inst.show_changes)
         self.find_box.setChecked(inst.find_program)
         self.mute.setChecked(inst.mute_setup)
@@ -275,10 +282,27 @@ class SettingsPage:
                        window="classic" if self.window_radio["classic"].isChecked()
                        else "booklet",
                        language=lang)
-        inst = replace(installprefs.load(), detailed_log=self.detailed.isChecked(),
-                       scan=self.scan.isChecked(), show_changes=self.changes.isChecked(),
+        saved = installprefs.load()
+        # the scan is saved as a choice only when you changed its box (or chose before)
+        scan = self.scan.isChecked() if self.scan.isChecked() != self.scan_shown else saved.scan
+        inst = replace(saved, detailed_log=self.detailed.isChecked(), scan=scan,
+                       show_changes=self.changes.isChecked(),
                        find_program=self.find_box.isChecked(), mute_setup=self.mute.isChecked())
         return view, inst
+
+    def scan_chosen(self, on: bool) -> None:
+        """The window's scan switch was turned and saved as your choice: the box follows."""
+        self.loading = True
+        self.scan_shown = bool(on)
+        self.scan.setChecked(self.scan_shown)
+        self.loading = False
+
+    def scan_start_known(self, on: bool) -> None:
+        """The window's start check ended (no saved choice): the box shows the result, unless
+        you changed the box here meanwhile."""
+        if self.scan.isChecked() != self.scan_shown:
+            return
+        self.scan_chosen(on)
 
     def language_picked(self, code: str) -> None:
         self.lang_note.setText(tr(code, "language_note"))
@@ -294,6 +318,8 @@ class SettingsPage:
         if problem:
             self._status(f"Not saved: {problem}", "error")
             return False
+        if inst.scan is not None:
+            self.scan_shown = inst.scan
         if self.apply is not None:
             self.apply(view, inst)
         self._status("Saved. Text size applies now; the window choice at the next start.",
@@ -313,13 +339,16 @@ class SettingsPage:
             self._status(f"Not reset: {problem}", "error")
             return False
         self.loading = True
-        for box, key in ((self.detailed, "detailed_log"), (self.scan, "scan"),
-                         (self.changes, "show_changes"), (self.find_box, "find_program"),
-                         (self.mute, "mute_setup")):
+        for box, key in ((self.detailed, "detailed_log"), (self.changes, "show_changes"),
+                         (self.find_box, "find_program"), (self.mute, "mute_setup")):
             box.setChecked(getattr(inst, key))
         self.loading = False
         if self.apply is not None:
-            self.apply(viewprefs.load(), inst)
+            self.apply(viewprefs.load(), inst)  # the window works out the scan's start again
+        self.loading = True
+        self.scan_shown = bool(self.scan_default())
+        self.scan.setChecked(self.scan_shown)
+        self.loading = False
         self._status("Defaults reset.", "saved")
         return True
 

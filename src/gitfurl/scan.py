@@ -1,12 +1,18 @@
-"""Optional ClamAV scan of the installer before a run. Off by default.
+"""Optional ClamAV scan of the installer before a run. Off by default on the command line
+(`--scan`); the windows start with it on when ClamAV is usable and its database is fresh
+(planview.scan_start_state).
 
 gitfurl only runs the `clamscan` program that is already on PATH. It never installs ClamAV,
 never runs `freshclam` and makes no network request: you keep the signature database up to
 date yourself. gitfurl passes no option that changes files: nothing that removes, moves or
 copies a file is ever passed (clamscan itself may still write its own temporary files).
 
-What is scanned: the installer file and the regular files directly beside it in its folder,
-named one by one on the command line. Subfolders and symbolic links are not scanned.
+What is scanned: the installer file, and the regular files directly beside it in its folder
+that run code, named one by one on the command line. A file runs code when its extension is
+one of CODE_EXTENSIONS (any case) or its first two bytes are "MZ" (a Windows program); those
+two bytes are all gitfurl reads of it, and nothing else in the files is looked at. The other
+files beside the installer are data and are not scanned; the plan says how many and how large.
+Subfolders and symbolic links are not scanned.
 
 Documented behaviour this relies on (clamscan(1), ClamAV's docs/man/clamscan.1.in):
   return codes 0 "No virus found.", 1 "Virus(es) found.", 2 "Some error(s) occurred.";
@@ -41,6 +47,8 @@ from gitfurl.procgroup import SigintGuard, group_alive
 
 DEFAULT_TIMEOUT_S = 600.0
 VERSION_TIMEOUT_S = 5
+# each call of the windows' start check (in the background; at most three calls)
+START_TIMEOUT_S = 3
 OUTPUT_CAP = 1024 * 1024  # bytes of stdout and of stderr kept; the rest is read and dropped
 MAX_FILES = 1000  # files beside the installer; a bigger folder is refused, not cut short
 DB_WARN_DAYS = 7
@@ -55,6 +63,11 @@ SCAN_OPTIONS = ("--no-summary", "--stdout")
 FORBIDDEN_OPTIONS = ("--remove", "--move", "--copy")
 
 CLEAN, HIT, ERROR = "clean", "hit", "error"
+
+# Files beside the installer that run code (compared in lower case), scanned with it.
+CODE_EXTENSIONS = frozenset((".exe", ".dll", ".com", ".scr", ".sys", ".ocx", ".cpl", ".msi",
+                             ".bat", ".cmd", ".ps1", ".vbs", ".js", ".wsf", ".hta", ".lnk"))
+CODE_MAGIC = b"MZ"  # the first two bytes of a Windows program; nothing more is read
 
 FALSE_POSITIVE_NOTE = ("ClamAV often flags game installers falsely (packers and "
                        "self-extractors look like malware to signatures).")
@@ -81,15 +94,37 @@ class ScanPlan:
     timeout_s: float = DEFAULT_TIMEOUT_S
     skipped: int = 0  # entries beside the installer that are not scanned (folders, links, ...)
     large: tuple[str, ...] = ()  # files above ClamAV's default per-file limit (LIMIT_BYTES)
+    data_files: int = 0  # regular files beside the installer left out as data (not code)
+    data_bytes: int = 0  # their total size
 
     @property
     def argv(self) -> list[str]:
         return [self.clamscan, *SCAN_OPTIONS, *self.files]
 
 
+def is_code(path: str) -> bool:
+    """True when the file beside the installer runs code: a CODE_EXTENSIONS extension (any
+    case), or "MZ" as its first two bytes. Reads at most those two bytes, without following a
+    link; a file whose bytes cannot be read counts as code, so clamscan is asked about it."""
+    if os.path.splitext(path)[1].lower() in CODE_EXTENSIONS:
+        return True
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        return True
+    try:
+        return os.read(fd, len(CODE_MAGIC)) == CODE_MAGIC
+    except OSError:
+        return True
+    finally:
+        os.close(fd)
+
+
 def build_scan_plan(installer: Path, clamscan: str | None,
                     timeout_s: float = DEFAULT_TIMEOUT_S) -> ScanPlan:
-    """The scan's argument list. Reads directory entries only; runs nothing. Raises ValueError.
+    """The scan's argument list: the installer and the files beside it that run code
+    (is_code). Reads directory entries and at most two bytes of each other file there; runs
+    nothing. Raises ValueError.
 
     Every path is absolute, so none can be read as an option.
     """
@@ -101,7 +136,7 @@ def build_scan_plan(installer: Path, clamscan: str | None,
     if not timeout_s or not math.isfinite(timeout_s) or timeout_s <= 0:
         raise ValueError("the scan timeout must be a finite number above 0")
     installer = Path(installer).resolve()
-    files, skipped, seen = [], 0, 0
+    files, skipped, seen, data_files, data_bytes = [], 0, 0, 0, 0
     try:
         with os.scandir(installer.parent) as it:
             for e in it:
@@ -116,10 +151,18 @@ def build_scan_plan(installer: Path, clamscan: str | None,
                     regular = e.is_file(follow_symlinks=False)
                 except OSError:
                     regular = False
-                if regular:
-                    files.append(os.path.join(installer.parent, e.name))
-                else:
+                if not regular:
                     skipped += 1
+                    continue
+                path = os.path.join(installer.parent, e.name)
+                if is_code(path):
+                    files.append(path)
+                    continue
+                data_files += 1
+                try:
+                    data_bytes += e.stat(follow_symlinks=False).st_size
+                except OSError:
+                    pass
     except OSError as exc:
         raise ValueError(f"could not list the installer's folder ({exc.strerror or exc})") from exc
     files.sort()
@@ -137,7 +180,14 @@ def build_scan_plan(installer: Path, clamscan: str | None,
                 large.append(f)
         except OSError:
             pass
-    return ScanPlan(clamscan, tuple(files), float(timeout_s), skipped, tuple(large))
+    return ScanPlan(clamscan, tuple(files), float(timeout_s), skipped, tuple(large),
+                    data_files, data_bytes)
+
+
+def data_note(plan: ScanPlan) -> str:
+    """The one line on the files beside the installer that are not scanned as data."""
+    return (f"Left out as data (not run as code): {plan.data_files} file(s), "
+            f"{plan.data_bytes:,} bytes.")
 
 
 def large_note(large: tuple[str, ...]) -> str:
@@ -191,13 +241,13 @@ def parse_version(text: str) -> DbInfo:
 NO_DATABASE = "no signature database reported (clamscan found none)"
 
 
-def _probe(argv: list[str], runner):
+def _probe(argv: list[str], runner, timeout: float = VERSION_TIMEOUT_S):
     """Run a bounded read-only probe. (text, None) or (None, problem). Never raises."""
     try:  # bytes, decoded below with replacement: odd output cannot raise
-        proc = runner(argv, capture_output=True, timeout=VERSION_TIMEOUT_S, check=False,
+        proc = runner(argv, capture_output=True, timeout=timeout, check=False,
                       stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
-        return None, f"timed out after {VERSION_TIMEOUT_S}s"
+        return None, f"timed out after {timeout:g}s"
     except (OSError, ValueError) as exc:
         return None, f"could not run: {getattr(exc, 'strerror', None) or exc}"
     if proc.returncode != 0:
@@ -206,14 +256,15 @@ def _probe(argv: list[str], runner):
     return (out.decode("utf-8", "replace") if isinstance(out, bytes) else out), None
 
 
-def database_dir(clamscan: str, runner=subprocess.run, which=shutil.which) -> str | None:
+def database_dir(clamscan: str, runner=subprocess.run, which=shutil.which,
+                 timeout: float = VERSION_TIMEOUT_S) -> str | None:
     """The folder ClamAV reads its signatures from, as `clamconf` (ClamAV's own read-only
     configuration report, next to clamscan or on PATH) names it, or None."""
     beside = Path(clamscan).with_name("clamconf")
     clamconf = str(beside) if os.access(beside, os.X_OK) else which("clamconf")
     if not clamconf:
         return None
-    text, _problem = _probe([clamconf], runner)
+    text, _problem = _probe([clamconf], runner, timeout)
     for line in (text or "").splitlines():
         if line.startswith("Database directory:"):
             folder = line.partition(":")[2].strip()
@@ -221,31 +272,33 @@ def database_dir(clamscan: str, runner=subprocess.run, which=shutil.which) -> st
     return None
 
 
-def database_info(clamscan: str, runner=subprocess.run, which=shutil.which) -> DbInfo:
-    """Run `clamscan --version` (a bounded probe, as `doctor` does for wine). Never raises.
+def database_info(clamscan: str, runner=subprocess.run, which=shutil.which,
+                  timeout: float = VERSION_TIMEOUT_S) -> DbInfo:
+    """Run `clamscan --version` (a bounded probe, as `doctor` does for wine; `timeout` for
+    each of the at most three calls). Never raises.
 
     Some ClamAV builds (1.5 here) print only the engine for `--version` and read no database
     then. In that case the database folder is asked of `clamconf`, and `clamscan
     --database=FOLDER --version` is run once more; that is the folder a scan reads too."""
-    info = _database_info([clamscan, "--version"], runner)
+    info = _database_info([clamscan, "--version"], runner, timeout)
     if info.problem != NO_DATABASE:
         return info
-    folder = database_dir(clamscan, runner, which)
+    folder = database_dir(clamscan, runner, which, timeout)
     if folder is None:
         return info
-    again = _database_info([clamscan, f"--database={folder}", "--version"], runner)
+    again = _database_info([clamscan, f"--database={folder}", "--version"], runner, timeout)
     if again.db_version is None:
         return info
     again.directory = clean(folder, 200)
     return again
 
 
-def _database_info(argv: list[str], runner) -> DbInfo:
+def _database_info(argv: list[str], runner, timeout: float = VERSION_TIMEOUT_S) -> DbInfo:
     try:  # bytes, decoded below with replacement: odd output cannot raise
         proc = runner(argv, capture_output=True,
-                      timeout=VERSION_TIMEOUT_S, check=False, stdin=subprocess.DEVNULL)
+                      timeout=timeout, check=False, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
-        return DbInfo("", problem=f"version check timed out after {VERSION_TIMEOUT_S}s")
+        return DbInfo("", problem=f"version check timed out after {timeout:g}s")
     except (OSError, ValueError) as exc:
         return DbInfo("", problem=f"could not run: {getattr(exc, 'strerror', None) or exc}")
     if proc.returncode != 0:
@@ -254,6 +307,52 @@ def _database_info(argv: list[str], runner) -> DbInfo:
     if isinstance(out, bytes):
         out = out.decode("utf-8", "replace")
     return parse_version(out)
+
+
+class StoppableRunner:
+    """A `subprocess.run` stand-in for the windows' background database check: each call runs
+    in its own process group, and stop() (the window closed, or a newer check started) ends
+    the group of the call in progress with SIGKILL and refuses further calls. Only that
+    group is signalled; nothing is ever stopped by name."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._proc = None
+        self.stopped = False
+
+    def __call__(self, argv, capture_output=True, timeout=None, check=False, stdin=None):
+        with self._lock:
+            if self.stopped:
+                raise OSError("the check was stopped")
+            proc = subprocess.Popen(argv, stdin=stdin, stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, start_new_session=True, cwd="/")
+            self._proc = proc
+        try:
+            try:
+                out, err = proc.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                self._end(proc)
+                proc.communicate()
+                raise
+        finally:
+            with self._lock:
+                self._proc = None
+        return subprocess.CompletedProcess(argv, proc.returncode, out, err)
+
+    def stop(self) -> None:
+        with self._lock:
+            self.stopped = True
+            proc = self._proc
+            if proc is not None:
+                self._end(proc)
+
+    @staticmethod
+    def _end(proc) -> None:
+        if proc.poll() is None:  # not reaped, so the group id is still this call's
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
 
 
 def describe_database(info: DbInfo, now: datetime | None = None) -> list[str]:
@@ -280,9 +379,11 @@ def describe_scan_plan(plan: ScanPlan, db: DbInfo | None = None,
          "error stops the run before anything is run or created; a scan error can not be "
          "overridden):"),
         f"  scan command: {_shown_argv(plan)}",
-        (f"  scans the installer and {n - 1} other regular file(s) directly in its folder; "
-         f"subfolders and symbolic links are not scanned ({plan.skipped} skipped). Timeout "
+        (f"  scans the installer and {n - 1} other file(s) directly in its folder that run "
+         f"code (a program or script extension, or a Windows program header); subfolders and "
+         f"symbolic links are not scanned ({plan.skipped} skipped). Timeout "
          f"{plan.timeout_s:g} s."),
+        "  " + data_note(plan),
     ]
     if plan.large:
         lines.append("  " + large_note(plan.large) + ".")

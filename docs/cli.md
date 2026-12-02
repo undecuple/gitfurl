@@ -79,7 +79,7 @@ The **Route** column says where an option has an effect: **both**, **native** (g
 | `--progress-interval SECONDS` | Seconds between two `--progress` outputs. Must be above 0. | `10` | both |
 | `--timeline` | Also print the timeline rows as they come. The timeline is saved either way. | off | both |
 | `--detailed-log` | Also write a JSON-lines event log beside the log. | off | both |
-| `--scan` | Scan the installer and the files beside it with the `clamscan` on PATH first. A match or a scan error stops the run. | off | both |
+| `--scan` | Scan the installer and the files beside it that run code with the `clamscan` on PATH first. A match or a scan error stops the run. Stays opt-in on the command line, also when the windows start with the scan on. | off | both |
 | `--allow-scan-hit` | With `--scan`: run even if ClamAV matched a signature. Never overrides a scan error. Refused without `--scan`. | off | both |
 | `--scan-timeout SECONDS` | With `--scan`: stop the scan after this long. | `600` | both |
 | `--cleanup none\|installer\|folder` | After a complete run, delete the installer, or every file in its folder. Skipped after an error, a Stop, or a kept CRC mismatch. | `none` | both |
@@ -399,7 +399,7 @@ Native route only. The plan lists every value and menu entry, and every entry it
 
     gitfurl cli install setup.exe --prefix mygame --scan
 
-A match stops the run; add `--allow-scan-hit` to go on anyway (a scan error always stops it). gitfurl never updates the ClamAV database.
+A match stops the run; add `--allow-scan-hit` to go on anyway (a scan error always stops it). gitfurl never updates the ClamAV database. The scan covers the installer and the files beside it that run code (by extension, or an `MZ` header); the plan says how many files and bytes were left out as data. On the command line the scan stays opt-in: without `--scan` nothing is scanned, whatever the windows do (they start with the scan on when ClamAV's database is at most 7 days old), so existing scripts behave as before.
 
 **Watch progress or the timeline.**
 

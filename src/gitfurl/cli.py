@@ -170,9 +170,10 @@ def build_parser() -> argparse.ArgumentParser:
                            "--yes and --delete-image the question is answered yes. Off by "
                            "default; never remembered")
     inst.add_argument("--scan", action="store_true",
-                      help="scan the installer and the files beside it with the clamscan on PATH "
-                           "first; a match or a scan error stops the run (a scan error can "
-                           "not be overridden). Off by default. "
+                      help="scan the installer and the files beside it that run code with the "
+                           "clamscan on PATH first; a match or a scan error stops the run (a "
+                           "scan error can not be overridden). Off by default on the command "
+                           "line. "
                            "gitfurl never updates the ClamAV database")
     inst.add_argument("--allow-scan-hit", action="store_true",
                       help="with --scan: run even if ClamAV matched a signature (false positives "

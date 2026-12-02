@@ -13,6 +13,7 @@ import sys
 import threading
 from dataclasses import replace
 from pathlib import Path
+from typing import NamedTuple
 
 from gitfurl import __version__
 from gitfurl import activity
@@ -68,7 +69,9 @@ from gitfurl.planview import (  # noqa: F401 - the Tk window's names for them
     AFTER_INSTALL_TITLE, CHANGES_NOTE, CHANGES_PLAN_LINE, CHANGES_TITLE, CLEANUP_NOTE,
     CLEANUP_TITLE, FIND_NOTE, FIND_PLAN_LINE, FIND_TITLE, SCAN_NOTE, SCAN_RUNS_FIRST,
     SCAN_TITLE, DiscSlot, after_install_text, as_sentence, cleanup_refusal_text,
-    scan_database_text, scan_option_state, scan_override_question,
+    scan_database_text, scan_option_state, scan_override_question, scan_start_state,
+    ScanStartCheck, scan_check_result, scan_checking, scan_start_now,
+    ScanStart,
     destination_browse_state, destination_from_pick, destination_last_part, pick_destination,
     short_path,
     window_route, window_route_text, window_setup_options, window_words,
@@ -209,6 +212,12 @@ def run_state_text(kind: str | None, stopping: bool) -> str:
         return "Stopping..."
     return {"prefix": "Creating prefix", "native": "Unpacking",
             "delete": "Deleting prefix"}.get(kind, "Installer running")
+
+
+class ScanChecked(NamedTuple):
+    """The windows' start check of the ClamAV database ended (planview.ScanStartCheck)."""
+    ticket: int
+    state: object
 
 
 def run_in_thread(fn, results: queue.Queue) -> None:
@@ -371,7 +380,15 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     runtime_var = tk.StringVar(value="wine")
     find_var = tk.BooleanVar(value=defaults.find_program)
     portable_var = tk.BooleanVar(value=False)
-    scan_var = tk.BooleanVar(value=defaults.scan)
+    # the scan: as you chose it, or else on when ClamAV is usable and its database is fresh,
+    # checked in the background (the result comes through ui_updates; scan_begin, scan_poll)
+    scan_check = ScanStartCheck(lambda ticket, state: ui_updates.put(ScanChecked(ticket, state)))
+    scan_start = {"state": scan_start_now(defaults.scan, scanmod.find_clamscan()),
+                  "touched": False}
+    if scan_start["state"] is None:
+        scan_start["state"] = scan_checking()
+        scan_check.start(scanmod.find_clamscan())
+    scan_var = tk.BooleanVar(value=scan_start["state"].on)
     memory_var = tk.BooleanVar(value=True)  # the memory limit: on by default
     unattended_var = tk.BooleanVar(value=False)
     addons_var = tk.BooleanVar(value=False)  # Wine's Mono and Gecko dialogs: off
@@ -1207,14 +1224,25 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     scan_switch = {}
 
     def scan_widget(p):
-        scan_switch["w"] = w.Switch(p, scan_var, command=lambda: refresh_plan())
+        scan_switch["w"] = w.Switch(p, scan_var, command=scan_turned)
         return scan_switch["w"]
+
+    def scan_turned():
+        """You turned the switch: saved as your choice (installprefs.save_scan_choice)."""
+        on = scan_var.get()
+        scan_start["touched"] = True
+        scan_start["state"] = ScanStart(on, SCAN_NOTE, True)
+        problem = installprefs.save_scan_choice(on)
+        if problem:
+            messagebox.showerror("Scan choice", problem)
+        refresh_scan()
+        refresh_plan()
 
     scan_row = row(c, SCAN_TITLE, SCAN_NOTE, scan_widget)
     scan_reason = {"text": SCAN_NOTE}
 
     def refresh_scan():
-        ok, reason = scan_option_state(scanmod.find_clamscan())
+        ok, reason = scan_option_state(scanmod.find_clamscan(), scan_start["state"])
         if not ok:
             scan_var.set(False)
         scan_switch["w"].set_enabled(ok)
@@ -1224,6 +1252,64 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                 lab.configure(text=reason)
 
     refresh_scan()
+
+    def scan_begin(saved):
+        """As at the start: a saved choice or no clamscan decide now; otherwise "checking"
+        (off) while the database is checked in the background."""
+        path = scanmod.find_clamscan()
+        now = scan_start_now(saved, path)
+        if now is None:
+            scan_start["touched"] = False
+            scan_check.start(path)
+            now = scan_checking()
+            root.after(100, scan_poll)
+        else:
+            scan_check.cancel()
+        scan_start["state"] = now
+        scan_var.set(now.on)
+        refresh_scan()
+
+    def scan_checked(msg):
+        """The start check ended (on the UI thread). A late or replaced result is dropped;
+        when you turned the switch meanwhile or a run has started, only the reason changes."""
+        if not scan_check.is_current(msg.ticket):
+            return
+        kept = scan_start["touched"] or busy["on"]
+        scan_start["state"] = scan_check_result(scan_start["state"], msg.state, kept)
+        if not kept:
+            scan_var.set(scan_start["state"].on)
+        refresh_scan()
+        if not kept:
+            refresh_plan()
+
+    def scan_poll():
+        """While the start check runs and nothing else reads ui_updates (no run): take its
+        result from the queue; other items go back for the run's own poll."""
+        if busy["on"]:  # the run's poll takes the result, or end_busy does
+            if scan_check.pending():
+                root.after(300, scan_poll)
+            return
+        scan_drain()
+        if scan_check.pending():
+            root.after(100, scan_poll)
+
+    def scan_drain():
+        """Apply a start check result waiting in ui_updates; other items go back, in order."""
+        others = []
+        try:
+            while True:
+                item = ui_updates.get_nowait()
+                if isinstance(item, ScanChecked):
+                    scan_checked(item)
+                else:
+                    others.append(item)
+        except queue.Empty:
+            pass
+        for item in others:
+            ui_updates.put(item)
+
+    if scan_start["state"] == scan_checking():  # its result may be queued already
+        root.after(100, scan_poll)
 
     advanced_panel = paper_card(det)
     advanced_panel.pack(fill="x", pady=(SP["md"], 0))
@@ -1924,16 +2010,18 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     def save_install_defaults(reset=False):
         if busy["on"]:
             return
+        # the scan is kept as saved: turning its switch saves it (scan_turned)
         prefs = (installprefs.InstallPrefs() if reset else
-                 installprefs.InstallPrefs(scan_var.get(), detail_var.get(),
+                 installprefs.InstallPrefs(installprefs.load().scan, detail_var.get(),
                                            changes_var.get(), find_var.get(),
                                            installprefs.load().mute_setup))
         problem = installprefs.save(prefs)
         if problem:
             messagebox.showerror("Installation defaults", problem)
             return
+        if prefs.scan is None:  # no choice saved: the database is checked again (background)
+            scan_begin(None)
         if reset:
-            scan_var.set(prefs.scan)
             detail_var.set(prefs.detailed_log)
             changes_var.set(prefs.show_changes)
             find_var.set(prefs.find_program)
@@ -1944,11 +2032,13 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     heading(st, "Installation defaults")
     c = w.RoundCard(st)
     c.pack(fill="x")
-    row(c, "Save current defaults", "Remember scan, detailed log, changes report and find "
-        "program options only. The plan and approval are still required.",
+    row(c, "Save current defaults", "Remember detailed log, changes report and find program "
+        "options only (the scan switch is remembered when you turn it). The plan and "
+        "approval are still required.",
         lambda p: w.PillButton(p, "Save defaults", save_install_defaults, "plain",
                                F(T["caption"]), outer=w.PANEL), first=True)
-    row(c, "Reset defaults", "Return these four options to their original defaults.",
+    row(c, "Reset defaults", "Return these four options to their original defaults (the "
+        "scan starts on again when ClamAV is usable and its database is fresh).",
         lambda p: w.PillButton(p, "Reset defaults", lambda: save_install_defaults(True),
                                "plain", F(T["caption"]), outer=w.PANEL))
 
@@ -2216,11 +2306,15 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         refresh_footer()
 
     def end_busy():
+        # a start check result that came during the run: applied while still busy (it
+        # changes only the reason); one that comes later is taken by scan_poll again
+        scan_drain()
         busy["on"] = False
         run["kind"], run["stopping"] = None, False
         new_btn.state(["!disabled"])
         refresh_plan()
         refresh_footer()
+        root.after(100, scan_poll)  # once at least: a result queued just after the drain
 
     def new_prefix():
         if busy["on"]:
@@ -2783,6 +2877,9 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         try:
             while True:  # keep only the newest progress sample
                 smp = ui_updates.get_nowait()
+                if isinstance(smp, ScanChecked):  # the start check ended during the run
+                    scan_checked(smp)
+                    continue
                 if isinstance(smp, PromptRequest):  # Setup's own message box: ask the user
                     progress_var.set(f"Setup asks: {smp.prompt.one_line}")
                     prompt_dialog(root, smp.prompt, smp.reply.put, F(T["body"]))
@@ -2906,6 +3003,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
             leave_disc_in_use()
         else:
             detach_disc()
+        scan_check.close()  # ends a start check still running; its result is dropped
         root.destroy()
 
     def on_exception(exc, val, tb):
@@ -2978,6 +3076,13 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                     "scan_var": scan_var,
                     "scan_switch": scan_switch,
                     "scan_reason": scan_reason,
+                    "scan_start": scan_start,
+                    "scan_check": scan_check,
+                    "save_install_defaults": save_install_defaults,
+                    "start_busy": start_busy,
+                    "end_busy": end_busy,
+                    "poll": poll,
+                    "results": results,
                     "setup_var": setup_var,
                     "entries_var": entries_var,
                     "bad_index_crc_var": bad_index_crc_var,
@@ -3042,5 +3147,6 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     try:
         root.mainloop()
     finally:  # also when the window ended another way than on_close
+        scan_check.close()
         detach_disc(window=False)
     return 1 if failed["on"] else 0

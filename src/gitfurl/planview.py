@@ -9,6 +9,7 @@ import queue
 import re
 import shutil
 import stat
+import threading
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -847,19 +848,161 @@ def plan_sections(text: str, summary: str = "", where: str = "", prefix: str = "
 # ---- the ClamAV scan, cleanup, the changes report and disc images (both windows) -----------
 
 SCAN_TITLE = "Scan the installer with ClamAV first"
-SCAN_NOTE = "Scans the installer and its folder first; a match or scan error stops the run."
+SCAN_NOTE = "Scans the installer and programs beside it; a match or scan error stops the run."
 SCAN_RUNS_FIRST = ("The ClamAV scan runs first, after you approve. A match stops the run (you are "
                    "then asked a second time whether to run it anyway); a scan error always "
                    "stops it and is never overridden, also when a signature matched in a scan "
                    "that had an error.")
 
 
-def scan_option_state(clamscan_path: str | None) -> tuple[bool, str]:
-    """(available, reason) for the ClamAV scan toggle. The reason is shown next to it."""
+# one short line each, so the scan row does not grow (the Build page fits at 900x800)
+SCAN_MISSING = "Not available: ClamAV (clamscan) not found."
+SCAN_CHECKING = "Checking the ClamAV database\u2026"
+
+
+@dataclass(frozen=True)
+class ScanStart:
+    """How the windows' scan switch starts: on or off, and the line shown next to it."""
+    on: bool
+    reason: str
+    available: bool
+
+
+def scan_option_state(clamscan_path: str | None,
+                      start: ScanStart | None = None) -> tuple[bool, str]:
+    """(available, reason) for the ClamAV scan toggle. The reason is shown next to it: why it
+    started off (scan_start_state), while clamscan is still there, or else SCAN_NOTE."""
     if not clamscan_path:
-        return False, ("Not available: clamscan was not found on PATH. gitfurl does not "
-                       "install ClamAV.")
+        return False, SCAN_MISSING
+    if start is not None and start.available:
+        return True, start.reason
     return True, SCAN_NOTE
+
+
+def scan_default(db, now=None) -> tuple[bool, str]:
+    """(on, reason) for a window's scan switch with no saved choice, from the database
+    report (scan.database_info) of the clamscan on PATH: on only when its version and date
+    were read and it is at most scan.DB_WARN_DAYS days old. No toolkit, nothing run."""
+    if db is None or db.db_date is None:
+        if db is not None and db.problem == scanmod.NO_DATABASE:
+            return False, "Off at the start: no ClamAV database found."
+        return False, "Off at the start: the ClamAV database date could not be read."
+    age = db.age_days(now)
+    if age is not None and age > scanmod.DB_WARN_DAYS:
+        return False, (f"Off at the start: ClamAV database {int(age)} days old (over "
+                       f"{scanmod.DB_WARN_DAYS}).")
+    return True, SCAN_NOTE
+
+
+def scan_start_state(saved: bool | None, clamscan_path: str | None,
+                     probe=None, now=None) -> ScanStart:
+    """How a window's scan switch starts. A saved choice (installprefs.scan: True or False)
+    wins, and nothing is run for it; with none, it is off without clamscan on PATH, and
+    otherwise scan_default decides from a bounded `clamscan --version` probe
+    (scan.database_info, with its clamconf fallback). Either way the windows keep the switch
+    off and disabled while clamscan is missing (scan_option_state). The command line never
+    uses this: there --scan stays opt-in."""
+    if saved is not None:
+        return ScanStart(bool(saved), SCAN_NOTE if clamscan_path else SCAN_MISSING,
+                         bool(clamscan_path))
+    if not clamscan_path:
+        return ScanStart(False, SCAN_MISSING, False)
+    db = (probe or scanmod.database_info)(clamscan_path)
+    on, reason = scan_default(db, now)
+    return ScanStart(on, reason, True)
+
+
+def scan_start_now(saved: bool | None, clamscan_path: str | None) -> ScanStart | None:
+    """The switch's state when a window opens, if it needs no check: a saved choice, or no
+    clamscan on PATH (both final, nothing run). None means the database must be checked
+    first (ScanStartCheck); until then the switch shows scan_checking()."""
+    if saved is not None or not clamscan_path:
+        return scan_start_state(saved, clamscan_path)
+    return None
+
+
+def scan_checking() -> ScanStart:
+    """While the start check runs: off (never counted as on by a plan or an approval), with
+    the switch usable, and the reason says the check is going on."""
+    return ScanStart(False, SCAN_CHECKING, True)
+
+
+def scan_check_result(current: ScanStart, result: ScanStart, kept: bool) -> ScanStart:
+    """Apply the start check's result. kept (you turned the switch, or a run has started):
+    the switch stays as it is and only the reason line takes the result's."""
+    if kept:
+        return ScanStart(current.on, result.reason, current.available)
+    return result
+
+
+class ScanStartCheck:
+    """The windows' start check of the ClamAV database, off the UI thread.
+
+    start() runs scan.database_info (each call limited to scan.START_TIMEOUT_S, at most three
+    calls) in a daemon thread and calls deliver(ticket, ScanStart) from that thread; the window
+    hands it to its own thread (Qt: a signal; Tk: the ui_updates queue) and applies it only
+    while is_current(ticket). A newer start() or close() ends the previous check's process
+    group (scan.StoppableRunner) and makes its result stale. No toolkit here."""
+
+    def __init__(self, deliver, now=None):
+        self.deliver = deliver
+        self.now = now
+        self.ticket = 0
+        self.closed = False
+        self.runner = None
+        self._lock = threading.Lock()
+
+    def start(self, clamscan_path: str) -> int:
+        with self._lock:
+            if self.runner is not None:
+                self.runner.stop()
+            self.ticket += 1
+            ticket, runner = self.ticket, scanmod.StoppableRunner()
+            self.runner = runner
+        thread = threading.Thread(target=self._run, args=(ticket, clamscan_path, runner),
+                                  name="gitfurl-scan-start", daemon=True)
+        thread.start()
+        return ticket
+
+    def _run(self, ticket, clamscan_path, runner) -> None:
+        try:
+            db = scanmod.database_info(clamscan_path, runner=runner,
+                                       timeout=scanmod.START_TIMEOUT_S)
+            on, reason = scan_default(db, self.now)
+        except Exception:  # noqa: BLE001 - the switch must not stay on "checking"
+            on, reason = scan_default(None, self.now)
+        try:
+            if self.is_current(ticket):
+                self.deliver(ticket, ScanStart(on, reason, True))
+        except Exception:  # noqa: BLE001 - the window went away meanwhile: nothing to show
+            pass
+        with self._lock:  # pending() until the result is handed over (Tk polls until then)
+            if self.runner is runner:
+                self.runner = None
+
+    def is_current(self, ticket: int) -> bool:
+        with self._lock:
+            return not self.closed and ticket == self.ticket
+
+    def pending(self) -> bool:
+        with self._lock:
+            return not self.closed and self.runner is not None
+
+    def cancel(self) -> None:
+        """Forget the check in progress (a saved choice or no clamscan now decides)."""
+        with self._lock:
+            if self.runner is not None:
+                self.runner.stop()
+                self.runner = None
+            self.ticket += 1
+
+    def close(self) -> None:
+        """The window closes: end the check's process group; a late result is dropped."""
+        with self._lock:
+            self.closed = True
+            if self.runner is not None:
+                self.runner.stop()
+                self.runner = None
 
 
 def scan_database_text(scan_plan) -> str:
