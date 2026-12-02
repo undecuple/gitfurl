@@ -282,7 +282,8 @@ class Stage(unittest.TestCase):
              "a precomp duplicate of an unknown piece"),
             (xw.stream(base, store=xtool.STORE_LIST, dups=[(0, 1)],
                        dd_memory=fc.PRECOMP_DUP_CAP + 1), "more repeated pieces"),
-            (b"XTL1" + b"\0" * 20, "not a precomp stream"),
+            (b"XTL1" + b"\0" * 20, "made by another version of its precompressor"),
+            (b"PK\3\4" + b"\0" * 20, "not a precomp stream"),
         ]
         for stream, text in cases:
             with self.subTest(text=text):
@@ -298,6 +299,71 @@ class Stage(unittest.TestCase):
                         store=xtool.STORE_LIST, dups=[(0, 1)])
         with mock.patch.object(fc, "PRECOMP_DUP_CAP", 10):
             self.refused(dup, "more repeated pieces", None)
+
+    def output_until_refused(self, stream: bytes) -> tuple[bytes, str]:
+        """The bytes the stage gave before it refused `stream`, and its refusal."""
+        st = fc.PrecompStage(Src(stream), 2, 4096)
+        out = []
+        with self.assertRaises(CodecError) as cm:
+            while piece := st.read(4096):
+                out.append(piece)
+        self.assertEqual(st.pool, None)  # the threads were let go
+        return b"".join(out), str(cm.exception)
+
+    def test_layouts_gitfurl_does_not_read_are_refused_before_any_output(self):
+        # Nothing in the stream names its version, so any field outside the 0.7.9 layout
+        # is refused before the block (header fields) or the record (piece fields) gives
+        # a byte.
+        base, want = build([([(b"gap before", sample(2000, 1))], b"t")])
+        piece = base[0].pieces[0]
+
+        def one(**changes) -> bytes:
+            p = xw.P(**{**piece.__dict__, **changes})
+            return xw.stream([xw.R([p], b"t")], method="lz4hc:l12+" + NAME)
+
+        good = xw.stream(base)
+        dup = xw.stream(base + [xw.R([xw.P(kind=xtool.KIND_DUPLICATED, option=0)])],
+                        store=xtool.STORE_LIST, dups=[(0, 1)])
+        plain_dup = xw.P(kind=xtool.KIND_DUPLICATED, option=0).header()
+        self.assertEqual(dup.count(plain_dup), 1)
+        cases = [
+            (b"XTL1" + good[4:], "made by another version of its precompressor"),
+            (b"XTL\xff" + good[4:], "made by another version of its precompressor"),
+            (xw.stream(base, depth=11), "an unknown nesting depth"),
+            (xw.stream(base, store=10), "an unknown deduplication mode"),
+            (xw.stream(base, compressed=3), "an unknown compression mode"),
+            (one(codec=14), "a piece of an unknown codec group"),
+            (one(codec=255), "a piece of an unknown codec group"),
+            (one(kind=3), "a piece of an unknown kind"),
+            (one(kind=8), "a piece of an unknown kind"),
+            (one(kind=0x80), "a piece of an unknown kind"),
+            (one(option=xw.lz4hc_word() | 1 << 28),
+             "an lz4 piece with option bits gitfurl does not know"),
+            (one(option=xw.lz4hc_word() | 1 << 30),
+             "an lz4 piece with option bits gitfurl does not know"),
+            (one(option=3 | 12 << 3), "an lz4 piece of an unknown variant"),
+            (dup.replace(plain_dup, plain_dup[:13] + b"\7" + plain_dup[14:]),
+             "a repeated piece with fields gitfurl does not know"),
+            (dup.replace(plain_dup, plain_dup[:9] + xw.i32(-1) + plain_dup[13:]),
+             "a repeated piece with fields gitfurl does not know"),
+        ]
+        for stream, text in cases:
+            with self.subTest(text=text):
+                out, error = self.output_until_refused(stream)
+                self.assertEqual(error, "precomp stage: a precomp stream gitfurl does not "
+                                        "read: " + text)
+                self.assertNotIn(NAME, error)  # never the stream's own text
+                self.assertNotIn("lz4hc", error)
+                # nothing given for the block; the repeats are in a second record, so only
+                # the first record's bytes come before them
+                self.assertEqual(out, want if "repeated" in text else b"")
+        # A later record outside the layout: refused before any byte of that record.
+        bad = xw.stream(base + [xw.R([xw.P(**{**piece.__dict__, "kind": 8})], b"after")])
+        out, error = self.output_until_refused(bad)
+        self.assertIn("a piece of an unknown kind", error)
+        self.assertEqual(out, want)
+        # The valid 0.7.9 stream still gives its bytes exactly.
+        self.assertEqual(self.run_stage(good, len(want))[0], want)
 
     def test_damage_gives_only_codec_errors(self):
         recs, want = build([([(b"g", sample(3000, 1)), (b"h", sample(2000, 2))], b"t")])
@@ -382,6 +448,25 @@ class Extraction(unittest.TestCase):
         self.assertFalse(res.ok)
         self.assertIn("a patched precomp piece", res.error)
         self.assertNotIn(NAME, " ".join(res.lines()))
+
+    def test_a_stream_of_another_version_writes_no_byte(self):
+        s = Setup(self)
+        files, stream, _data = self.files_and_stream()
+        s.archive(NAME, files, b"XTL1" + stream[4:])
+        with s.env:
+            plan = extract.plan_extract(s.setup, "p1")
+            res = extract.extract(plan)
+        self.assertFalse(res.ok)
+        self.assertIn("a precomp stream gitfurl does not read: made by another version of its "
+                      "precompressor", res.error)
+        self.assertNotIn(NAME, " ".join(res.lines()))
+        self.assertEqual(res.files, 0)
+        # The block's first file is opened before its first bytes are asked for (as for any
+        # method), so it is there, empty, and named as the incomplete file; nothing else is.
+        made = [p for p in s.dest.rglob("*") if p.is_file()]
+        self.assertEqual([p.name for p in made], [files[0][1]])
+        self.assertEqual(made[0].stat().st_size, 0)
+        self.assertEqual(res.incomplete, files[0][1])
 
     def test_stop_during_the_block(self):
         s = Setup(self)
