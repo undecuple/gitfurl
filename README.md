@@ -83,7 +83,7 @@ In the repository folder: `nix run .` starts the app, `nix build .` builds it, a
 ### Use it
 
 1. Run `gitfurl cli doctor`. It checks what is installed and changes nothing. You need Wine to run Setup or to create a prefix. Proton has its own needs; see the [user guide](docs/user-guide.md).
-2. Start `gitfurl` with no arguments. It opens the booklet window on its **Build** page. (`gitfurl --classic` opens the classic window, the only window up to v1.6.0; see the [user guide](docs/user-guide.md#the-classic-window).)
+2. Start `gitfurl` with no arguments. It opens the booklet window on its **Build** page. (`gitfurl --classic` opens the classic window, the only window up to v1.6.0. It is deprecated and will be removed in a later release, after the booklet window has been used on a real desktop; see the [user guide](docs/user-guide.md#the-classic-window).)
 3. **Pick your installer.** gitfurl names a new prefix after the game, or you choose an existing one under Advanced.
 4. **Check the plan**, press **Build it**, read the approval and confirm.
 5. Watch it build, then look at the result, the timeline and the log.
@@ -92,7 +92,7 @@ To see the same plan in a terminal without running anything: `gitfurl cli instal
 
 **From a source checkout:** use Python 3.11 or newer, with PySide6 for the booklet window (`pip install PySide6-Essentials`, or `pip install .`, which installs it) or tkinter for the classic window. Without PySide6, gitfurl says so in one line and opens the classic window. In the repository folder, write `PYTHONPATH=src python -m gitfurl` where this page says `gitfurl`. The native module is optional there; see the [development guide](docs/development.md).
 
-Text size, the window size and which window opens (**Window: Booklet (Qt) / Classic**) are in **Settings**. Adding gitfurl to your desktop menu and deleting a prefix both show a plan and ask first.
+Text size, the window size and which window opens (**Window: Booklet (Qt) / Classic (deprecated)**) are in **Settings**. Adding gitfurl to your desktop menu and deleting a prefix both show a plan and ask first.
 
 <p align="center"><img src="docs/assets/divider-step.svg" width="660" alt=""></p>
 

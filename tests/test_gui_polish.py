@@ -254,6 +254,34 @@ def run_window(body: str, start: str = "library", prefixes=("alpha", "beta")):
 
 
 class WindowPolishTests(unittest.TestCase):
+    def test_the_classic_window_says_it_is_deprecated(self):
+        """A short amber line on the Library page (no dialog, no extra window), and Settings'
+        Window choice reads "Classic (deprecated)"."""
+        from gitfurl import viewprefs
+
+        r = run_window('''
+            import tkinter as tk
+            settle(root)
+            note = ui["deprecated_note"]
+            result["note"] = note.cget("text")
+            result["shown"] = bool(note.winfo_ismapped())
+            result["toplevels"] = [str(x) for x in descendants(root)
+                                  if isinstance(x, tk.Toplevel)]
+            ui["show"]("settings")
+            settle(root)
+            result["settings"] = sorted({str(getattr(x, "text", "")) for x in descendants(root)}
+                                        | {x.cget("text") for x in descendants(root)
+                                           if isinstance(x, tk.Label)})
+            finish(root)
+        ''')
+        self.assertEqual(r["note"], viewprefs.classic_notice())
+        self.assertTrue(r["note"].startswith("The classic window is deprecated and will be "
+                                             "removed in a later release; the booklet window "
+                                             "is the default."))
+        self.assertTrue(r["shown"])
+        self.assertEqual(r["toplevels"], [])
+        self.assertIn("Classic (deprecated)", " ".join(r["settings"]))
+
     def test_portable_mode_shows_in_the_footer_and_settings(self):
         """GITFURL_PORTABLE at a temp folder of yours: the footer line and Settings' paragraph."""
         from unittest import mock

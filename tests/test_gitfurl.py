@@ -421,6 +421,64 @@ class AppEntryTests(unittest.TestCase):
             self.assertEqual(app.main(["--classic"]), 0)
         gui.assert_called_once()
 
+    def test_the_classic_window_is_deprecated(self):
+        """One line on stderr before the classic window opens, and the window's own note
+        (gitfurl.viewprefs.classic_notice); Settings names it "Classic (deprecated)"."""
+        import contextlib
+        import io
+
+        from gitfurl import app, viewprefs
+
+        line = ("gitfurl: the classic window is deprecated and will be removed in a later "
+                "release; the booklet window is the default.")
+        err = io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.dict("os.environ", {"XDG_CONFIG_HOME": tmp, "GITFURL_UI": ""}), \
+                mock.patch("gitfurl.gui.main", return_value=0) as gui, \
+                contextlib.redirect_stderr(err):
+            self.assertEqual(app.main(["--classic"]), 0)
+        gui.assert_called_once()
+        self.assertEqual(err.getvalue().splitlines(), [line])
+        self.assertEqual(viewprefs.classic_notice(),
+                         "The classic window is deprecated and will be removed in a later "
+                         "release; the booklet window is the default.")
+        self.assertNotIn("\n", viewprefs.classic_notice())
+        self.assertEqual(viewprefs.WINDOW_CLASSIC, "Classic (deprecated)")
+
+    def test_the_command_line_prints_no_deprecation_notice(self):
+        """Only the classic window says it is deprecated: the command line, its JSON output
+        and the completion scripts never do, even with GITFURL_UI=tk or a saved "classic"."""
+        import contextlib
+        import io
+        import json
+
+        from gitfurl import app
+
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "gitfurl").mkdir()
+            (Path(tmp) / "gitfurl" / "view.json").write_text('{"window": "classic"}')
+            for args in (["cli", "doctor"], ["cli", "doctor", "--json"],
+                         ["cli", "completions", "bash"], ["cli", "completions", "fish"],
+                         ["cli", "completions", "zsh"], ["cli", "prefix", "list", "--json"]):
+                out, err = io.StringIO(), io.StringIO()
+                with self.subTest(args=args), \
+                        mock.patch.dict("os.environ", {"XDG_CONFIG_HOME": tmp,
+                                                       "XDG_DATA_HOME": tmp,
+                                                       "XDG_STATE_HOME": tmp,
+                                                       "GITFURL_UI": "tk"}), \
+                        mock.patch("gitfurl.gui.main") as gui, \
+                        contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    try:
+                        app.main(args)
+                    except SystemExit:
+                        pass
+                    gui.assert_not_called()
+                    self.assertNotIn("deprecated", err.getvalue())
+                    if "--json" in args:
+                        json.loads(out.getvalue())
+                    else:
+                        self.assertNotIn("is deprecated and will be removed", out.getvalue())
+
     def test_cli_is_opt_in(self):
         from gitfurl import app
 

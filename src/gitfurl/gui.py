@@ -684,6 +684,11 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
     lib_note = label(lib, LIBRARY_LEAD, T["body"], False, w.MUTED, justify="left")
     lib_note.pack(anchor="w", pady=(2, SP["sm"]))
     autowrap(lib_note, lib)
+    # the deprecation: one short line, never a dialog (the same words as the stderr line)
+    deprecated_note = label(lib, viewprefs.classic_notice(), T["caption"], False, w.AMBER,
+                            justify="left")
+    deprecated_note.pack(anchor="w", pady=(0, SP["sm"]))
+    autowrap(deprecated_note, lib)
     make_banner(lib, (0, SP["sm"]))
     lib_status_var = tk.StringVar()
     lib_status = tk.Label(lib, textvariable=lib_status_var, bg=w.BG, fg=w.CYAN,
@@ -2932,6 +2937,7 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
                     "toggle_advanced": toggle_advanced,
                     "show": show,
                     "pages": pages,
+                    "deprecated_note": deprecated_note,
                     "games_buttons": games_buttons,
                     "games_now_var": games_now_var,
                     "games_check_var": games_check_var,

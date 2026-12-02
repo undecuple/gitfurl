@@ -27,7 +27,7 @@ SHELLS = ("fish", "bash", "zsh")
 # The words before `cli` (app.main reads them without argparse): (word, help, positional).
 TOP_COMMANDS = (("cli", "use the command line", None), ("tui", "preview a plan in the terminal",
                                                          "file"))
-TOP_OPTIONS = ((("--classic",), "open the classic window"),
+TOP_OPTIONS = ((("--classic",), "open the classic window (deprecated)"),
                (("--qt",), "open the booklet window"),
                (("-h", "--help"), "show the short usage"))
 
