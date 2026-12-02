@@ -854,7 +854,8 @@ SCAN_RUNS_FIRST = ("The ClamAV scan runs first, after you approve. A match stops
                    "that had an error.")
 
 
-SCAN_MISSING = "Not available: clamscan was not found on PATH. gitfurl does not install ClamAV."
+# one short line each, so the scan row does not grow (the Build page fits at 900x800)
+SCAN_MISSING = "Not available: ClamAV (clamscan) not found."
 
 
 @dataclass(frozen=True)
@@ -881,16 +882,13 @@ def scan_default(db, now=None) -> tuple[bool, str]:
     report (scan.database_info) of the clamscan on PATH: on only when its version and date
     were read and it is at most scan.DB_WARN_DAYS days old. No toolkit, nothing run."""
     if db is None or db.db_date is None:
-        problem = (db.problem if db is not None else None) or "database date not read"
-        if problem == scanmod.NO_DATABASE:
-            problem = "no signature database was found"
-        return False, (f"Off at the start: {describe_clean(problem, 200)}. Turn it on to scan "
-                       "anyway; gitfurl never updates ClamAV's database.")
+        if db is not None and db.problem == scanmod.NO_DATABASE:
+            return False, "Off at the start: no ClamAV database found."
+        return False, "Off at the start: the ClamAV database date could not be read."
     age = db.age_days(now)
     if age is not None and age > scanmod.DB_WARN_DAYS:
-        return False, (f"Off at the start: the signature database is {int(age)} days old (more "
-                       f"than {scanmod.DB_WARN_DAYS}). Update it yourself with freshclam, or "
-                       "turn it on to scan anyway.")
+        return False, (f"Off at the start: ClamAV database {int(age)} days old (over "
+                       f"{scanmod.DB_WARN_DAYS}).")
     return True, SCAN_NOTE
 
 

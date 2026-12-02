@@ -109,8 +109,7 @@ class ScanStartTests(ParityBase):
         self.assertFalse(win.opts.scan)
         self.assertFalse(win.scan_check.isChecked())
         self.assertTrue(win.scan_check.isEnabled())
-        self.assertIn("the signature database is 8 days old (more than 7)",
-                      win.scan_note.text())
+        self.assertIn("ClamAV database 8 days old (over 7)", win.scan_note.text())
 
     def test_without_clamscan_it_starts_off(self):
         self.assertFalse(self.win.opts.scan)  # QtBase's window: no clamscan on its PATH
@@ -153,7 +152,7 @@ class ScanTests(ParityBase):
         self.assertFalse(self.win.opts.scan)
         self.assertFalse(self.win.scan_check.isChecked())
         self.assertFalse(self.win.scan_check.isEnabled())
-        self.assertIn("clamscan was not found", self.win.scan_note.text())
+        self.assertIn("ClamAV (clamscan) not found", self.win.scan_note.text())
 
     def test_native_scan_is_a_stage_and_in_the_approval(self):
         self.with_clamscan()

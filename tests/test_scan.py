@@ -840,24 +840,24 @@ class DefaultTests(Fixture):
         self.assertTrue(self.start(now=DB_DATE + timedelta(days=7)).on)
         st = self.start(now=DB_DATE + timedelta(days=8))
         self.assertEqual((st.on, st.available), (False, True))
-        self.assertIn("the signature database is 8 days old (more than 7)", st.reason)
-        self.assertIn("freshclam", st.reason)
+        self.assertEqual(st.reason, "Off at the start: ClamAV database 8 days old (over 7).")
 
     def test_off_when_clamscan_is_missing(self):
         os.unlink(self.clamscan)
         st = self.start()
         self.assertEqual((st.on, st.available), (False, False))
-        self.assertIn("clamscan was not found on PATH", st.reason)
+        self.assertEqual(st.reason, "Not available: ClamAV (clamscan) not found.")
 
     def test_off_when_no_database_is_reported(self):
         st = self.start(version="ClamAV 1.4.3")  # and no clamconf on the PATH
         self.assertEqual((st.on, st.available), (False, True))
-        self.assertIn("no signature database was found", st.reason)
+        self.assertEqual(st.reason, "Off at the start: no ClamAV database found.")
 
     def test_off_when_the_database_date_cannot_be_read(self):
         st = self.start(version="ClamAV 1.4.3/27780/not a date")
         self.assertFalse(st.on)
-        self.assertIn("database date not recognised", st.reason)
+        self.assertEqual(st.reason,
+                         "Off at the start: the ClamAV database date could not be read.")
 
     def test_the_clamconf_fallback_is_used(self):
         self._script(self.bin / "clamscan",
@@ -916,7 +916,7 @@ class GuiTests(Fixture):
 
         ok, why = scan_option_state(None)
         self.assertFalse(ok)
-        self.assertIn("clamscan was not found on PATH", why)
+        self.assertIn("ClamAV (clamscan) not found", why)
         ok, why = scan_option_state("/usr/bin/clamscan")
         self.assertTrue(ok)
         self.assertEqual(why, SCAN_NOTE)
@@ -986,7 +986,7 @@ class GuiTests(Fixture):
         r = self.window(None)
         self.assertFalse(r["value"])
         self.assertFalse(r["enabled"])
-        self.assertIn("clamscan was not found on PATH", r["reason"])
+        self.assertIn("ClamAV (clamscan) not found", r["reason"])
         self.assertFalse(r["after_toggle"])  # a disabled switch does not turn on
 
     def test_window_option_on_when_the_database_is_fresh(self):
@@ -1002,7 +1002,7 @@ class GuiTests(Fixture):
         r = self.window(self.clamscan)
         self.assertFalse(r["value"])
         self.assertTrue(r["enabled"])
-        self.assertIn("days old (more than 7)", r["reason"])
+        self.assertIn("8 days old (over 7)", r["reason"])
         self.assertTrue(r["after_toggle"])
         self.assertIs(self.saved(), True)
 

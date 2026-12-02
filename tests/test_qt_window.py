@@ -7,6 +7,7 @@ import os
 import stat
 import time
 import unittest
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -152,17 +153,31 @@ class PageTests(QtBase):
         self.assertEqual(self.win.sections.direction(), QBoxLayout.TopToBottom)
 
     def test_page_fits_without_scrolling(self):
-        # a fixed host: clamscan found (mocked), so the scan's short note is shown; without
-        # it the longer "Not available" line takes its place
-        patcher = mock.patch("gitfurl.scan.find_clamscan", return_value="/nonexistent/clamscan")
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        """Without ClamAV (tests/conftest.py hides any clamscan: the "Not available" line is
+        shown), and with a clamscan whose database is stale (its "Off at the start" line)."""
         self.win.set_installer(str(self.setup))
         self.win.show()
-        for size in ((1440, 900), (900, 800)):
-            self.win.resize(*size)
-            QTest.qWait(30)
-            self.assertEqual(self.win.scroll_area.verticalScrollBar().maximum(), 0, size)
+
+        def check(state):
+            for size in ((1440, 900), (900, 800)):
+                self.win.resize(*size)
+                QTest.qWait(30)
+                self.assertEqual(self.win.scroll_area.verticalScrollBar().maximum(), 0,
+                                 (state, size))
+            # narrow: why it is off is still shown, beside the switch
+            self.assertTrue(self.win.scan_side.isVisible(), state)
+            self.assertEqual(self.win.scan_side.text(), self.win.scan_note.text())
+
+        self.assertIn("not found", self.win.scan_note.text())
+        check("no clamscan")
+        stale = qw.scanmod.DbInfo("ClamAV 1.4.3/27780/x", "1.4.3", "27780",
+                                  datetime.now() - timedelta(days=30))
+        with mock.patch("gitfurl.scan.find_clamscan", return_value="/nonexistent/clamscan"):
+            self.win.scan_start = qw.core.scan_start_state(None, "/nonexistent/clamscan",
+                                                           lambda _path: stale)
+            self.win.refresh()
+            self.assertIn("30 days old", self.win.scan_note.text())
+            check("stale database")
 
     def test_house_while_running_lifts_the_stage_piece(self):
         self.win.set_installer(str(self.setup))

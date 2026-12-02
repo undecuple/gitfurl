@@ -536,6 +536,11 @@ class BookletWindow(QMainWindow):
         self.scan_check.toggled.connect(lambda on: self._set(scan=on))
         self.scan_check.clicked.connect(self.scan_clicked)  # yours only: saved as your choice
         shead.addWidget(self.scan_check, 1)
+        # in a narrow window, why the scan is off sits beside the switch (one short line), so
+        # the callout does not grow; the note below is for wide windows
+        self.scan_side = label("", "muted", wrap=False)
+        self.scan_side.hide()
+        shead.addWidget(self.scan_side)
         self.scan_note = label(core.SCAN_NOTE, "muted")
         scl.addWidget(self.scan_note)
         self.scan_box.hide()
@@ -1270,7 +1275,9 @@ class BookletWindow(QMainWindow):
         self.scan_check.setEnabled(scan_ok and not busy)
         self.scan_note.setText(scan_reason)
         self.scan_check.setToolTip(scan_reason)
-        self.scan_note.setVisible(not (self.narrow and scan_ok))  # a reason it is off stays
+        self.scan_note.setVisible(not self.narrow)
+        self.scan_side.setText(scan_reason)
+        self.scan_side.setVisible(self.narrow and scan_reason != core.SCAN_NOTE)  # why it is off
         self.after_box.setVisible(chosen)
         index = self.cleanup_pick.findData(opts.cleanup)
         if index != self.cleanup_pick.currentIndex():
