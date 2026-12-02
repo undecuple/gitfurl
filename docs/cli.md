@@ -22,6 +22,7 @@ flowchart LR
   prefix --> pc["create NAME"]
   prefix --> pl["list"]
   prefix --> pd["delete NAME"]
+  prefix --> ps["start-command NAME<br/>print the chosen program's command (runs nothing)"]
   c --> log["log [PREFIX]<br/>the last run's timeline (read-only)"]
   c --> check["check PREFIX<br/>check the files gitfurl unpacked (read-only)"]
   c --> rep["report [PREFIX]<br/>a scrubbed support report (read-only)"]
@@ -140,6 +141,16 @@ Deletes a prefix in gitfurl's prefixes folder and the menu entries gitfurl wrote
 | `NAME` | The prefix to delete. | required |
 | `--dry-run` | Show the plan and delete nothing. | off |
 | `--yes` | Approve without typing `yes`. | off |
+
+### `gitfurl cli prefix start-command NAME`
+
+Prints the command line that would start the program you chose for the prefix (in the window's Library, **Program…**) with the runtime gitfurl recorded for it, quoted for a POSIX shell, for example:
+
+```
+WINEPREFIX=/home/you/.local/share/gitfurl/prefixes/game WINEDLLOVERRIDES=winemenubuilder.exe=d /usr/bin/wine 'C:\Games\Game\Game.exe'
+```
+
+Nothing is run. Exit status: 0 printed; 2 no program chosen for the prefix yet; 1 a name gitfurl would not use, a Proton prefix ("not available for Proton prefixes yet"), a runtime gitfurl does not know, or one it cannot use ("runtime record not usable", or a `wine` path that is not there or not executable; checked with `os.access`, nothing is run). When the prefix has no runtime record (made before this version), gitfurl looks in its own logs of runs in that prefix: `umu-run` there means a Proton prefix (exit 1); a `wine` path there is used, with a note on stderr naming the log; with nothing there it prints "runtime not recorded" and exits 1 (it never guesses `wine`). See [Choosing the program](user-guide.md#choosing-the-program-and-its-start-command).
 
 ### `gitfurl cli doctor`
 

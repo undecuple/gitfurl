@@ -156,7 +156,8 @@ def test_fish_completes_subcommands_choices_and_prefixes(tmp_path):
              ("gitfurl cli install --prefix=", {"--prefix=alpha", "--prefix=beta"}),
              ("gitfurl cli install --runtime ", {"wine", "proton"}),
              ("gitfurl cli --games-folder /x ins", {"install"}),
-             ("gitfurl cli prefix ", {"create", "list", "delete"}),
+             ("gitfurl cli prefix start-command ", {"alpha", "beta"}),
+             ("gitfurl cli prefix ", {"create", "list", "delete", "start-command"}),
              ("gitfurl ", {"cli", "tui"})]
     body = [f"source {script}"] + [f"echo '== {line}'; complete -C'{line}'" for line, _ in cases]
     done = subprocess.run(["fish", "--no-config", "-c", "\n".join(body)], capture_output=True,

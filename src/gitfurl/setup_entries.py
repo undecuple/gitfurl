@@ -13,7 +13,8 @@ it can apply exactly, and, after the approval of a plan that lists every value a
              writes through a temporary file and a rename.
   shortcuts  writes one freedesktop menu entry per program under {app}:
              $XDG_DATA_HOME/applications/gitfurl-<prefix>-<name>.desktop (mode 0644), which
-             starts it with `env WINEPREFIX=<prefix> wine "C:\\..."`. A file there that gitfurl
+             starts it with `env WINEPREFIX=<prefix> WINEDLLOVERRIDES=winemenubuilder.exe=d
+             wine "C:\\..."` (Wine's menu builder off). A file there that gitfurl
              did not write is never replaced.
 
 Skipped, and listed with the reason: entries with a Check function, [Code] calls, a language
@@ -718,8 +719,12 @@ def _desktop_value(text: str) -> str:
 def shortcut_text(name: str, prefix: Path, prefix_name: str, target: str,
                   params: list[str], workdir: Path | None) -> str:
     from gitfurl.desktop import MARKER, _exec_quote
+    from gitfurl.prefixes import MENU_BUILDER_OFF
 
-    argv = ["env", f"WINEPREFIX={prefix}", "wine", target, *params]
+    # Wine's menu builder stays off for the program too (WINEPREFIX first: prefix_delete
+    # finds gitfurl's entries for a prefix by how their Exec line starts).
+    argv = ["env", f"WINEPREFIX={prefix}", f"WINEDLLOVERRIDES={MENU_BUILDER_OFF}", "wine",
+            target, *params]
     lines = [
         "# Written by gitfurl from the setup's [Icons] entries (native route); gitfurl",
         "# replaces or leaves only files that carry its marker line below.",

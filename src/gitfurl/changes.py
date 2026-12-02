@@ -11,8 +11,11 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from gitfurl.prefixes import MENU_BUILDER_OFF
 
 REG_FILES = ("system.reg", "user.reg", "userdef.reg")
 MAX_LISTED = 40
@@ -140,7 +143,9 @@ class ChangeReport:
         lines += [f"  {p}  ({n / 1e6:.1f} MB)" for p, n in self.executables[:10]]
         if prefix is not None:
             best = self.executables[0][0]
-            lines.append(f'To run the first one yourself: WINEPREFIX="{prefix}" wine "{best}"')
+            lines.append(f"To run the first one yourself: WINEPREFIX={shlex.quote(str(prefix))} "
+                         f"WINEDLLOVERRIDES={shlex.quote(MENU_BUILDER_OFF)} wine "
+                         f"{shlex.quote(str(best))}")
         lines.append("gitfurl did not run it or add it to any launcher.")
         return "\n".join(lines)
 

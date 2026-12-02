@@ -22,6 +22,7 @@ from gitfurl.memlimit import availability as memory_availability
 from gitfurl.memlimit import describe as describe_memory
 from gitfurl.namelinks import plan_staging, propose_for, staged_plan
 from gitfurl.prefixes import MENU_LINE, wineboot_line
+from gitfurl.prefixrecord import RECORD_LINE
 from gitfurl.runner import build_plan, validate_installer
 
 
@@ -170,6 +171,7 @@ def describe_plan(installer: str, prefix: str, runtime: str = "wine",
         + f"working dir: {plan.cwd}\n"
         + "".join(f"env:         {k}={v}\n" for k, v in plan.env_overrides.items())
         + f"desktop:     {MENU_LINE} (wineboot and Setup)\n"
+        + f"records:     {RECORD_LINE}\n"
     )
     boot = boot_line(plan.runtime, wine_addons) if not plan.prefix.is_dir() else None
     if boot:
@@ -1124,7 +1126,7 @@ def prefix_create_plan(name: str, runtime: str, tool: str | None, proton_dir: st
     text = (f"Create a new dedicated prefix at:\n{plan['path']}\n"
             + "".join(f"{ln}\n" for ln in plan_lines(plan["path"]))
             + f"\nCommand: {' '.join(plan['argv'])}\nRuntime: {runtime}\n\n"
-            + (f"{boot}\n\n" if boot else "") + f"{MENU_LINE}.\n\n"
+            + (f"{boot}\n\n" if boot else "") + f"{MENU_LINE}.\n{RECORD_LINE}.\n\n"
             "Your ~/.wine is not used or changed."
             + (RUNTIME_DOWNLOAD_NOTE if runtime == "proton" else ""))
     return plan, extra_env, text
