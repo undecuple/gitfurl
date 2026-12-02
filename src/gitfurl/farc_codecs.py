@@ -2437,7 +2437,7 @@ class Bz3Stage(_Stage):
 
 # --- the precomp stage ----------------------------------------------------------------------
 
-# gitfurl's refusal for each codec group of the 0.7.9 layout that is not lz4 (never the
+# gitfurl's refusal for each named codec group that is not lz4 (never the
 # archive's text; see docs/xtool-design.md)
 _PRECOMP_PLUGIN = "a precomp piece made by a plugin gitfurl does not have"
 _PRECOMP_GROUPS = {"config": _PRECOMP_PLUGIN, "plugin": _PRECOMP_PLUGIN,
@@ -2454,10 +2454,16 @@ class PrecompStage(_Stage):
     exactly its recorded size. The output is the plain data and the rebuilt pieces, in order;
     a duplicate gives the restored bytes of the earlier piece it names again.
 
-    Only the 0.7.9 layout is read. Nothing in the stream names its version, so a header
-    field, codec group, piece kind or lz4 option bit outside that layout is refused by the
-    reader ("a precomp stream gitfurl does not read: ...") before the block, or the record,
-    gives a byte. Only lz4 and lz4hc pieces of one block are rebuilt: a piece of any
+    The stream is read in the layout it shows (xtool.AUTO: 0.7.9, 0.8.8, 0.9.6 or 0.9.8,
+    the later ones observed in black-box runs; see docs/xtool-design.md). Nothing in the
+    stream names its version, so a header field, codec group, piece kind or lz4 option bit
+    outside those layouts is refused by the reader ("a precomp stream gitfurl does not read:
+    ...") before the block, or the record, gives a byte. Where the layouts differ only in
+    their codec groups (0.7.9 and 0.8.8), the first plain lz4 piece decides by rebuilding to
+    its size; a piece of the other group (zlib or lzo) is then refused before the record
+    gives a byte. Such a piece is compressed for that trial only when its option word is
+    also a likely lz4 word, and nothing of a trial is given out. Only lz4 and lz4hc pieces
+    of one block are rebuilt (an acceleration of 0 is LZ4's default, 1): a piece of any
     other group (plugins, encryption, a closed codec, other codecs), an extended, nested,
     patched, split or framed piece, a stream compressed again inside or with its own srep
     pass, and a stream that does not read exactly to its end are refused with gitfurl's own
@@ -2474,8 +2480,7 @@ class PrecompStage(_Stage):
         if not xtool.lz4_available():
             raise StartError(PRECOMP_MISSING)
         self.inp = _Input(src, chunk)
-        self.reader = xtool.Reader(self.inp.some, "0.7.9")
-        self.lz4 = self.reader.layout.groups.index("lz4")
+        self.reader = xtool.Reader(self.inp.some, xtool.AUTO)
         self.threads, self.chunk, self.limit = max(1, threads), chunk, limit
         self.pool: ThreadPoolExecutor | None = None
         self.phase = "start"  # start, record, before (a gap or the tail is next), piece
@@ -2525,18 +2530,18 @@ class PrecompStage(_Stage):
                 self._fail("a precomp duplicate of an unknown piece")
             self.wanted[p.option] -= 1
             return None
-        if p.kind == xtool.KIND_EXTENDED:
-            self._fail("a precomp piece with extra data, which gitfurl does not rebuild")
         if p.kind == xtool.KIND_NESTED:
             self._fail("precomp pieces nested inside other pieces")
-        if p.codec != self.lz4:
-            group = self.reader.layout.groups[p.codec]
-            self._fail(_PRECOMP_GROUPS.get(group, _PRECOMP_OTHER))
+        groups = self.reader.layout.groups
+        if groups[p.codec] != "lz4":
+            self._fail(_PRECOMP_GROUPS.get(groups[p.codec], _PRECOMP_OTHER))
+        opt = xtool.lz4_option(p.option, self.reader.layout.lz4_bits)
+        if opt.patched:  # its payload ends with the patch (an extended piece)
+            self._fail("a patched precomp piece")
+        if p.kind == xtool.KIND_EXTENDED:
+            self._fail("a precomp piece with extra data, which gitfurl does not rebuild")
         if max(p.old_size, p.new_size) > PRECOMP_PIECE_CAP:
             self._fail("a precomp piece larger than gitfurl rebuilds")
-        opt = xtool.lz4_option(p.option, self.reader.layout.lz4_bits)
-        if opt.patched:
-            self._fail("a patched precomp piece")
         if opt.variant == "lz4f":
             self._fail("a precomp piece in a framed form gitfurl does not rebuild")
         if opt.block:
@@ -2557,7 +2562,7 @@ class PrecompStage(_Stage):
         self.stop()
         head = self.reader.record_head()
         if head is None:
-            if not self.inp.at_end():
+            if not self.reader.inp.at_end():
                 self._fail("a precomp stream gitfurl does not know (data after its end)")
             if self.limit is not None and self.made != self.limit:
                 self._fail("a precomp stream whose output does not match the size of the "

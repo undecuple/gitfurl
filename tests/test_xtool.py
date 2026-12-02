@@ -101,6 +101,62 @@ class HeaderTests(unittest.TestCase):
                 xtool.Reader(w.reader(w.stream(res=[("a", b"x" * 11)]))).read_header()
 
 
+class LaterLayoutHeaderTests(unittest.TestCase):
+    """The header part of AUTO (no compression is needed for it): the 0.9.8 word after the
+    magic, and the older header kept when a 0.7.9-style header follows."""
+
+    def test_the_word_after_the_magic(self):
+        r = xtool.Reader(w.reader(w.stream(layout="0.9.8", method="lz4hc:l12")), xtool.AUTO)
+        h = r.read_header()
+        self.assertEqual((h.layout, h.depth, h.compressed, h.codec_names()),
+                         ("0.9.8", 1, 0, ["lz4hc"]))
+        self.assertEqual(list(r.records()), [])
+        for depth in (1, 2, 3, 10):  # an older header: the word is the depth
+            r = xtool.Reader(w.reader(w.stream(depth=depth)), xtool.AUTO)
+            self.assertEqual((r.read_header().layout, r.header.depth), ("0.7.9", depth))
+            self.assertEqual(r.undecided, ("0.7.9", "0.8.8", "0.9.6"))
+
+    def test_compressed_and_srep_forms_give_their_own_reason(self):
+        made_up = b"\x00\xff\xff\xff\xff" + bytes(range(64))  # stands for compressed data
+        for mode in (1, 2):
+            data = w.stream(layout="0.9.8", compressed=mode, trailer=made_up)
+            for layout in (xtool.AUTO, "0.9.8"):
+                with self.subTest(mode=mode, layout=layout), \
+                        self.assertRaises(xtool.Unsupported) as cm:
+                    xtool.Reader(w.reader(data), layout).read_header()
+                self.assertEqual(str(cm.exception),
+                                 "a precomp stream that is compressed again inside")
+        for layout in ("0.8.8", "0.9.6", "0.9.8"):
+            with self.subTest(layout=layout), self.assertRaises(xtool.Unsupported) as cm:
+                xtool.Reader(w.reader(w.stream(layout=layout, store=3, dups=[])),
+                             xtool.AUTO).read_header()
+            self.assertEqual(str(cm.exception), "a precomp stream with its own srep pass")
+        with self.assertRaises(XtoolError) as cm:
+            xtool.Reader(w.reader(xtool.MAGIC + w.i32(-1) + bytes(20)), "0.9.8").read_header()
+        self.assertEqual(str(cm.exception), xtool.NOT_READ + "an unknown compression mode")
+
+    def test_a_record_without_pieces_needs_no_choice(self):
+        recs = [w.R([], tail=b"plain"), w.R([], tail=b" data")]
+        for layout in ("0.7.9", "0.8.8", "0.9.6"):
+            data = w.stream(recs, layout=layout)
+            self.assertEqual(rebuild(data, xtool.AUTO), b"plain data")
+
+    def test_the_opaque_bytes_are_not_read(self):
+        recs = [w.R([w.P(payload=b"x" * 9, old_size=9, codec=0, gap=b"g"),
+                     w.P(payload=b"y" * 5, old_size=5, codec=0)], tail=b"t")]
+        for layout in ("0.9.6", "0.9.8"):
+            data = w.stream(recs, layout=layout)
+            self.assertEqual(rebuild(data, layout), b"g" + b"x" * 9 + b"y" * 5 + b"t")
+            c = xtool.census(w.reader(data), layout)
+            self.assertEqual((c.pieces, c.ended_cleanly), ({"unmapped": 2}, True))
+
+    def test_the_later_group_table(self):
+        lay = xtool.LAYOUTS["0.8.8"]
+        self.assertEqual((lay.groups.index("zlib"), lay.groups.index("lz4"), len(lay.groups)),
+                         (7, 8, 15))
+        self.assertEqual(xtool.LAYOUTS["0.7.9"].groups.index("lz4"), 7)
+
+
 class RecordTests(unittest.TestCase):
     def records(self):
         return [

@@ -332,7 +332,7 @@ class Stage(unittest.TestCase):
             (xw.stream(base, depth=11), "an unknown nesting depth"),
             (xw.stream(base, store=10), "an unknown deduplication mode"),
             (xw.stream(base, compressed=3), "an unknown compression mode"),
-            (one(codec=14), "a piece of an unknown codec group"),
+            (one(codec=15), "a piece of an unknown codec group"),  # 15 groups from 0.8.8
             (one(codec=255), "a piece of an unknown codec group"),
             (one(kind=3), "a piece of an unknown kind"),
             (one(kind=8), "a piece of an unknown kind"),
@@ -379,6 +379,141 @@ class Stage(unittest.TestCase):
                 self.run_stage(bytes(data), len(want))
             except CodecError as exc:
                 self.assertNotIn("lz4hc", str(exc))
+
+
+LATER = ("0.8.8", "0.9.6", "0.9.8")
+ZLIB_WORD = 0 | 3 << 3 | 20 << 7  # a made-up zlib option word: not a likely lz4 word
+
+
+@unittest.skipUnless(NATIVE, "gitfurl's native module with LZ4 is not built")
+class LaterLayouts(Stage):
+    """The layouts after 0.7.9 (docs/xtool-design.md, "Later layouts"), from synthetic
+    streams written to the design document's field tables."""
+
+    def lz4_stream(self, layout: str, fast_word: int, **kw) -> tuple[bytes, bytes]:
+        """A single-piece first record (where 18- and 22-byte headers read alike), then a
+        record of several lz4hc and fast pieces and a repeat."""
+        from gitfurl import _codecs
+
+        g = xw.lz4_group(layout)
+        r1, d1 = xw.lz4_record([(b"first", sample(30_000, 1))], 12, b"t1", g)
+        r2, d2 = xw.lz4_record([(b"a", sample(9000, 2)), (b"", sample(70_000, 3))], 9,
+                               b"", g)
+        fast = sample(20_000, 4)
+        block = _codecs.lz4_compress_fast(fast, 1, _codecs.lz4f_frame_bound(len(fast)))
+        r2.pieces.append(xw.P(gap=b"f", payload=fast, old_size=len(block), codec=g,
+                              option=fast_word))
+        r2.pieces.append(xw.P(gap=b"r", kind=xtool.KIND_DUPLICATED, option=0))
+        r2.tail = b"end"
+        first = d1[len(b"first"):-len(b"t1")]
+        want = d1 + d2 + b"f" + block + b"r" + first + b"end"
+        stream = xw.stream([r1, r2], layout=layout, store=xtool.STORE_LIST, dups=[(0, 1)],
+                           **kw)
+        return stream, want
+
+    def test_lz4_pieces_rebuild_in_every_layout(self):
+        # the fast word with acceleration 1 (up to 0.9.8) and with 0 (0.9.9's default)
+        for layout in ("0.7.9",) + LATER:
+            for fast_word in (1 << 3 | 1 << 7, 1 << 3):
+                with self.subTest(layout=layout, fast_word=hex(fast_word)):
+                    stream, want = self.lz4_stream(layout, fast_word)
+                    for threads in (1, 3):
+                        out, st = self.run_stage(stream, len(want), threads=threads, step=7)
+                        self.assertEqual(out, want)
+                    self.assertEqual(st.reader.layout.name, layout)
+                    self.assertEqual(st.reader.header.layout, layout)
+
+    @staticmethod
+    def zlib_record(layout: str, n: int = 1) -> xw.R:
+        """A record of zlib pieces (payload: the data; output size: its zlib stream's)."""
+        group = xtool.LAYOUTS[layout].groups.index("zlib")
+        parts = [sample(5000 + i, 10 + i) for i in range(n)]
+        return xw.R([xw.P(gap=b"g", payload=p, old_size=len(zlib.compress(p)), codec=group,
+                          option=ZLIB_WORD) for p in parts], b"t")
+
+    def test_zlib_pieces_are_refused_before_any_byte_and_never_compressed(self):
+        calls = []
+        real = xtool.lz4_rebuild
+
+        def counting(*a):
+            calls.append(a)
+            return real(*a)
+
+        for layout in LATER:
+            for n in (1, 3):  # one piece: both header sizes read the record
+                with self.subTest(layout=layout, pieces=n), \
+                        mock.patch.object(xtool, "lz4_rebuild", counting):
+                    rec = self.zlib_record(layout, n)
+                    lz4_rec, _ = xw.lz4_record([(b"", sample(3000, 9))], 12, b"",
+                                               xw.lz4_group(layout))
+                    out, error = self.output_until_refused(
+                        xw.stream([rec, lz4_rec], layout=layout))
+                    self.assertEqual(error, "precomp stage: a precomp piece of a codec "
+                                            "gitfurl does not handle")
+                    self.assertEqual(out, b"")
+                    self.assertEqual(calls, [])
+
+    def test_a_zlib_piece_of_0_8_8_is_no_longer_taken_for_lz4(self):
+        # Regression (v1.7.0): 0.8.8 to 0.9.5 read exactly like 0.7.9, so the 0.7.9 groups
+        # took this zlib piece (group 7) for an lz4 piece and compressed it with LZ4.
+        stream = xw.stream([self.zlib_record("0.8.8")], layout="0.8.8")
+        self.assertEqual(xtool.census(xw.reader(stream), "0.7.9").pieces, {"lz4": 1})
+        calls = []
+        real = xtool.lz4_rebuild
+        with mock.patch.object(xtool, "lz4_rebuild",
+                               lambda *a: calls.append(a) or real(*a)):
+            out, error = self.output_until_refused(stream)
+        self.assertEqual(error, "precomp stage: a precomp piece of a codec gitfurl does not "
+                                "handle")
+        self.assertEqual((out, calls), (b"", []))
+
+    def test_both_lz4_groups_in_one_stream_are_refused(self):
+        # lz4 and lzo (0.7.9) or zlib and lz4 (0.8.8): either way a codec gitfurl does not
+        # handle, refused before the record gives a byte
+        for layout in ("0.7.9", "0.8.8"):
+            r, _ = xw.lz4_record([(b"a", sample(4000, 1))], 12, b"", 7)
+            r8, _ = xw.lz4_record([(b"b", sample(4000, 2))], 12, b"", 8)
+            r.pieces += r8.pieces
+            with self.subTest(layout=layout):
+                out, error = self.output_until_refused(xw.stream([r], layout=layout))
+                self.assertIn("a codec gitfurl does not handle", error)
+                self.assertEqual(out, b"")
+
+    def test_each_refusal_keeps_its_own_reason(self):
+        for layout in LATER:
+            g = xw.lz4_group(layout)
+            base, want = xw.lz4_record([(b"g", sample(2000, 1))], 12, b"t", g)
+            piece = base.pieces[0]
+
+            def one(**changes) -> bytes:
+                p = xw.P(**{**piece.__dict__, **changes})
+                return xw.stream([xw.R([p], b"t")], layout=layout)
+
+            patch = b"made-up patch" + xw.i32(len(b"made-up patch"))
+            cases = [
+                (one(kind=xtool.KIND_EXTENDED, payload=piece.payload + patch,
+                     option=xw.lz4hc_word() | 1 << 31), "a patched precomp piece"),
+                (one(kind=xtool.KIND_EXTENDED, payload=piece.payload + patch),
+                 "with extra data"),
+                (one(option=xw.lz4hc_word() | 64 << 15), "split into blocks"),
+                (one(option=2 | 12 << 3), "a framed form"),
+                (one(codec=13), "a codec gitfurl does not handle"),  # not mapped after 0.7.9
+                (one(codec=15), "does not read: a piece of an unknown codec group"),
+                (one(kind=3), "does not read: a piece of an unknown kind"),
+                (one(option=xw.lz4hc_word() | 1 << 29),
+                 "does not read: an lz4 piece with option bits gitfurl does not know"),
+                (xw.stream([base], layout=layout, store=3, dups=[]), "its own srep pass"),
+                (xw.stream([base], layout=layout, depth=11),
+                 "does not read: an unknown nesting depth"),
+            ]
+            if layout == "0.9.8":  # only 0.9.8 is told apart from 0.7.9 without a record
+                cases.append((one(codec=3), "a codec gitfurl does not handle"))
+                cases.append((xw.stream(layout=layout, compressed=1,
+                                        trailer=b"\x00\xff\xff\xff\xff" + bytes(40)),
+                              "compressed again inside"))
+            for stream, text in cases:
+                with self.subTest(layout=layout, text=text):
+                    self.refused(stream, text, len(want))
 
 
 @unittest.skipUnless(NATIVE, "gitfurl's native module with LZ4 is not built")
