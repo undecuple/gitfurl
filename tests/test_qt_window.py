@@ -27,7 +27,7 @@ except ImportError:  # python -m unittest tests.test_qt_window
     from tests.history_fixtures import make_runs
     from tests.test_route import Base, chain_blocks, lzma_blocks
 
-from gitfurl import route
+from gitfurl import doctor, route
 from gitfurl.extract import ExtractResult
 from gitfurl.qt import window as qw
 
@@ -41,6 +41,15 @@ def setUpModule():
 
 def fake_which(name):
     return f"/nonexistent/{name}" if name in ("wine", "umu-run") else None
+
+
+def fake_doctor() -> dict:
+    """Stands in for doctor.run_doctor on Settings' Environment card: no tool is probed."""
+    tool = doctor.ToolReport
+    return {"platform": "Linux 6.0 (x86_64)",
+            "wine": tool("wine", "/nonexistent/wine", "wine-10.0", None),
+            "bwrap": tool("bwrap", None, None, "not found on PATH"),
+            "umu": tool("umu-run", "/nonexistent/umu-run", "umu-run-1.0", None)}
 
 
 def made_prefix(plan, memory_limit, env=None, run=None, should_stop=None):
@@ -72,6 +81,7 @@ class QtBase(Base):
         self.arc("NAME-02.bin", chain_blocks())
         self.win = qw.BookletWindow(which=fake_which)
         self.win.create_prefix = made_prefix
+        self.win.doctor = fake_doctor  # Settings' Environment card probes no real tool
         self.win.resize(1440, 900)
         self.addCleanup(self.win.close)
         self.seen = []

@@ -22,6 +22,7 @@ A test that puts its own fake `clamscan` on a temporary PATH opts out of the fir
 import os
 import shutil
 import stat
+import sys
 import tempfile
 
 import pytest
@@ -84,3 +85,55 @@ def no_clamscan_lookup(request, monkeypatch):
         return real(cmd, mode, path)
 
     monkeypatch.setattr(shutil, "which", which)
+
+
+@pytest.fixture(autouse=True)
+def free_closed_qt_windows():
+    """Frees the widgets of the Qt windows a test made and left hidden (closed or never shown).
+
+    `close()` only hides a window. Without this every booklet window of the Qt suite (about
+    330 widgets each) stays alive, and each later `setStyleSheet` (a module's
+    `qw.application()`, a text size change in Settings, the self-test) re-polishes all of
+    them: by the end of the suite one call took about 40 s.
+
+    A main window keeps its shell (its signals and any worker thread's connection to it) and
+    loses only its central widget, which holds nearly all of its widgets; deleting the whole
+    window made PySide6 crash later. Other new hidden top-level widgets are deleted. Left
+    alone: widgets that were there before the test, anything still shown, and a window with
+    a run, task or environment check still going. Does nothing when PySide6 was not loaded."""
+    qtwidgets = sys.modules.get("PySide6.QtWidgets")
+    app = qtwidgets.QApplication.instance() if qtwidgets is not None else None
+    before = {_qt_key(w) for w in app.topLevelWidgets()} if app is not None else set()
+    yield
+    qtwidgets = sys.modules.get("PySide6.QtWidgets")
+    app = qtwidgets.QApplication.instance() if qtwidgets is not None else None
+    if app is None:
+        return
+    import shiboken6
+
+    app.processEvents()  # the windows' own zero-time timers and queued signals run first
+    left = [w for w in app.topLevelWidgets()
+            if _qt_key(w) not in before and not w.isVisible() and w.parent() is None
+            and not _still_working(w)]
+    for widget in left:
+        if not shiboken6.isValid(widget):
+            continue
+        if isinstance(widget, qtwidgets.QMainWindow):
+            central = widget.takeCentralWidget()
+            if central is not None:
+                shiboken6.delete(central)
+        else:
+            shiboken6.delete(widget)
+
+
+def _qt_key(widget) -> int:
+    """The C++ object's address: stable even when PySide6 hands out a new Python wrapper."""
+    import shiboken6
+
+    return shiboken6.getCppPointer(widget)[0]
+
+
+def _still_working(widget) -> bool:
+    """A booklet window with a run, a task or the environment check still going."""
+    return any(getattr(widget, name, None) is not None
+               for name in ("env_worker", "task", "run"))
