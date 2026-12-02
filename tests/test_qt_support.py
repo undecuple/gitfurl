@@ -122,6 +122,38 @@ class ReportTests(ParityBase):
         self.assertTrue(dialog.copy_btn.isHidden())
         self.assertTrue(dialog.close_btn.isDefault())
 
+    def test_close_closes_the_dialog(self):
+        # Its status line was once called `done`, which hid QDialog.done(): Close raised
+        # "'QLabel' object is not callable" and the dialog stayed open.
+        dialog = support.SupportDialog(self.win, None)
+        dialog.show()
+        dialog.close_btn.click()
+        self.assertFalse(dialog.isVisible())
+        self.assertEqual(dialog.result(), dialog.DialogCode.Rejected)
+
+    def test_no_window_attribute_hides_a_qt_method(self):
+        # Qt calls virtual methods (done, reject, closeEvent...) through the Python object, so
+        # an attribute with such a name breaks the widget. Scan every Qt module's assignments.
+        import ast
+        from pathlib import Path
+
+        from PySide6.QtWidgets import QDialog, QMainWindow
+
+        qt_names = set(dir(QDialog)) | set(dir(QMainWindow))
+        root = Path(support.__file__).parent
+        bad = []
+        for path in sorted(root.glob("*.py")):
+            classes = [c for c in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+                       if isinstance(c, ast.ClassDef)
+                       and any(ast.unparse(b).split(".")[-1].startswith("Q") for b in c.bases)]
+            for cls in classes:  # classes built on a Qt class (a plain helper may use any name)
+                for node in ast.walk(cls):
+                    if isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Store) \
+                            and isinstance(node.value, ast.Name) and node.value.id == "self" \
+                            and node.attr in qt_names:
+                        bad.append(f"{path.name}:{node.lineno} self.{node.attr}")
+        self.assertEqual(bad, [])
+
     def test_after_a_run_copy_and_save(self):
         self.win.set_installer(str(self.setup))
         self.answers = {"Install this game?": True}
@@ -143,7 +175,7 @@ class ReportTests(ParityBase):
         self.assertEqual(out.read_text(), dialog.text)
         self.assertEqual(stat.S_IMODE(out.stat().st_mode), 0o600)
         dialog.save()  # never overwrites
-        self.assertIn("nothing was written", dialog.done.text())
+        self.assertIn("nothing was written", dialog.status.text())
 
     def test_history_offers_it(self):
         self.win.set_installer(str(self.setup))

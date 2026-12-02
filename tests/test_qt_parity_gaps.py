@@ -237,7 +237,7 @@ class PreviewTests(GapBase):
         self.win.resize(1440, 900)
         QTest.qWait(30)
         self.assertTrue(self.win.runview.preview_bar.isVisible())
-        self.assertEqual(self.win.scroll.verticalScrollBar().maximum(), 0)
+        self.assertEqual(self.win.scroll_area.verticalScrollBar().maximum(), 0)
         self.win.resize(900, 800)  # narrow: the row would not fit, so step 4 waits for a run
         QTest.qWait(30)
         self.assertTrue(self.win.runview.isHidden())
@@ -261,7 +261,7 @@ class ResetDefaultsTests(GapBase):
         self.assertTrue(page.reset_btn.isVisibleTo(self.win))
         page.reset_btn.click()
         self.assertEqual(installprefs.load(), installprefs.InstallPrefs())
-        for box in (page.detailed, page.scan, page.changes, page.find):
+        for box in (page.detailed, page.scan, page.changes, page.find_box):
             self.assertFalse(box.isChecked())
         self.assertEqual(page.status.text(), "Defaults reset.")
         self.assertFalse(self.win.switches["detailed_log"].isChecked())
