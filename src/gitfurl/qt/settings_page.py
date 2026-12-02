@@ -297,6 +297,13 @@ class SettingsPage:
         self.scan.setChecked(self.scan_shown)
         self.loading = False
 
+    def scan_start_known(self, on: bool) -> None:
+        """The window's start check ended (no saved choice): the box shows the result, unless
+        you changed the box here meanwhile."""
+        if self.scan.isChecked() != self.scan_shown:
+            return
+        self.scan_chosen(on)
+
     def language_picked(self, code: str) -> None:
         self.lang_note.setText(tr(code, "language_note"))
         self.changed()

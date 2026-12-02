@@ -7,6 +7,8 @@ its version probe are mocked), and no Wine runs. Skipped when PySide6 is not ins
 
 import os
 import shutil
+import subprocess
+import threading
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -15,6 +17,7 @@ from unittest import mock
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 try:
+    from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QLabel  # noqa: F401
 except ImportError as exc:  # PySide6 is optional
     raise unittest.SkipTest(f"PySide6 is not installed: {exc}") from exc
@@ -79,12 +82,41 @@ class ParityBase(QtBase):
         self.win.refresh()
 
 
+def checked(win):
+    """Wait until the window's background database check has delivered its result."""
+    wait_for(lambda: win.scan_start.reason != planview.SCAN_CHECKING, 20)
+    return win
+
+
+class FakeRunner:
+    """A scan.StoppableRunner stand-in: each call blocks until `release` is set (or stop()),
+    then answers as a clamscan --version with a database dated `when`. Runs nothing."""
+
+    release = None
+    when = None
+    calls: list = []
+
+    def __init__(self):
+        self.stopped = False
+
+    def __call__(self, argv, **kw):
+        FakeRunner.calls.append((list(argv), kw.get("timeout")))
+        while not FakeRunner.release.wait(0.02):
+            if self.stopped:
+                raise OSError("stopped")
+        line = f"ClamAV 1.4.3/27780/{FakeRunner.when.strftime('%a %b %d %H:%M:%S %Y')}\n"
+        return subprocess.CompletedProcess(argv, 0, line.encode(), b"")
+
+    def stop(self):
+        self.stopped = True
+
+
 class ScanStartTests(ParityBase):
     """The switch's first state: on when ClamAV is usable and its database at most 7 days old
-    (a fake clamscan's --version, run through planview.scan_start_state), else off with the
-    reason; a saved choice wins. Offscreen."""
+    (a fake clamscan's --version, checked in the background by planview.ScanStartCheck), else
+    off with the reason; a saved choice wins. Offscreen."""
 
-    def window(self, days_old: float):
+    def window(self, days_old: float, wait: bool = True):
         fake = fake_clamscan(self.base / "bin", datetime.now() - timedelta(days=days_old))
         patcher = mock.patch("gitfurl.scan.find_clamscan", return_value=fake)
         patcher.start()
@@ -92,7 +124,129 @@ class ScanStartTests(ParityBase):
         win = qw.BookletWindow(which=with_clamscan(fake))
         self.addCleanup(win.close)
         win.set_installer(str(self.setup))
-        return win
+        return checked(win) if wait else win
+
+    def blocked(self, days_old: float):
+        """Start checks answered by FakeRunner, held until the returned Event is set."""
+        release = threading.Event()
+        self.addCleanup(release.set)
+        FakeRunner.release, FakeRunner.calls = release, []
+        FakeRunner.when = datetime.now() - timedelta(days=days_old)
+        patcher = mock.patch("gitfurl.scan.StoppableRunner", FakeRunner)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return release
+
+    def test_the_window_shows_before_the_check_ends(self):
+        release = self.blocked(1)
+        win = self.window(1, wait=False)
+        win.show()
+        QTest.qWait(50)
+        self.assertTrue(win.isVisible())
+        self.assertEqual(win.scan_start.reason, planview.SCAN_CHECKING)
+        self.assertEqual(win.scan_note.text(), planview.SCAN_CHECKING)
+        self.assertFalse(win.opts.scan)  # "checking" is never on
+        self.assertFalse(win.scan_check.isChecked())
+        self.assertTrue(win.scan_check.isEnabled())
+        self.assertNotEqual(win.page.stages[0], "Scan the installer")
+        self.assertEqual(FakeRunner.calls[0][1], scan.START_TIMEOUT_S)
+        release.set()
+        checked(win)  # the switch follows when the check ends
+        self.assertTrue(win.opts.scan)
+        self.assertTrue(win.scan_check.isChecked())
+        self.assertEqual(win.scan_note.text(), planview.SCAN_NOTE)
+        self.assertTrue(win.settings.scan.isChecked())
+        self.assertIsNone(qw.installprefs.load().scan)
+
+    def test_a_stale_result_turns_nothing_on(self):
+        release = self.blocked(30)
+        win = self.window(30, wait=False)
+        release.set()
+        checked(win)
+        self.assertFalse(win.opts.scan)
+        self.assertIn("ClamAV database 30 days old (over 7)", win.scan_note.text())
+
+    def test_turning_the_switch_during_the_check_wins(self):
+        release = self.blocked(1)
+        win = self.window(1, wait=False)
+        win.scan_check.click()  # on, yours
+        win.scan_check.click()  # and off again: saved as your choice
+        self.assertIs(qw.installprefs.load().scan, False)
+        release.set()
+        QTest.qWait(300)  # the result, if any, has arrived: it must not turn the switch on
+        self.assertFalse(win.opts.scan)
+        self.assertFalse(win.scan_check.isChecked())
+
+    def test_a_running_task_keeps_the_switch_and_takes_only_the_reason(self):
+        release = self.blocked(1)
+        win = self.window(1, wait=False)
+        win.task = {"control": None, "worker": None}
+        try:
+            release.set()
+            checked(win)
+            self.assertFalse(win.opts.scan)
+            self.assertFalse(win.scan_start.on)
+            self.assertEqual(win.scan_start.reason, planview.SCAN_NOTE)
+        finally:
+            win.task = None
+
+    def test_approving_while_checking_uses_the_switch_as_it_is(self):
+        release = self.blocked(1)
+        win = self.window(1, wait=False)
+        win.confirm = self.win.confirm  # the recorded dialogs, answered No
+        win.opts.memory_limit = False
+        with mock.patch("gitfurl.route.perform_native", side_effect=AssertionError("ran")):
+            win.install_clicked()
+        full = self.full(self.dialog("Install this game?"))
+        self.assertNotIn("ClamAV scan first", full)
+        release.set()
+
+    def test_a_result_after_close_is_ignored(self):
+        release = self.blocked(1)
+        win = self.window(1, wait=False)
+        probe = win.db_check
+        win.close()
+        self.assertTrue(probe.closed)
+        release.set()
+        QTest.qWait(300)
+        self.assertEqual(win.scan_start.reason, planview.SCAN_CHECKING)
+        self.assertFalse(win.opts.scan)
+
+    def test_settings_reset_and_save_check_again_in_the_background(self):
+        release = self.blocked(1)
+        release.set()
+        win = checked(self.window(1, wait=False))
+        self.assertTrue(win.opts.scan)
+        release.clear()
+        FakeRunner.calls = []
+        win.settings.scan.setChecked(False)
+        win.settings.save()  # your choice: decided at once, no check
+        self.assertEqual(FakeRunner.calls, [])
+        self.assertFalse(win.opts.scan)
+        win.settings.reset_install()  # no choice again: checked in the background
+        self.assertEqual(win.scan_start.reason, planview.SCAN_CHECKING)
+        self.assertFalse(win.scan_check.isChecked())
+        release.set()
+        checked(win)
+        self.assertTrue(win.scan_check.isChecked())
+        self.assertTrue(win.settings.scan.isChecked())
+        release.clear()
+        win.settings.detailed.setChecked(True)
+        win.settings.save()  # still no choice: Save checks again the same way
+        self.assertEqual(win.scan_start.reason, planview.SCAN_CHECKING)
+        release.set()
+        checked(win)
+        self.assertTrue(win.scan_check.isChecked())
+        self.assertIsNone(qw.installprefs.load().scan)
+
+    def test_a_saved_choice_runs_no_check(self):
+        release = self.blocked(1)
+        qw.installprefs.save_scan_choice(True)
+        win = self.window(30, wait=False)
+        self.assertTrue(win.scan_check.isChecked())
+        self.assertEqual(win.scan_start.reason, planview.SCAN_NOTE)
+        self.assertEqual(FakeRunner.calls, [])
+        release.set()
 
     def test_fresh_database_starts_on(self):
         win = self.window(1)
@@ -139,6 +293,7 @@ class ScanStartTests(ParityBase):
         self.assertFalse(win.scan_check.isChecked())
         win.settings.reset_install()  # back to no choice: the automatic start again
         self.assertIsNone(qw.installprefs.load().scan)
+        checked(win)
         self.assertTrue(win.scan_check.isChecked())
         self.assertTrue(win.settings.scan.isChecked())
 

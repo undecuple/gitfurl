@@ -910,6 +910,89 @@ class DefaultTests(Fixture):
         self.assertFalse(self.rec.exists())
 
 
+class StartCheckTests(Fixture):
+    """The windows' background start check (planview.ScanStartCheck, scan.StoppableRunner),
+    with the fake clamscan; no toolkit."""
+
+    def test_nothing_to_check_for_a_saved_choice_or_without_clamscan(self):
+        self.assertEqual(planview.scan_start_now(True, self.clamscan),
+                         planview.ScanStart(True, planview.SCAN_NOTE, True))
+        self.assertEqual(planview.scan_start_now(None, None),
+                         planview.ScanStart(False, planview.SCAN_MISSING, False))
+        self.assertIsNone(planview.scan_start_now(None, self.clamscan))
+        st = planview.scan_checking()
+        self.assertEqual((st.on, st.available, st.reason),
+                         (False, True, planview.SCAN_CHECKING))
+
+    def test_a_kept_switch_takes_only_the_reason(self):
+        cur = planview.ScanStart(False, planview.SCAN_NOTE, True)
+        res = planview.ScanStart(True, planview.SCAN_NOTE, True)
+        self.assertEqual(planview.scan_check_result(planview.scan_checking(), res, False), res)
+        stale = planview.ScanStart(False, "Off at the start: x", True)
+        self.assertEqual(planview.scan_check_result(cur, stale, True),
+                         planview.ScanStart(False, "Off at the start: x", True))
+        self.assertFalse(planview.scan_check_result(cur, res, True).on)
+
+    def test_the_start_check_uses_its_own_time_limit(self):
+        seen = []
+
+        def runner(argv, **kw):
+            seen.append(kw["timeout"])
+            raise subprocess.TimeoutExpired(argv, kw["timeout"])
+
+        info = scan.database_info(self.clamscan, runner=runner, timeout=scan.START_TIMEOUT_S)
+        self.assertEqual(seen, [3])
+        self.assertIn("timed out after 3s", info.problem)
+        self.assertEqual(scan.VERSION_TIMEOUT_S, 5)
+
+    def test_the_result_is_delivered_once_and_a_newer_check_replaces_it(self):
+        self.fake_clamscan(version=ctime_line(datetime.now() - timedelta(days=1)))
+        got = []
+        done = threading.Event()
+        check = planview.ScanStartCheck(lambda t, st: (got.append((t, st)), done.set()))
+        ticket = check.start(self.clamscan)
+        self.assertTrue(done.wait(20))
+        self.assertTrue(check.is_current(ticket))
+        self.assertEqual(got, [(ticket, planview.ScanStart(True, planview.SCAN_NOTE, True))])
+        check.cancel()
+        self.assertFalse(check.is_current(ticket))
+        check.close()
+        self.assertFalse(check.pending())
+
+    def test_close_ends_the_check_in_progress_and_drops_its_result(self):
+        self._script(self.bin / "clamscan",
+                     f'echo $$ > "{self.pid}"\nexec {shutil.which("sleep")} 30\n')
+        got = []
+        check = planview.ScanStartCheck(lambda t, st: got.append(st))
+        check.start(self.clamscan)
+        deadline = time.monotonic() + 10
+        while not (self.pid.exists() and self.pid.read_text().strip()):
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.02)
+        started = time.monotonic()
+        check.close()  # ends the call's own process group
+        while group_alive(int(self.pid.read_text())):
+            self.assertLess(time.monotonic() - started, 5)
+            time.sleep(0.02)
+        time.sleep(0.3)  # the thread has seen its call end: nothing delivered
+        self.assertEqual(got, [])
+        self.assertFalse(check.pending())
+
+    def test_the_runner_ends_a_call_over_its_time_limit(self):
+        sleeper = self._script(self.bin / "slow",
+                               f'echo $$ > "{self.pid}"\nexec {shutil.which("sleep")} 30\n')
+        runner = scan.StoppableRunner()
+        started = time.monotonic()
+        with self.assertRaises(subprocess.TimeoutExpired):
+            runner([sleeper], capture_output=True, timeout=0.5, check=False,
+                   stdin=subprocess.DEVNULL)
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertFalse(group_alive(int(self.pid.read_text())))
+        runner.stop()
+        with self.assertRaises(OSError):
+            runner([sleeper], timeout=1)
+
+
 class GuiTests(Fixture):
     def test_option_state(self):
         from gitfurl.gui import SCAN_NOTE, scan_option_state
@@ -939,32 +1022,97 @@ class GuiTests(Fixture):
         run.assert_not_called()
         popen.assert_not_called()
 
-    def window(self, clamscan):
+    # the classic window's own start check, with the drive steps below (Tk; xvfb-run)
+    # No modal can open: every message box, file and text dialog and the approval are
+    # recorded and answered No/cancel (a machine without Wine reaches other dialogs).
+    WINDOW_HEAD = '''
+        import json, os, sys, threading, time
+        import gitfurl.scan as s
+        from tkinter import filedialog, messagebox, simpledialog
+        from gitfurl.planview import SCAN_CHECKING
+        dialogs = []
+
+        def no_dialog(name, answer):
+            def record(*a, **k):
+                dialogs.append([name, " ".join(str(x) for x in a[:2])])
+                return answer
+            return record
+
+        for _name in ("showinfo", "showwarning", "showerror"):
+            setattr(messagebox, _name, no_dialog(_name, "ok"))
+        for _name in ("askquestion", "askokcancel", "askyesno", "askyesnocancel",
+                      "askretrycancel"):
+            setattr(messagebox, _name, no_dialog(_name, False))
+        for _name in ("askopenfilename", "askopenfilenames", "asksaveasfilename",
+                      "askdirectory"):
+            setattr(filedialog, _name, no_dialog(_name, ""))
+        for _name in ("askstring", "askinteger", "askfloat"):
+            setattr(simpledialog, _name, no_dialog(_name, None))
+        s.find_clamscan = lambda: CLAMSCAN
+        import gitfurl.gui as g
+        approvals = []
+        g.ask_approval = lambda _root, title, _summary, full, *_a, **_k: (
+            approvals.append(full) or False)
+
+        def pump(root, cond, seconds=20):
+            end = time.monotonic() + seconds
+            while not cond() and time.monotonic() < end:
+                root.update()
+                time.sleep(0.02)
+            return cond()
+
+        def checked(root, ui):
+            return pump(root, lambda: ui["scan_reason"]["text"] != SCAN_CHECKING)
+    '''
+    # a scan.StoppableRunner stand-in that holds each call until `release` is set; runs nothing
+    BLOCKED = '''
+        import subprocess
+        release = threading.Event()
+        calls = []
+
+        class FakeRunner:
+            def __init__(self):
+                self.stopped = False
+
+            def __call__(self, argv, **kw):
+                calls.append(kw.get("timeout"))
+                while not release.wait(0.02):
+                    if self.stopped:
+                        raise OSError("stopped")
+                return subprocess.CompletedProcess(argv, 0, VERSION.encode() + b"\\n", b"")
+
+            def stop(self):
+                self.stopped = True
+
+        s.StoppableRunner = FakeRunner
+    '''
+    PLAIN = '''
+        def drive(root, ui):
+            for _ in range(30):
+                root.update()
+            checked(root, ui)
+            sw = ui["scan_switch"]["w"]
+            r = {"value": ui["scan_var"].get(), "enabled": sw.enabled,
+                 "reason": ui["scan_reason"]["text"]}
+            sw._toggle()
+            r["after_toggle"] = ui["scan_var"].get()
+            print("RESULT " + json.dumps(r))
+            root.destroy()
+    '''
+
+    def window(self, clamscan, drive=PLAIN, version=""):
         if shutil.which("xvfb-run") is None:
             self.skipTest("xvfb-run not available")
         try:
             import tkinter  # noqa: F401
         except ImportError:
             self.skipTest("tkinter not installed")
-        code = textwrap.dedent(f'''
-            import json, sys
-            import gitfurl.scan as s
-            s.find_clamscan = lambda: {clamscan!r}
-            from gitfurl.gui import main
-
-            def drive(root, ui):
-                for _ in range(30):
-                    root.update()
-                sw = ui["scan_switch"]["w"]
-                r = {{"value": ui["scan_var"].get(), "enabled": sw.enabled,
-                      "reason": ui["scan_reason"]["text"]}}
-                sw._toggle()
-                r["after_toggle"] = ui["scan_var"].get()
-                print("RESULT " + json.dumps(r))
-                root.destroy()
-
-            sys.exit(main(start="details", driver=drive))
-        ''')
+        code = (f"CLAMSCAN = {clamscan!r}\nVERSION = {version!r}\n"
+                + textwrap.dedent(self.WINDOW_HEAD)
+                + (textwrap.dedent(self.BLOCKED) if version else "")
+                + "from gitfurl.gui import main\n"
+                + textwrap.dedent(drive)
+                + "sys.exit(main(start='details', driver=drive))\n")
         env = {**os.environ, "PYTHONPATH": SRC, "HOME": str(self.t / "home"),
                "XDG_DATA_HOME": str(self.t / "data"), "XDG_STATE_HOME": str(self.t / "state"),
                "XDG_CONFIG_HOME": str(self.t / "config")}  # never the user's saved defaults
@@ -1011,6 +1159,164 @@ class GuiTests(Fixture):
         self.assertIsNone(installprefs.save_scan_choice(
             False, self.config / "gitfurl" / "install-defaults.json"))
         self.assertFalse(self.window(self.clamscan)["value"])
+
+    def blocked_window(self, drive, days_old=1):
+        """The classic window with its start check held by FakeRunner (BLOCKED)."""
+        self.fake_clamscan()  # on PATH only; FakeRunner answers its --version
+        return self.window(self.clamscan, drive,
+                           ctime_line(datetime.now() - timedelta(days=days_old)))
+
+    def test_window_shows_before_the_check_ends_and_follows_it(self):
+        r = self.blocked_window('''
+            def drive(root, ui):
+                for _ in range(30):
+                    root.update()
+                r = {"mapped": bool(root.winfo_viewable()), "first": ui["scan_reason"]["text"],
+                     "first_value": ui["scan_var"].get(),
+                     "enabled": ui["scan_switch"]["w"].enabled}
+                release.set()
+                r["ended"] = checked(root, ui)
+                r.update(value=ui["scan_var"].get(), reason=ui["scan_reason"]["text"],
+                         timeouts=calls)
+                print("RESULT " + json.dumps(r))
+                root.destroy()
+        ''')
+        self.assertTrue(r["mapped"])
+        self.assertEqual(r["first"], planview.SCAN_CHECKING)
+        self.assertFalse(r["first_value"])  # "checking" is never on
+        self.assertTrue(r["enabled"])
+        self.assertTrue(r["ended"])
+        self.assertTrue(r["value"])
+        self.assertEqual(r["reason"], planview.SCAN_NOTE)
+        self.assertEqual(r["timeouts"], [scan.START_TIMEOUT_S])
+        self.assertIsNone(self.saved())
+
+    def test_window_toggle_during_the_check_wins(self):
+        r = self.blocked_window('''
+            def drive(root, ui):
+                for _ in range(10):
+                    root.update()
+                ui["scan_switch"]["w"]._toggle()  # on, yours
+                ui["scan_switch"]["w"]._toggle()  # and off again
+                release.set()
+                pump(root, lambda: False, 0.5)
+                print("RESULT " + json.dumps({"value": ui["scan_var"].get()}))
+                root.destroy()
+        ''')
+        self.assertFalse(r["value"])
+        self.assertIs(self.saved(), False)
+
+    def test_window_ignores_a_result_after_close(self):
+        r = self.blocked_window('''
+            def drive(root, ui):
+                for _ in range(10):
+                    root.update()
+                ui["scan_check"].close()  # as the window's close does
+                release.set()
+                pump(root, lambda: False, 0.5)
+                print("RESULT " + json.dumps({"value": ui["scan_var"].get(),
+                                              "reason": ui["scan_reason"]["text"]}))
+                root.destroy()
+        ''')
+        self.assertFalse(r["value"])
+        self.assertEqual(r["reason"], planview.SCAN_CHECKING)
+
+    def test_window_a_run_keeps_the_switch_when_the_check_ends_during_it(self):
+        r = self.blocked_window('''
+            def drive(root, ui):
+                check = ui["scan_check"]
+                r = {}
+                # 1: the run's own poll takes the result, then the run ends
+                ui["start_busy"]("Testing", "prefix")
+                release.set()
+                pump(root, lambda: not check.pending())
+                r["during"] = ui["scan_reason"]["text"]
+                ui["results"].put(("error", RuntimeError("test run")))
+                ui["poll"]("prefix")
+                pump(root, lambda: False, 0.3)
+                r["run_end"] = (ui["busy"]["on"], ui["scan_var"].get(),
+                                ui["scan_reason"]["text"])
+                # 2: the run ends another way (end_busy only, as after an exception)
+                release.clear()
+                ui["save_install_defaults"]()  # no choice saved: checked again
+                ui["start_busy"]("Testing", "prefix")
+                release.set()
+                pump(root, lambda: not check.pending())
+                ui["end_busy"]()
+                pump(root, lambda: False, 0.3)
+                r["end_busy"] = (ui["scan_var"].get(), ui["scan_reason"]["text"])
+                print("RESULT " + json.dumps(r))
+                root.destroy()
+        ''')
+        self.assertEqual(r["during"], planview.SCAN_CHECKING)  # not taken while busy, yet
+        self.assertEqual(r["run_end"], [False, False, planview.SCAN_NOTE])  # reason only
+        self.assertEqual(r["end_busy"], [False, planview.SCAN_NOTE])
+        self.assertIsNone(self.saved())
+
+    def test_window_approval_while_checking_has_no_scan(self):
+        # a fake wine, alone in its folder, so the approval is reached also where there is
+        # no Wine (it is never run: the approval is answered No)
+        wine_dir = self.t / "wine-bin"
+        wine_dir.mkdir()
+        self._script(wine_dir / "wine", "exit 0\n")
+        r = self.blocked_window('''
+            os.environ["PATH"] = WINE_DIR + os.pathsep + os.environ.get("PATH", "")
+
+            def drive(root, ui):
+                for _ in range(10):
+                    root.update()
+                ui["memory_var"].set(False)
+                ui["installer_var"].set(INSTALLER)
+                pump(root, lambda: False, 0.3)
+                first = ui["scan_reason"]["text"]
+                ui["run_clicked"]()
+                release.set()
+                print("RESULT " + json.dumps({"first": first, "seen": approvals,
+                                              "dialogs": dialogs}))
+                root.destroy()
+        '''.replace("INSTALLER", repr(str(self.installer)))
+           .replace("WINE_DIR", repr(str(wine_dir))))
+        self.assertEqual(r["first"], planview.SCAN_CHECKING)
+        self.assertEqual(r["dialogs"], [])
+        self.assertEqual(len(r["seen"]), 1, r)
+        self.assertNotIn("ClamAV", r["seen"][0])
+        self.assertNotIn("scan command", r["seen"][0])
+
+    def test_window_reset_and_save_check_again_in_the_background(self):
+        r = self.blocked_window('''
+            def drive(root, ui):
+                release.set()
+                checked(root, ui)
+                ui["scan_switch"]["w"]._toggle()  # off: your choice
+                release.clear()
+                ui["save_install_defaults"]()  # Save with a choice: nothing checked
+                r = {"after_save": ui["scan_reason"]["text"], "save_calls": len(calls)}
+                ui["save_install_defaults"](True)  # Reset: no choice, checked again
+                r.update(after_reset=ui["scan_reason"]["text"], off=ui["scan_var"].get())
+                release.set()
+                r["ended"] = checked(root, ui)
+                r["value"] = ui["scan_var"].get()
+                r["calls"] = len(calls)
+                release.clear()
+                ui["save_install_defaults"]()  # Save with no choice: checked again too
+                r["after_save2"] = ui["scan_reason"]["text"]
+                release.set()
+                r["ended2"] = checked(root, ui)
+                r["calls2"] = len(calls)
+                print("RESULT " + json.dumps(r))
+                root.destroy()
+        ''')
+        self.assertEqual(r["after_save"], planview.SCAN_NOTE)
+        self.assertEqual(r["save_calls"], 1)
+        self.assertEqual(r["after_reset"], planview.SCAN_CHECKING)
+        self.assertFalse(r["off"])
+        self.assertTrue(r["ended"])
+        self.assertTrue(r["value"])
+        self.assertEqual(r["after_save2"], planview.SCAN_CHECKING)
+        self.assertTrue(r["ended2"])
+        self.assertEqual(r["calls2"], 3)
+        self.assertEqual(r["calls"], 2)
+        self.assertIsNone(self.saved())
 
 
 if __name__ == "__main__":

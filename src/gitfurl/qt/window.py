@@ -272,15 +272,22 @@ class Worker(QThread):
 
 
 class BookletWindow(QMainWindow):
+    # the start check's result, from its thread (planview.ScanStartCheck); queued to this one
+    scan_checked = Signal(int, object)
+
     def __init__(self, which=None):
         super().__init__()
         self.which = which or shutil.which  # looked up now, not when the module was read
         self.create_prefix = route.native_prefix_create  # how a native run makes its prefix
         # the saved defaults (Settings): the detailed log, the changes report and the
         # installed-program guess start as saved; the scan as you chose it, or else on when
-        # ClamAV is usable and its database is fresh (planview.scan_start_state)
+        # ClamAV is usable and its database is fresh (planview.scan_start_state), checked in
+        # the background: the window shows at once, the switch off and "Checking ..." meanwhile
         prefs = installprefs.load()
-        self.scan_start = core.scan_start_state(prefs.scan, self.clamscan())
+        self.scan_touched = False  # you turned the scan switch while the check ran
+        self.db_check = core.ScanStartCheck(self.scan_checked.emit)
+        self.scan_checked.connect(self._scan_checked)
+        self.scan_start = self._scan_begin(prefs.scan)
         self.opts = model.Options(detailed_log=prefs.detailed_log, scan=self.scan_start.on,
                                   show_changes=prefs.show_changes,
                                   find_program=prefs.find_program,
@@ -838,11 +845,41 @@ class BookletWindow(QMainWindow):
     def apply_settings(self, view, install) -> None:
         """After Settings' Save: the text size now, the detailed-log switch for new runs."""
         self._apply_text_size(view)
-        self.scan_start = core.scan_start_state(install.scan, self.clamscan())
         if not self.busy():
+            self.scan_start = self._scan_begin(install.scan)  # with no choice: checked again
             for key in ("detailed_log", "show_changes", "find_program", "mute_setup"):
                 self.switches[key].setChecked(getattr(install, key))
             self.switches["scan"].setChecked(self.scan_start.on)
+            self.refresh()
+
+    def _scan_begin(self, saved) -> core.ScanStart:
+        """How the scan switch starts: a saved choice or no clamscan decide now (nothing run);
+        otherwise "checking" (off) while the database is checked in the background
+        (planview.ScanStartCheck), and _scan_checked applies the result."""
+        path = self.clamscan()
+        now = core.scan_start_now(saved, path)
+        if now is not None:
+            self.db_check.cancel()
+            return now
+        self.scan_touched = False
+        self.db_check.start(path)
+        return core.scan_checking()
+
+    def _scan_checked(self, ticket: int, result) -> None:
+        """The start check ended (on this thread, through the signal). A late or replaced
+        result is dropped; when you turned the switch meanwhile or a run has started, only
+        the reason line changes."""
+        if not self.db_check.is_current(ticket):
+            return
+        kept = self.scan_touched or self.busy()
+        self.scan_start = core.scan_check_result(self.scan_start, result, kept)
+        box = self.switches.get("scan")
+        if not kept:
+            if box is not None:
+                box.setChecked(self.scan_start.on)
+            if getattr(self, "settings", None) is not None:
+                self.settings.scan_start_known(self.scan_start.on)
+        self.refresh()
 
     def clamscan(self) -> str | None:
         """clamscan on PATH, through the window's PATH lookup (`which`), absolute only."""
@@ -852,6 +889,7 @@ class BookletWindow(QMainWindow):
     def scan_clicked(self, on: bool) -> None:
         """You turned the scan switch: saved as your choice, which then wins over the
         automatic start (installprefs.save_scan_choice)."""
+        self.scan_touched = True
         self.scan_start = core.ScanStart(bool(on), core.SCAN_NOTE, True)
         problem = installprefs.save_scan_choice(on)
         if problem:
@@ -920,6 +958,7 @@ class BookletWindow(QMainWindow):
         if prefs.remember_size:
             viewprefs.save(replace(prefs, size=f"{self.width()}x{self.height()}"))
         self.detach_disc()  # the run has ended; a failure is shown and tried again at exit
+        self.db_check.close()  # ends a start check still running; its result is dropped
         super().closeEvent(event)
 
     def _row(self, lay, widget, note):
