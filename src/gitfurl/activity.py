@@ -48,6 +48,8 @@ class Snapshot:
     block: int = 0  # 1-based, in its archive
     blocks: int = 0
     method: str = ""
+    archive_index: int = 0  # 1-based place of the archive among the run's (0: not known)
+    archives: int = 0
     block_comp: int = 0  # the block's stored size
     block_read: int = 0  # ... of it read from the archive so far
     block_out: int = 0  # bytes decoded for its files so far
@@ -86,6 +88,8 @@ class _Block:
     files: int
     parts: list  # (name, reader) from the stored data to the file data
     t0: float
+    archive_index: int = 0
+    archives: int = 0
     files_done: int = 0
     current: str | None = None
 
@@ -132,10 +136,11 @@ class Activity:
             self._marks = _Marks(t_sig=self._t0, t_out=self._t0, t_read=self._t0)
 
     def begin_block(self, archive: str, index: int, blocks: int, method: str, comp: int,
-                    size: int, files: int, parts: list) -> None:
+                    size: int, files: int, parts: list, archive_index: int = 0,
+                    archives: int = 0) -> None:
         with self._lock:
             self._block = _Block(clean(archive, 80), index, blocks, method, comp, size, files,
-                                 list(parts), self.clock())
+                                 list(parts), self.clock(), archive_index, archives)
 
     def file_start(self, name: str) -> None:
         b = self._block
@@ -206,6 +211,7 @@ class Activity:
                 active=b is not None, elapsed_s=now - self._t0,
                 archive=b.archive if b else "", block=b.index + 1 if b else 0,
                 blocks=b.blocks if b else 0, method=b.method if b else "",
+                archive_index=b.archive_index if b else 0, archives=b.archives if b else 0,
                 block_comp=b.comp if b else 0, block_read=read, block_out=out,
                 block_size=b.size if b else 0, files_done=b.files_done if b else 0,
                 files=b.files if b else 0, current_file=b.current if b else None,
@@ -320,6 +326,12 @@ def _stage_line(v: StageView) -> str:
     return f"{text}; {v.detail}" if v.detail else text
 
 
+def _of_archives(s: Snapshot) -> str:
+    """', archive 2 of 3' when the run has more than one archive (added at the end of the
+    line, so the start of the line stays as before)."""
+    return f", archive {s.archive_index} of {s.archives}" if s.archives > 1 else ""
+
+
 def block_lines(s: Snapshot) -> list[str]:
     """The multi-line block (terminal and window): block, stages, file, rates, estimate."""
     if s.finished and not s.active:
@@ -328,7 +340,8 @@ def block_lines(s: Snapshot) -> list[str]:
     if not s.active:
         return [f"native unpack: {duration_text(s.elapsed_s)}; between data blocks; "
                 f"{s.run_files_done} of {s.run_files} files written"]
-    lines = [f"native unpack: data block {s.block} of {s.blocks} in {s.archive} ({s.method})",
+    lines = [f"native unpack: data block {s.block} of {s.blocks} in {s.archive} ({s.method})"
+             + _of_archives(s),
              f"  archive read: {size_text(s.block_read)} of {size_text(s.block_comp)} "
              f"({s.block_pct:.0f} % of this block); decoded {size_text(s.block_out)} of "
              f"{size_text(s.block_size)}"]
@@ -358,7 +371,8 @@ def one_line(s: Snapshot) -> str:
             f"{s.block_pct:.0f} % of this block, decoded {size_text(s.block_out)}, files "
             f"{s.files_done}/{s.files}, {_rate(s.read_bps)} read{eta}"
             + (f"; {busy}" if busy else "")
-            + (f"; {quiet}" if quiet else f"; last change {duration_text(s.changed_s)} ago"))
+            + (f"; {quiet}" if quiet else f"; last change {duration_text(s.changed_s)} ago")
+            + (f"; archive {s.archive_index} of {s.archives}" if s.archives > 1 else ""))
 
 
 def panel_text(s: Snapshot | None) -> str:

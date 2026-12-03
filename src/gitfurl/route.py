@@ -584,6 +584,19 @@ class NativeResult:
     lines: list[str]
 
 
+@dataclass(frozen=True)
+class NativePlace:
+    """Where a native unpack is: the archive (its file name without the extension, printable
+    characters only), its place among the plan's archives (1-based) and the data block's
+    method chain in gitfurl's own stage names (farc.Method.kind, joined with "+"; never the
+    archive's own text)."""
+
+    archive: str
+    index: int
+    count: int
+    method: str
+
+
 def _rate_text(done: int, total: int, elapsed: float) -> str:
     pct = 100.0 * done / total if total else 100.0
     rate = done / elapsed if elapsed > 0 else 0.0
@@ -600,11 +613,14 @@ def _rate_text(done: int, total: int, elapsed: float) -> str:
 def run_native(plan: NativeInstallPlan, cancel=None, on_line=None, detailed_log: bool = False,
                progress_interval: float = 10.0, env: dict[str, str] | None = None,
                scan_summary: str | None = None, clock=time.monotonic,
-               on_progress=None, timeline=None, activity=None) -> NativeResult:
+               on_progress=None, timeline=None, activity=None,
+               on_place=None) -> NativeResult:
     """Unpack an approved native plan. The prefix must exist. Starts no process.
 
     `on_line(text)` receives throttled progress lines and `on_progress(done, total, elapsed)`
     the same samples as numbers (both on this thread; there is no progress thread).
+    `on_place(NativePlace)` is told, on this thread, as each data block starts: which archive
+    of how many and the block's method chain; the event log's progress events carry the same.
     `timeline` (a gitfurl.timeline.Timeline) gets a row for each step and is saved next to
     the log. `activity` (a gitfurl.activity.Activity) is kept up to date for a live view, and
     each block's stage rows go into the log and the timeline either way. Raises
@@ -640,6 +656,8 @@ def run_native(plan: NativeInstallPlan, cancel=None, on_line=None, detailed_log:
 
     t0 = clock()
     last = [t0]
+    order = {id(ap): i for i, ap in enumerate(xplan.archives)}
+    where: list[NativePlace | None] = [None]
 
     def progress(done: int, total: int) -> None:
         now = clock()
@@ -647,7 +665,11 @@ def run_native(plan: NativeInstallPlan, cancel=None, on_line=None, detailed_log:
             return
         last[0] = now
         pct = round(100.0 * done / total, 2) if total else 100.0
-        event("progress", bytes_written=done, total_bytes=total, percent=pct)
+        place = where[0]
+        extra = {} if place is None else {"archive": place.archive,
+                                          "archive_index": place.index,
+                                          "archives": place.count, "method": place.method}
+        event("progress", bytes_written=done, total_bytes=total, percent=pct, **extra)
         if on_line is not None:
             on_line(_rate_text(done, total, now - t0))
         if on_progress is not None:
@@ -687,6 +709,11 @@ def run_native(plan: NativeInstallPlan, cancel=None, on_line=None, detailed_log:
                                         log_path)
 
             def on_event(kind, ap, *details):
+                if kind == "block":
+                    where[0] = NativePlace(clean(ap.path.stem, 80), order.get(id(ap), 0) + 1,
+                                           len(xplan.archives), details[1].method.kind)
+                    if on_place is not None:
+                        on_place(where[0])
                 if kind == "block_end":
                     k, _blk, rows, _secs = details
                     for row in rows:
@@ -1055,7 +1082,7 @@ def perform_native(plan: NativeInstallPlan, control: NativeControl, *, memory_li
                    on_progress=None, on_note=None, detailed_log: bool = False,
                    progress_interval: float = 3.0, env: dict[str, str] | None = None,
                    create=native_prefix_create, run=run_native,
-                   timeline=None, activity=None) -> NativeOutcome:
+                   timeline=None, activity=None, on_place=None) -> NativeOutcome:
     """Run an approved native plan, in the command line's order: the ClamAV scan (if any),
     the prefix creation (if asked), then the unpack. Meant for a worker thread.
 
@@ -1127,7 +1154,8 @@ def perform_native(plan: NativeInstallPlan, control: NativeControl, *, memory_li
                   progress_interval=progress_interval, env=env, scan_summary=summary,
                   on_progress=on_progress,
                   **({"timeline": timeline} if timeline is not None else {}),
-                  **({"activity": activity} if activity is not None else {}))
+                  **({"activity": activity} if activity is not None else {}),
+                  **({"on_place": on_place} if on_place is not None else {}))
     except ExtractRefused as exc:
         if exc.stopped:
             return NativeOutcome(130, "Stopped before the unpack. Nothing was unpacked.",

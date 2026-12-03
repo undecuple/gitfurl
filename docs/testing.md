@@ -58,6 +58,14 @@ Real data (approved for this run; run by the project, reported here): on 2026-12
 
 Not tested: any other real stream, and any stream written by a later version of the precompressor; whether a later version actually changes any of these fields. A later version that keeps every field inside the 0.7.9 values and changes only what a value means is not caught by these checks; the exact-to-the-end rule, the recorded piece sizes and the files' checksums remain the only guard there.
 
+## The archive line (2026-12-03, UTC)
+Synthetic installers and archives only (`tests/inno_writer.py`, `tests/farc_writer.py`), a temporary `XDG_CONFIG_HOME` in every test that writes settings; no Wine, no real installer.
+
+- `tests/test_native_place.py` (no window): the real `route.run_native` on the synthetic two-archive installer gives `NativePlace` rows `NAME-01, 1 of 2, lzma`, then `NAME-02, 2 of 2, rep+exe+delta+lzma` and `storing`; place callbacks precede the corresponding progress samples; the method is always gitfurl's stage names (never the archive's `lzma:1mb`-style text); the event log's `progress` events keep their old keys and add the four new ones; a caller without `on_place` still works; `perform_native` passes it through; the `--progress` printer's block and one-line forms end with the archive count during each archive's block, and a one-archive run's line is as before; `planview.method_words` and `native_place_text`.
+- `tests/test_qt_place.py` (offscreen): the footer shows "data1 · archive 1 of 2 · srep + lzma" beside the rate line from a stand-in run; the real unpack of the synthetic two-archive installer shows both archives' lines with byte samples suppressed. The stand-in changes archives and methods with no byte samples, and those changes reach the footer and its spoken value. A long archive name is shortened in the footer. A gated stand-in checks that a new run clears the previous archive line before the first place reaches the window.
+
+Not tested: the archive line during a real installer's unpack.
+
 ## Setup's own message boxes, and the payload read after Setup closes its archives (2026-11-30, UTC)
 Cause: in a real headless unattended run (2026-11-30), Setup's script showed a plain message box after "Installation process succeeded."; Inno's log ended with `Message box (OK):` and its text, and the run waited for an hour with the note "possibly stalled". The log wording relied on (`Message box (<buttons>):`, `User chose <answer>.`, `MsgBox failed.`, `Defaulting to <answer> for suppressed message box (<buttons>):`, and the buttons texts) was read from Inno Setup's source (`Projects/Src/Setup.MainFunc.pas`, `LogMsgBox`, `LoggedMsgBox`, `GetButtonsText`, `GetMessageBoxResultText`) on 2026-11-30; the indented text lines are as in that run's log.
 
