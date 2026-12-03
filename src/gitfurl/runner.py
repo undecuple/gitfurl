@@ -16,7 +16,7 @@ from gitfurl.prefixes import child_env as build_child_env
 from gitfurl.prefixes import MENU_LINE, prefix_path, setup_env, without_wine_menus
 from gitfurl.preflight import memory_available
 from gitfurl.procgroup import SigintGuard as _SigintGuard
-from gitfurl.procgroup import wineserver_for
+from gitfurl.procgroup import wine_server_locked, wine_server_stop_note, wineserver_for
 from gitfurl.progress import (
     CRASH_HANDLER_NAMES,
     QUIET_CPU_PCT,
@@ -163,12 +163,11 @@ CANCEL_REMAINS = (
 class RunControl:
     """Stops the run gitfurl started, and only that run.
 
-    The installer is started in its own process group, so a stop signals that group and
-    nothing else: never a process found by name, never another Wine session. For the wine
-    runtime, after the group has ended, the Wine server of this run's own prefix is asked to
-    exit (`wineserver -k` with that WINEPREFIX), which also ends anything else running in
-    that dedicated prefix. Complete process-tree termination is not guaranteed: a program
-    that moved itself into another session is out of reach of a group signal.
+    The installer starts in its own process group, and Stop sends signals to that group.
+    For Wine outside portable mode, a read-only check before launch records whether this
+    prefix's Wine server is already running. Stop leaves an already-running server alone.
+    If the lock is free or the check is unavailable, Stop still asks that prefix's server
+    to exit with `wineserver -k`. Programs outside the group may keep running.
 
     A process-group id can be reused once the group is empty, so the group leader is kept
     unreaped until any stop has finished, every signal is sent under the lock, and nothing
@@ -193,6 +192,7 @@ class RunControl:
         self._server_argv: list[str] | None = None
         self._server_env: dict[str, str] | None = None
         self._server_configured = False
+        self._server_was_running: bool | None = None
 
     @property
     def started(self) -> bool:
@@ -217,6 +217,8 @@ class RunControl:
         with self._lock:
             if self.cancelled:
                 return None
+            if self._server_env is not None:
+                self._server_was_running = wine_server_locked(self._server_env)
             proc = popen_fn()
             self._pgid = proc.pid  # the leader is its own group leader (start_new_session)
             return proc
@@ -317,6 +319,9 @@ class RunControl:
     def _ask_server_to_exit(self) -> None:
         if not self._server_configured:
             return  # not the wine runtime
+        self.notes.append(wine_server_stop_note(self._server_was_running))
+        if self._server_was_running is True:
+            return
         if not self._server_argv:
             self.notes.append("wineserver was not found, so this prefix's Wine server was not "
                               "asked to exit; anything it still runs may be left over")

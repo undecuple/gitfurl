@@ -2842,8 +2842,9 @@ def main(start: str = "library", prefix: str | None = None, driver=None) -> int:
         server = ("\n\nThis was a portable run: the sandbox ends with the run's process group, "
                   "so wineserver -k is not run." if pending.get("portable") else
                   "" if pending["proton"] else
-                  "\n\nThen this prefix's Wine server is asked to exit (wineserver -k). That also "
-                  "ends anything you started by hand in this same prefix.")
+                  "\n\nThen, if this run started this prefix's Wine server, it is asked to exit "
+                  "(wineserver -k), which also ends anything else that server runs. A server "
+                  "that was already running before the run is left running.")
         if not messagebox.askyesno(
                 "Stop the installer?",
                 "Stop sends a polite stop to the installer gitfurl started and the programs it "

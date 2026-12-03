@@ -213,8 +213,9 @@ def plan_create(name: str, wine: str, env: dict[str, str] | None = None,
     }
 
 
-def _cleanup_group(proc, env: dict[str, str], wine: str, grace_s: float, guard) -> list[str]:
-    """End the group `proc` leads, then ask this prefix's Wine server to exit. Returns notes.
+def _cleanup_group(proc, env: dict[str, str], wine: str, grace_s: float, guard,
+                   server_was_running: bool | None) -> list[str]:
+    """End the group `proc` leads, then apply the Wine server stop rule. Returns notes.
 
     The leader is never reaped here until the end (liveness is read from /proc), so its
     group id stays ours. KILL goes to the group whenever any member is left after the grace
@@ -225,7 +226,7 @@ def _cleanup_group(proc, env: dict[str, str], wine: str, grace_s: float, guard) 
     import subprocess
     import time
 
-    from gitfurl.procgroup import group_alive, wineserver_for
+    from gitfurl.procgroup import group_alive, wine_server_stop_note, wineserver_for
 
     notes: list[str] = []
     pgid = proc.pid
@@ -258,18 +259,20 @@ def _cleanup_group(proc, env: dict[str, str], wine: str, grace_s: float, guard) 
             notes.append("no process it started was still running")
     except Exception as exc:  # noqa: BLE001 - cleanup must go on to the next step
         notes.append(f"stopping the processes failed: {exc}")
+    server = None
     if os.path.basename(wine) == "umu-run":
         # Proton's Wine server runs inside the runtime's container, from Proton's own build; a
         # host wineserver of another version is not a safe way to reach it (the install's
         # Stop skips it for Proton too).
         notes.append("with Proton, its own Wine server was not asked to exit (it runs inside "
                      "the runtime's container); it may keep running")
-        server = None
     else:
-        server = wineserver_for(wine)
-        if not server:
-            notes.append("wineserver was not found, so this prefix's Wine server was not "
-                         "asked to exit")
+        notes.append(wine_server_stop_note(server_was_running))
+        if server_was_running is not True:
+            server = wineserver_for(wine)
+            if not server:
+                notes.append("wineserver was not found, so this prefix's Wine server was not "
+                             "asked to exit")
     if server:
         try:
             done = subprocess.run([server, "-k"], env=env, timeout=30, check=False,
@@ -304,11 +307,11 @@ def run_in_group(argv: list[str], env: dict[str, str], timeout: float, wine: str
                  grace_s: float = 5.0, should_stop=None):
     """Run argv in its own process group and wait up to `timeout` seconds.
 
-    On a timeout or Ctrl-C only that group is signalled (TERM, then KILL), then this
-    prefix's own Wine server is asked to exit. Nothing is found by name; a program that left
-    the group is out of reach. A second Ctrl-C during the cleanup is held back and only
-    shortens the grace wait. The exception that ends the wait (subprocess.TimeoutExpired or
-    KeyboardInterrupt) is re-raised with a `notes` list saying what was really done.
+    On a timeout or Ctrl-C, send TERM and then KILL to that group. Ask this prefix's Wine
+    server to exit if the check before launch found a free lock or was unavailable. A second
+    Ctrl-C during cleanup shortens the grace wait. The exception that ends the wait
+    (subprocess.TimeoutExpired or KeyboardInterrupt) is re-raised with a `notes` list saying
+    what was done.
 
     `should_stop` (a callable, for a Stop button on another thread) is asked every
     STOP_POLL_S seconds; when it returns true the group is ended the same way and
@@ -316,11 +319,13 @@ def run_in_group(argv: list[str], env: dict[str, str], timeout: float, wine: str
     """
     import subprocess
 
-    from gitfurl.procgroup import SigintGuard
+    from gitfurl.procgroup import SigintGuard, wine_server_locked
 
     guard = SigintGuard()
     guard.__enter__()  # a Ctrl-C from here to the wait is held, then replayed
     try:
+        server_was_running = (wine_server_locked(env) if os.path.basename(wine) != "umu-run"
+                              else None)
         proc = subprocess.Popen(argv, env=env, start_new_session=True)
         try:
             guard.release()
@@ -343,7 +348,7 @@ def run_in_group(argv: list[str], env: dict[str, str], timeout: float, wine: str
         except BaseException as exc:
             guard.hits = 0  # a Ctrl-C held before the start is this exception, not a second one
             guard.__enter__()
-            exc.notes = _cleanup_group(proc, env, wine, grace_s, guard)
+            exc.notes = _cleanup_group(proc, env, wine, grace_s, guard, server_was_running)
             raise
     finally:
         guard.release()

@@ -121,12 +121,15 @@ WINE_STOP_LEAD = ("Stop ends Setup and the programs it started, and nothing else
                   "deleted; partly installed files can remain.")
 WINE_STOP_TEXT = ("Stop sends a polite stop to the installer gitfurl started and the programs "
                   "it started in its own group, waits 10 seconds, then forces whatever is "
-                  "left. Then this prefix's Wine server is asked to exit (wineserver -k).\n\n"
+                  "left. Then, if this run started this prefix's Wine server, it is asked to "
+                  "exit (wineserver -k); a server that was already running before the run is "
+                  "left running.\n\n"
                   "A program that moved itself out of the run's group, or (for Proton) the "
                   "runtime's own container, may keep running. The run is reported as "
                   "cancelled and the log is kept.")
 PORTABLE_STOP_TEXT = WINE_STOP_TEXT.replace(
-    "Then this prefix's Wine server is asked to exit (wineserver -k).",
+    "Then, if this run started this prefix's Wine server, it is asked to exit (wineserver -k); "
+    "a server that was already running before the run is left running.",
     "This was a portable run: the sandbox ends with the run's process group, so wineserver -k "
     "is not run.")
 EMPTY_LEAD = "Pick a setup.exe to start building"
