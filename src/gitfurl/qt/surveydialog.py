@@ -181,12 +181,15 @@ class SurveyDialog(QDialog):
         self.totals.setText("")
         self.lead.setText(RUNNING.format(folder=survey.escaped(self.folder)))
         self.progress.setText("Looking for installers…")
-        cancel, limit = self.cancel, self.time_limit
+        # The worker's function must not hold the dialog (self): that would make a reference
+        # cycle, and Python's cycle collector can then free the dialog's widgets on whichever
+        # thread it runs, such as this survey's worker thread, which crashes Qt.
+        cancel, limit, run_fn, folder = self.cancel, self.time_limit, self.run_fn, self.folder
 
         def work(progress, row, waiting):
-            return self.run_fn(self.folder, depth=depth, images=images, found=found,
-                               cancel=cancel, on_progress=progress, on_row=row,
-                               on_wait=lambda note: waiting(survey.escaped(note)), time_limit=limit)
+            return run_fn(folder, depth=depth, images=images, found=found,
+                          cancel=cancel, on_progress=progress, on_row=row,
+                          on_wait=lambda note: waiting(survey.escaped(note)), time_limit=limit)
 
         self.worker = _Worker(work)
         self.worker.progress.connect(self.on_progress)
@@ -224,6 +227,8 @@ class SurveyDialog(QDialog):
 
     def on_ended(self, value) -> None:
         self.result_value = value
+        if self.worker is not None:
+            self.worker.fn = None  # nothing of the run stays reachable from the worker
         self._idle()
         if isinstance(value, Exception):
             self._show_error(value)

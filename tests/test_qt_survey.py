@@ -104,6 +104,27 @@ class SurveyTests(ParityBase):
         self.assertEqual(dialog.table.rowCount(), 1)
         self.assertTrue(dialog.lead.text().splitlines()[-1].startswith("Stopped. "))
 
+    def test_the_worker_does_not_hold_the_dialog(self):
+        """No reference cycle dialog -> worker -> function -> dialog: Python's cycle collector
+        could otherwise free the dialog's widgets on the survey's worker thread (it allocates a
+        lot), which crashed Qt on CI."""
+        release = threading.Event()
+        self.addCleanup(release.set)
+        started = threading.Event()
+
+        def planner(path, shown):
+            started.set()
+            release.wait(10)
+            return survey.plan_one(path, shown)
+
+        real = survey.run
+        dialog = self.open(run=lambda *a, **kw: real(*a, planner=planner, **kw))
+        wait_for(started.is_set)
+        self.assertFalse(holds(dialog.worker.fn, dialog))
+        release.set()
+        wait_for(lambda: dialog.result_value is not None)
+        self.assertIsNone(dialog.worker.fn)
+
     def test_use_this_installer_puts_it_on_the_build_page(self):
         dialog = self.open()
         wait_for(lambda: dialog.result_value is not None)
@@ -292,6 +313,22 @@ class SurveyTests(ParityBase):
             self.assertIsNone(self.lib.survey_folder())
         finally:
             self.win.task = None
+
+
+def holds(fn, obj, depth: int = 4) -> bool:
+    """Whether `fn`'s closure (and the closures of functions in it) reaches `obj`."""
+    if depth < 0 or fn is None:
+        return False
+    for cell in getattr(fn, "__closure__", None) or ():
+        try:
+            value = cell.cell_contents
+        except ValueError:
+            continue
+        if value is obj or getattr(value, "__self__", None) is obj:
+            return True
+        if callable(value) and holds(value, obj, depth - 1):
+            return True
+    return False
 
 
 if __name__ == "__main__":

@@ -86,6 +86,10 @@ class CheckDialog(QDialog):
 
     def start(self) -> None:
         last = [0.0]
+        # The worker's function must not hold the dialog (self): that would make a reference
+        # cycle, and Python's cycle collector can then free the dialog's widgets on whichever
+        # thread it runs, such as a worker thread, which crashes Qt.
+        check_fn, name, cancel = self.check_fn, self.name, self.cancel
 
         def run(emit):
             def on_progress(done, total):
@@ -93,7 +97,7 @@ class CheckDialog(QDialog):
                 if now - last[0] >= PROGRESS_S or done == total:
                     last[0] = now
                     emit(done, total)
-            return self.check_fn(self.name, cancel=self.cancel, on_progress=on_progress)
+            return check_fn(name, cancel=cancel, on_progress=on_progress)
 
         self.worker = _Worker(run)
         self.worker.progress.connect(self.on_progress)
@@ -110,6 +114,8 @@ class CheckDialog(QDialog):
 
     def on_ended(self, value) -> None:
         self.check_result = value
+        if self.worker is not None:
+            self.worker.fn = None  # nothing of the run stays reachable from the worker
         self.stop_btn.setEnabled(False)
         self.stop_btn.hide()
         if isinstance(value, Exception):
