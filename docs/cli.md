@@ -16,6 +16,7 @@ flowchart LR
   c --> v["--version"]
   c --> doctor["doctor<br/>check the system (read-only)"]
   c --> install["install FILE<br/>preview or run an installer"]
+  c --> queue["queue FILE...<br/>several installers, one approval"]
   c --> extract["extract FILE<br/>FreeArc files only, into an existing prefix"]
   c --> xinno["extract-inno FILE<br/>Inno Setup's own files, into an existing prefix"]
   c --> prefix["prefix"]
@@ -90,6 +91,25 @@ The **Route** column says where an option has an effect: **both**, **native** (g
 When an option does not apply to the route taken, the plan says so: `--apply-setup-entries` and `--keep-bad-file-crc` on the Setup route; `--wine-addons`, `--stall-after`, `--setup-sound` and, with `--route native`, the Setup-only options on the native route. Two say nothing: `--find-exe` on the native route (which lists program candidates by itself), and `--accept-bad-index-crc` on the Setup route.
 
 On main (not yet released), after a Setup run that exited with a non-zero status or was stopped, `install` prints "What probably went wrong": at most three hints read from the run's logs, each with its next step and the log line it matched (paths relative to the prefix). They are advice only and change neither the run nor its exit status. `--json` has no hints, because it works only with `--dry-run`. See [When Setup fails](user-guide.md#when-setup-fails).
+
+### `gitfurl cli queue INSTALLER...`
+
+Several installers, approved once and run one after another. The preview shows the route, size, prefix and full plan for each entry, including any scan override. Planning reads files without starting any programs. Before each entry starts, gitfurl compares a fresh plan and the input file contents with the approval, and checks the prefix, free space and memory. It skips entries whose plans or inputs changed and reports why. Entries that pass use their approved plans. The summary shows the result and log for each entry, and each timeline records “Approved with the queue”.
+
+A plan that needs an unavailable runtime is refused, including in a dry run. A new or changed free-space shortfall skips an entry at startup. The Setup route can proceed with the space warning shown at approval.
+
+| Option | What it does | Default |
+|---|---|---|
+| `--prefix NAME` | The prefix of each installer, in order: give it once per installer, or not at all. Without it each prefix is named after its setup, as the window names it (`name-2` when a folder of that name exists). Two entries with the same prefix are refused before anything runs. | named after the setup |
+| `--dry-run` | Print every entry's plan and the approval text without changing files. | off |
+| `--keep-going` | After a failed entry, go on with the next one. Without it the queue stops at the first failure and the rest are "Not started". | off |
+| `--json` | With `--dry-run`: one JSON object, `gitfurl.queue/1` (below). Refused without `--dry-run`. | off |
+| `--create-prefix`, `--wine-addons`, `--no-memory-limit`, `--progress`, `--timeline`, `--detailed-log`, `--scan`, `--allow-scan-hit`, `--runtime`, `--proton-path`, `--route` | As for `install`, for every entry. | as for `install` |
+| `--yes` | Approve the queue without typing `yes`. | off |
+
+Use `install` for disc images, cleanup, disc-image deletion, a custom destination, unattended Setup or Setup's choices. The queue waits for interactive Setup to finish. Ctrl-C stops the current entry and prevents the next from starting. For Wine runs without offline isolation, Ctrl-C leaves a Wine server gitfurl found running before Setup started. If the lock was free or gitfurl could not check it, it asks the prefix's server to exit with `wineserver -k`.
+
+Exit status **0** means every entry finished successfully. **1** means that at least one entry failed, was skipped or did not start. **2** means that the queue was refused before anything ran. **130** means it was interrupted.
 
 ### `gitfurl cli extract INSTALLER`
 
@@ -273,7 +293,7 @@ Prints a completion script for that shell to stdout. It writes no file; see [She
 
 ## JSON output
 
-`--json` prints one JSON object on stdout instead of the text, for scripts: on `doctor`, `prefix list`, `check`, and the dry runs of `install`, `extract` and `extract-inno`. The object is built from the same data as the text, so both say the same things.
+`--json` prints one JSON object on stdout instead of the text, for scripts: on `doctor`, `prefix list`, `check`, and the dry runs of `install`, `queue`, `extract` and `extract-inno`. The object is built from the same data as the text, so both say the same things.
 
 - Every object has a `"schema"` field, `gitfurl.<thing>/1`. A later change that removes or renames a key gets a new number; new keys may be added within the same number.
 - Paths are strings. A key that does not apply is `null` (or an empty list or object); the keys are always there.
@@ -300,6 +320,19 @@ Prints a completion script for that shell to stdout. It writes no file; see [She
 | `stops` | why a real run would stop now (the text's "a real run would stop now: ..." lines, without that start); empty when nothing stops it |
 | `notes` | the other lines: "DRY RUN: ...", options that do not apply to the route, the reminders at the end |
 | `methods` | `install`: the distinct named and unrecognised methods found across all stages of data blocks in the readable archive indexes checked by the automatic native check, including when a Setup-only option chose Setup. Each entry has a `name` (gitfurl's spelling) and `status`: `planned` (support is being worked on) or `needs-setup` (Setup would be used). All unrecognised methods share one entry with `name` and `status` both `null`. The array is empty when the check is skipped (for example with `--route wine`), no archive index can be read, or no named or unrecognised unsupported method is found. Other refusals, such as unsupported settings or a missing native module, may have an empty array. The array is always empty for `extract` and `extract-inno`. A refused `--route native` reports its error on stderr and emits no plan. |
+
+**`gitfurl.queue/1`** (`queue --dry-run --json`)
+
+| Key | Meaning |
+|---|---|
+| `schema` | `"gitfurl.queue/1"` |
+| `dry_run` | always `true` |
+| `keep_going` | whether `--keep-going` was given |
+| `entries` | one object per installer, in order: `index` (from 1), `installer` (its path), `prefix` (the name), `route` (`native` or `wine`; `null` when no plan could be made), `summary` (the approval's line), `plan` (that entry's `gitfurl.plan/1` object, or `null`) |
+| `refused` | why the queue would be refused, one line per reason (an entry whose plan cannot be made, or a stop of an entry's plan); empty when it can run. With reasons the exit status is 2 |
+| `notes` | "DRY RUN: ..." and the check made again before each entry |
+
+A bad argument, a prefix used twice or a disc image is an error on stderr, with no JSON and status 2.
 
 **`gitfurl.doctor/1`** (`doctor --json`)
 
