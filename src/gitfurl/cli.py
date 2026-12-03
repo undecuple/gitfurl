@@ -293,6 +293,21 @@ def build_parser() -> argparse.ArgumentParser:
     _complete_as("prefix", chk.add_argument("prefix", help="the prefix name"))
     chk.add_argument("--json", action="store_true",
                      help="write the result as one JSON object (schema gitfurl.check/1)")
+    srv = sub.add_parser(
+        "survey", help="dry-run every installer in a folder: which ones gitfurl can unpack "
+                       "itself, which need Setup, and why (read-only; nothing is installed, "
+                       "unpacked or run)")
+    _complete_as("dir", srv.add_argument("folder", help="the folder of installers"))
+    srv.add_argument("--depth", type=int, default=1, choices=range(0, 4), metavar="N",
+                     help="also look in folders down to N levels below FOLDER (0 to 3; "
+                          "default 1)")
+    srv.add_argument("--images", action="store_true",
+                     help="also attach each disc image (.iso) read-only, plan the Setup on "
+                          "it and detach it again (runs udisksctl; asks first)")
+    srv.add_argument("--yes", action="store_true",
+                     help="with --images: approve attaching the disc images without prompting")
+    srv.add_argument("--json", action="store_true",
+                     help="print the survey as one JSON object (schema gitfurl.survey/1)")
     rep = sub.add_parser(
         "report", help="a support report of a run, scrubbed of the software's names, file "
                        "names, checksums, your user, host and paths; printed (or written with "
@@ -473,6 +488,8 @@ def _complete(what: list[str]) -> int:
 def _main(args) -> int:
     if args.command == "check":
         return _check_command(args)
+    if args.command == "survey":
+        return _survey_command(args)
     if getattr(args, "json", False):
         return _json_main(args)
     return _main_text(args)
@@ -1818,6 +1835,90 @@ def _check_command(args) -> int:
     for line in res.lines():
         print(line)
     return res.status
+
+
+SURVEY_JSON_IMAGES = ("error: --images with --json needs --yes: attaching the disc images "
+                      "needs your approval, and stdout carries only the JSON. Nothing was "
+                      "attached or read.")
+
+
+def _survey_command(args) -> int:
+    """Survey a folder of installers with the dry run's own planning (gitfurl.survey): reads
+    files only, unless --images attaches disc images read-only after approval. Exit 0 when
+    the survey completes, also with rows that could not be read."""
+    from gitfurl import jsonout, survey
+
+    def waiting(note):
+        print(survey.escaped(note), file=sys.stderr)
+
+    try:
+        found = survey.find(args.folder, args.depth)
+        refused = _survey_approval(args, found)
+        if refused is not None:
+            return refused
+        progress = None
+        if sys.stderr.isatty():
+            def progress(done, total):
+                print(f"\rsurvey: {done} of {total}", end="" if done < total else "\n",
+                      file=sys.stderr, flush=True)
+        res = survey.run(args.folder, depth=args.depth, images=args.images, found=found,
+                         on_progress=progress, on_wait=waiting)
+        if _survey_wait_late(res.pending):
+            return 130
+    except survey.SurveyError as exc:
+        print(f"error: {exc}. Nothing was read.", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("\nStopped (Ctrl-C).", file=sys.stderr)
+        _survey_wait_late(survey.late_detaches())
+        return 130
+    except DiscError as exc:
+        print(f"error: {survey.escaped(str(exc))}.", file=sys.stderr)
+        return 1
+    if args.json:
+        jsonout.write(survey.data(res))
+    else:
+        sys.stdout.write(survey.text(res))
+    return int(res.failed_to_detach)
+
+
+def _survey_approval(args, found) -> int | None:
+    from gitfurl import survey
+
+    if args.images and found.images:
+        if running_as_root():
+            print(f"error: {ROOT_MESSAGE}", file=sys.stderr)
+            return 1
+        if args.json and not args.yes:
+            print(SURVEY_JSON_IMAGES, file=sys.stderr)
+            return 1
+        lead, lines = survey.images_plan(found)
+        shown = sys.stderr if args.json else sys.stdout
+        print(lead, file=shown)
+        for line in lines:
+            print(f"  {line}", file=shown)
+        if not args.yes:
+            return _confirm("Type 'yes' to attach the disc images read-only: ",
+                            "Nothing was attached or read.")
+    return None
+
+
+def _survey_wait_late(late) -> bool:
+    """Disc images still attached because their planning still runs: say so, wait for each
+    planning to end, then say how the detach went. Return whether Ctrl-C arrived while waiting."""
+    from gitfurl.procgroup import SigintGuard
+    from gitfurl.survey import escaped
+
+    with SigintGuard() as guard:
+        for d in late:
+            if not d.done:
+                print(escaped(d.line()), file=sys.stderr)
+                print("Waiting for that planning to end before exiting.", file=sys.stderr)
+            d.wait()
+            print(escaped(d.line()), file=sys.stderr)
+    if guard.hits:
+        print("Stopped (Ctrl-C).", file=sys.stderr)
+    return bool(guard.hits)
 
 
 def _log_command(args) -> int:

@@ -3,15 +3,17 @@
 The same list, states, guards and plans as the classic window's Library (planview.library_rows,
 prefix_create_plan, prefix_delete.plan_delete_prefix and window_text). The page only shows them
 and calls the window back; the window asks for every approval and runs the action. Check files
-(read-only, so it needs no approval) opens its own small dialog (qt.checkdialog), as does
-Program… (qt.programdialog: choose the program, copy its start command). Nothing here
-creates, starts or deletes anything."""
+(read-only, so it needs no approval) opens its own small dialog (qt.checkdialog), as do
+Program… (qt.programdialog: choose the program, copy its start command) and Survey a folder…
+(qt.surveydialog: a dry run of every installer in a folder; disc images only after the
+window's approval). Nothing here creates, starts or deletes anything."""
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
+    QFileDialog,
     QFrame,
     QHBoxLayout,
     QLineEdit,
@@ -32,6 +34,8 @@ from gitfurl.qt.style import S
 STATE_COLOURS = {"ready": theme.FOREST_SLATE, "incomplete": theme.WORKSHOP_ORANGE,
                  "not created yet": theme.PAPER_BORDER}
 EMPTY = "No prefixes yet. Your first build makes one, or name one above and press Create now."
+SURVEY_NOTE = ("Which installers in a folder gitfurl can unpack itself, which need Setup, and "
+               "why: a dry run of each, read-only.")
 NEW_LEAD = "A new, empty prefix in the games folder, made with the runtime chosen in Build's " \
            "Advanced section ({runtime}). Nothing runs before you approve its plan."
 
@@ -106,13 +110,19 @@ class PrefixCard(QFrame):
 class LibraryPage:
     """`create(name)`, `delete(name)`, `use(name)`, `last_run(name, path)` and `stop()` are the
     window's; `runtime()` names the runtime Create now uses; `busy()` is True while anything
-    runs."""
+    runs. `use_installer(path)` puts an installer on the Build page and `approve(lead, text)`
+    asks before disc images are attached (both the window's, for Survey a folder…)."""
 
-    def __init__(self, create, delete, use, last_run, stop, runtime, busy):
+    def __init__(self, create, delete, use, last_run, stop, runtime, busy,
+                 use_installer=None, approve=None):
         self.create_fn, self.delete_fn, self.use_fn = create, delete, use
         self.last_run_fn, self.runtime, self.busy = last_run, runtime, busy
+        self.use_installer_fn, self.approve_fn = use_installer, approve
         self.check_args: dict = {}  # tests: {"check": a stand-in for checkfiles.check}
         self.program_args: dict = {}  # tests: {"clipboard": a stand-in for the clipboard}
+        # tests: {"run": a stand-in for survey.run, "pick_save": ...}; pick_folder() -> path
+        self.survey_args: dict = {}
+        self.pick_folder = self._pick_folder
         self.widget, lay = scroll_page("Library", core.LIBRARY_LEAD)
         self.games_note = label("", "warn")  # the games folder: a lost drive, old prefixes
         self.games_note.hide()
@@ -145,6 +155,14 @@ class LibraryPage:
         self.new_note = label("", "muted")
         bl.addWidget(self.new_note)
         lay.addWidget(box)
+        srow = QHBoxLayout()
+        srow.setSpacing(S["sm"])
+        self.survey_btn = a11y_name(QPushButton("Survey a folder…"), "Survey a folder")
+        self.survey_btn.setToolTip(SURVEY_NOTE)
+        self.survey_btn.clicked.connect(self.survey_folder)
+        srow.addWidget(self.survey_btn)
+        srow.addWidget(label(SURVEY_NOTE, "muted"), 1)
+        lay.addLayout(srow)
         self.status = label("", "lead")  # the last Create now or Delete, as plain text
         self.status.hide()
         lay.addWidget(self.status)
@@ -196,6 +214,7 @@ class LibraryPage:
         busy = self.busy()
         self.new_note.setText(NEW_LEAD.format(runtime=self.runtime()))
         self.create_btn.setEnabled(not busy)
+        self.survey_btn.setEnabled(not busy)
         self.name.setEnabled(not busy)
         for card in self.cards.values():
             for b in card.buttons.values():
@@ -274,6 +293,30 @@ class LibraryPage:
         dialog = ProgramDialog(self.widget.window(), name, **self.program_args)
         dialog.finished.connect(lambda _r, n=name: self.update_detail(n))
         dialog.finished.connect(dialog.deleteLater)
+        self.show_dialog(dialog)
+        return dialog
+
+    def _pick_folder(self) -> str:
+        from pathlib import Path
+
+        return QFileDialog.getExistingDirectory(self.widget.window(),
+                                                "Choose a folder of installers",
+                                                str(Path.home()))
+
+    def survey_folder(self):
+        """Survey a folder…: a dry run of every installer in a folder you pick
+        (qt.surveydialog; read-only unless you include disc images and approve)."""
+        from gitfurl.qt.surveydialog import SurveyDialog
+
+        if self.busy():
+            return None
+        folder = self.pick_folder()
+        if not folder:
+            return None
+        dialog = SurveyDialog(self.widget.window(), folder, use=self.use_installer_fn,
+                              approve=self.approve_fn, **self.survey_args)
+        dialog.finished.connect(dialog.deleteLater)  # closed: stopped and waited for first
+        dialog.start()
         self.show_dialog(dialog)
         return dialog
 
