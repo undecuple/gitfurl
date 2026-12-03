@@ -335,6 +335,7 @@ The graphical app is the default. The command line is opt-in and uses the same c
     gitfurl cli prefix list
     gitfurl cli prefix delete NAME [--dry-run] [--yes]
     gitfurl cli install /path/to/setup.exe --prefix NAME [options]
+    gitfurl cli queue /a/setup.exe /b/setup.exe [--prefix A --prefix B] [--keep-going] [--dry-run]
     gitfurl cli extract /path/to/setup.exe --prefix NAME [--dry-run] [--yes]
     gitfurl cli extract-inno /path/to/setup.exe --prefix NAME [--dry-run] [--yes]
     gitfurl cli desktop-entry [--remove] [--dry-run] [--yes]
@@ -375,6 +376,9 @@ Options for `install`:
 | `--delete-image` | For a disc image (`.iso`) gitfurl attaches: after a successful install, detach the disc and delete the image file, after a last question (see "Deleting the disc image"). `--yes` alone never deletes it. |
 
 Exit status: 0 on success, 1 on an error or a non-zero installer status, 2 when not approved, 130 when stopped.
+
+## Installing several games in a row
+`gitfurl cli queue INSTALLER...` runs several installers one after another with one approval. See the [command reference](cli.md#gitfurl-cli-queue-installer) for prefix selection, dry-run output and exit statuses.
 
 ## Deleting a prefix
 `gitfurl cli prefix delete NAME` (or **Delete...** in the library) deletes a prefix in gitfurl's own prefixes folder (a folder there that looks like a Wine prefix; no other mark is needed), with the menu entries gitfurl wrote for it. It shows the plan first: the folder, its size and how many files and folders it holds (counted without following links), and every menu entry it removes. `--dry-run` prints the plan and deletes nothing; without `--yes` it asks you to type `yes`. In the window the approval says that this cannot be undone, and **Cancel** is the default button; afterwards the library is refreshed and says what was removed. It refuses to run as root.

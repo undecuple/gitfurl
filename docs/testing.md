@@ -66,6 +66,10 @@ Synthetic installers and archives only (`tests/inno_writer.py`, `tests/farc_writ
 
 Not tested: the archive line during a real installer's unpack.
 
+## Install queue (2026-12-02, CST)
+
+`tests/test_queue.py` uses synthetic installers and archives. It checks dry-run output and file contents, missing runtimes and prefixes, prefix collisions, scan override wording, input changes, per-entry I/O failures, Keep going, and Ctrl-C at the prompt and at entry boundaries. Setup runs use a fake runner.
+
 ## Setup's own message boxes, and the payload read after Setup closes its archives (2026-11-30, UTC)
 Cause: in a real headless unattended run (2026-11-30), Setup's script showed a plain message box after "Installation process succeeded."; Inno's log ended with `Message box (OK):` and its text, and the run waited for an hour with the note "possibly stalled". The log wording relied on (`Message box (<buttons>):`, `User chose <answer>.`, `MsgBox failed.`, `Defaulting to <answer> for suppressed message box (<buttons>):`, and the buttons texts) was read from Inno Setup's source (`Projects/Src/Setup.MainFunc.pas`, `LogMsgBox`, `LoggedMsgBox`, `GetButtonsText`, `GetMessageBoxResultText`) on 2026-11-30; the indented text lines are as in that run's log.
 

@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import sys
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from gitfurl import __version__
@@ -183,6 +184,39 @@ def build_parser() -> argparse.ArgumentParser:
     inst.add_argument("--scan-timeout", type=float, default=SCAN_TIMEOUT_S, metavar="SECONDS",
                       help=f"with --scan: stop the scan after this long (default {SCAN_TIMEOUT_S:g})")
     inst.add_argument("--yes", action="store_true", help="approve the run without prompting")
+    que = sub.add_parser("queue", help="approve several installers once and run them in turn")
+    _complete_as("file", que.add_argument(
+        "installers", nargs="+", metavar="INSTALLER",
+        help="paths to local installer files, run in this order (disc images are not taken)"))
+    _complete_as("prefix", que.add_argument(
+        "--prefix", action="append", default=[], metavar="NAME",
+        help="the prefix of each installer, in order: give it once per installer, or not at "
+             "all to name each prefix after its setup (as the window does). Two entries with "
+             "the same prefix are refused"))
+    que.add_argument("--dry-run", action="store_true",
+                     help="show every entry's plan and change nothing")
+    que.add_argument("--keep-going", action="store_true",
+                     help="go on with the next entry after a failure (default: stop the queue)")
+    que.add_argument("--json", action="store_true",
+                     help="with --dry-run: print the entries and their plans as one JSON object "
+                          "(schema gitfurl.queue/1)")
+    for flag, helptext in (
+            ("--create-prefix", "create each prefix first if it does not exist"),
+            ("--wine-addons", "as for install"),
+            ("--no-memory-limit", "run without the memory limit (as for install)"),
+            ("--progress", "print each run's progress (as for install)"),
+            ("--timeline", "print each run's timeline rows as they come"),
+            ("--detailed-log", "also write a JSON-lines event log next to each log"),
+            ("--scan", "scan each installer with clamscan first (as for install)"),
+            ("--allow-scan-hit", "with --scan: run even if ClamAV matched (as for install)")):
+        que.add_argument(flag, action="store_true", help=helptext)
+    que.add_argument("--runtime", choices=RUNTIMES, default="wine",
+                     help="wine (default) or proton, for every entry")
+    que.add_argument("--proton-path", metavar="DIR", default=os.environ.get("PROTONPATH"),
+                     help="a Proton folder you already have (or set PROTONPATH)")
+    que.add_argument("--route", choices=ROUTE_CHOICES, default="auto",
+                     help="auto (default), native or wine, for every entry")
+    que.add_argument("--yes", action="store_true", help="approve the queue without prompting")
     ext = sub.add_parser(
         "extract", help="files only: extract FreeArc archives (storing, lzma, exe, x86, delta, "
                         "rep, 4x4, srep, cm, rolz, tor, grzip, bz3, precomp and mpz) into an "
@@ -491,6 +525,8 @@ def _main(args) -> int:
         return _check_command(args)
     if args.command == "survey":
         return _survey_command(args)
+    if args.command == "queue":
+        return _queue_command(args)
     if getattr(args, "json", False):
         return _json_main(args)
     return _main_text(args)
@@ -645,6 +681,9 @@ def _disc_lines(args) -> list[str]:
 
 
 def _command(args) -> int:
+    approved = getattr(args, "approved_queue", None)
+    if approved is not None:
+        return approved.run(args)
     if getattr(args, "delete_image", False) and getattr(args, "disc_delete", None) is None:
         linked = os.path.islink(os.path.expanduser(args.installer))
         print("error: --delete-image applies only to a disc image (.iso) that gitfurl "
@@ -733,6 +772,10 @@ def _command(args) -> int:
         return 1
     if staging is not None:
         plan = staged_plan(plan, staging)
+    queued = getattr(args, "queued", False)
+    tool = shutil.which(plan.argv[0]) if queued else None
+    if tool is not None:
+        plan = replace(plan, argv=[tool, *plan.argv[1:]])
     out.note("DRY RUN: nothing was executed, created or changed.")
     out.field("preview", plan.preview(), f"command:     {plan.preview()}")
     out.field("argv", plan.argv)
@@ -758,15 +801,24 @@ def _command(args) -> int:
         out.section("setup_prompts", [_prompt_line(args)])
     folder_stop = _folder_problem(plan)
     if scan_plan is not None:
-        from gitfurl.scan import describe_scan_plan
-
-        out.section("scan", [*describe_scan_plan(scan_plan), "  database date: not checked in "
-                             "a dry run (see 'gitfurl cli doctor')"])
-    out.section("memory_limit", _memory_lines(plan)[0])
+        out.section("scan", _dry_scan_lines(scan_plan, args.allow_scan_hit and queued)
+                    + ["  database date: not checked in a dry run (see 'gitfurl cli doctor')"])
+    memory_lines, limit_problem = _memory_lines(plan)
+    out.section("memory_limit", memory_lines)
     out.section("detection", describe_detection(det, choice).splitlines())
-    out.section("preflight", measure(installer, plan.prefix, unpacked=setup_unpacked(
-        installer, det, links)).describe().splitlines(), indent="  ",
-        heading="preflight (read-only, advisory):")
+    pre = measure(installer, plan.prefix, unpacked=setup_unpacked(installer, det, links))
+    out.section("preflight", pre.describe().splitlines(), indent="  ",
+                heading="preflight (read-only, advisory):")
+    if queued:
+        for stop in (
+            f"{plan.argv[0]} not found on PATH" if tool is None else None,
+            f"the prefix does not exist: {plan.prefix}"
+            if not plan.prefix.is_dir() and not args.create_prefix else None,
+            limit_problem,
+        ):
+            if stop:
+                out.stop(stop, f"a real run would stop now: {stop}")
+        args.queue_plan = _QueueInstall(plan, det, choice, scan_plan, tool, staging, picked, pre)
     out.note("Running an installer can expose files the current user can access.")
     out.section("disc", _disc_lines(args))
     if folder_stop:
@@ -923,6 +975,11 @@ def _confirm(prompt: str, nothing: str) -> int | None:
     return None
 
 
+def _approval_how(args) -> str:
+    """How the run was approved, for its timeline: the queue's one approval, --yes or typed."""
+    return "queue" if getattr(args, "queued", False) else "yes" if args.yes else "typed"
+
+
 def _unattended_lines(plan) -> list[str]:
     if plan.unattended is not None:
         return plan.unattended.describe(plan.prefix)
@@ -940,6 +997,16 @@ def _scan_plan(args, installer):
     if not math.isfinite(args.scan_timeout) or args.scan_timeout <= 0:
         raise ValueError("--scan-timeout must be a finite number above 0")
     return build_scan_plan(installer, find_clamscan(), args.scan_timeout)
+
+
+def _dry_scan_lines(scan_plan, allow_hit):
+    from gitfurl.scan import describe_scan_plan
+
+    lines = describe_scan_plan(scan_plan)
+    if allow_hit:
+        lines[0] = ("Scan first with --allow-scan-hit: a match is allowed. A scan error stops "
+                    "the run before anything is run or created.")
+    return lines
 
 
 def _portable_lines(plan, installer, wine: str, full: bool) -> list[str]:
@@ -1386,7 +1453,12 @@ def _real_install(args, det, choice, links=None, picked=None, folders=(None, Non
         refused = _confirm("Type 'yes' to run the installer: ", "Nothing was run.")
         if refused is not None:
             return refused
-    approval_entry(tl, "yes" if args.yes else "typed")
+    approval_entry(tl, _approval_how(args))
+    return _run_setup_install(args, plan, staging, wine, picked, tl, clean,
+                              args.create_prefix)
+
+
+def _run_setup_install(args, plan, staging, wine, picked, tl, clean, create_prefix):
     control = RunControl()
     try:
         options = RunOptions(timeline=tl,
@@ -1401,7 +1473,7 @@ def _real_install(args, det, choice, links=None, picked=None, folders=(None, Non
             allow_scan_hit=args.allow_scan_hit,
             choices_line=picked.record() if picked is not None and picked.applied else None)
         result = run_staged(staging, lambda: run_tracked(
-            plan, wine, args.create_prefix, args.show_changes or args.find_exe, options=options),
+            plan, wine, create_prefix, args.show_changes or args.find_exe, options=options),
             on_line=lambda line: print(line, flush=True))
         status, log_path, changes = result
     except MemoryLimitError as exc:
@@ -1585,8 +1657,9 @@ def _native_install(args, installer, det, choice, links=None, picked=None) -> in
     if scan_plan is not None:
         from gitfurl.scan import database_info, describe_scan_plan
 
-        scan_lines = describe_scan_plan(scan_plan) if dry else \
-            describe_scan_plan(scan_plan, database_info(scan_plan.clamscan))
+        scan_lines = (_dry_scan_lines(scan_plan, args.allow_scan_hit
+                                     and getattr(args, "queued", False)) if dry else
+                      describe_scan_plan(scan_plan, database_info(scan_plan.clamscan)))
     if picked is not None and xplan.dest_chosen:
         from dataclasses import replace
 
@@ -1606,7 +1679,11 @@ def _native_install(args, installer, det, choice, links=None, picked=None) -> in
     out.field("prefix_path", xplan.prefix)
     if dry:
         out.note("DRY RUN: nothing was executed, created or changed.")
-    out.section("plan", plan.describe())
+    plan_lines = plan.describe()
+    if dry and args.allow_scan_hit and getattr(args, "queued", False):
+        plan_lines = [line.replace("a match or a scan error stops the run",
+                                   "a scan error stops the run") for line in plan_lines]
+    out.section("plan", plan_lines)
     out.section("disc", _disc_lines(args))
     if args.wine_addons:
         out.note("--wine-addons does not apply to the native route: its wineboot always runs "
@@ -1640,6 +1717,8 @@ def _native_install(args, installer, det, choice, links=None, picked=None) -> in
         for s in stops:
             out.stop(dry_text[s.kind](s.detail),
                      f"a real run would stop now: {dry_text[s.kind](s.detail)}")
+        if getattr(args, "queued", False):
+            args.queue_plan = _QueueInstall(plan, det, choice, scan_plan, wine)
         return 0
     if problem:
         print(f"error: {problem}. " + ("Nothing was run or created." if create else
@@ -1659,15 +1738,19 @@ def _native_install(args, installer, det, choice, links=None, picked=None) -> in
             "Nothing was run or written.")
         if refused is not None:
             return refused
-    approval_entry(tl, "yes" if args.yes else "typed")
+    return _run_native_install(args, plan, scan_plan, clean, tl)
+
+
+def _run_native_install(args, plan, scan_plan, clean, tl):
+    approval_entry(tl, _approval_how(args))
     status = None
     try:
-        status = _native_steps(args, plan, xplan, scan_plan, clean, create, tl)
+        status = _native_steps(args, plan, plan.extract, scan_plan, clean, plan.create_prefix, tl)
     finally:
         # A run that ended before the unpack's result (a scan stop, the prefix creation
         # failed, an error): the image is kept. After a result, _native_steps has already
         # decided (then a no-op). The timeline ends either way.
-        _disc_then_end(args, tl, prefix_name, NATIVE_HEADLINES.get(status, "Not unpacked."), "",
+        _disc_then_end(args, tl, plan.prefix_name, NATIVE_HEADLINES.get(status, "Not unpacked."), "",
                        False, "the unpack did not complete")
     return status
 
@@ -1999,3 +2082,291 @@ def _report_command(args) -> int:
     if args.show_removed:
         print("\n".join(rep.removed_lines()), file=sys.stderr)
     return 0
+
+
+# ---- gitfurl cli queue: several installers, one approval (gitfurl.batch) --------------------
+
+QUEUE_SCHEMA = "gitfurl.queue/1"
+QUEUE_KEYS = ("schema", "dry_run", "keep_going", "entries", "refused", "notes")
+QUEUE_ENTRY_KEYS = ("index", "installer", "prefix", "route", "summary", "plan")
+QUEUE_FLAGS = ("create_prefix", "wine_addons", "no_memory_limit", "progress", "timeline",
+               "detailed_log", "scan", "allow_scan_hit")
+QUEUE_REFUSED = 2
+DRY_RUN_LINE = "DRY RUN: nothing was executed, created or changed."
+QUEUE_JSON_REAL_RUN = ("error: --json works only with --dry-run: a real queue asks for your "
+                       "approval on the terminal and prints its progress as text. Nothing was "
+                       "run.")
+
+
+def _queue_refused(lines) -> int:
+    for line in lines:
+        print(f"error: {line}", file=sys.stderr)
+    print("The queue was refused. Nothing was run.", file=sys.stderr)
+    return QUEUE_REFUSED
+
+
+def _queue_entries(args):
+    """The batch.Entry list from the command line: each installer with its prefix (given in
+    order with --prefix, or named after the setup as the window names it). Raises
+    batch.QueueRefused; reads headers only."""
+    from gitfurl import batch
+
+    if args.prefix and len(args.prefix) != len(args.installers):
+        raise batch.QueueRefused(
+            f"--prefix was given {len(args.prefix)} time(s) for {len(args.installers)} "
+            "installer(s); give it once per installer, in order, or not at all")
+    entries = []
+    for i, path in enumerate(args.installers):
+        try:
+            image = probe_disc(path)
+            if image is None:
+                installer = validate_installer(path)
+                name = validate_prefix_name(args.prefix[i]) if args.prefix else \
+                    batch.derive_prefix(installer, prefixes_root())
+        except ValueError as exc:  # also DiscError
+            raise batch.QueueRefused(f"{path}: {exc}") from exc
+        if image is not None:
+            raise batch.QueueRefused(
+                f"{path}: a disc image is not taken in a queue (attaching it needs its own "
+                "approval); install it with 'gitfurl cli install'")
+        entries.append(batch.Entry(installer, name))
+    clash = batch.collisions(entries)
+    if clash:
+        raise batch.QueueRefused("; ".join(clash))
+    return entries
+
+
+def _entry_args(args, entry, dry_run: bool):
+    """The install command's arguments for one queue entry, with the queue's options."""
+    argv = ["install", "--prefix", entry.prefix, "--route", args.route,
+            "--runtime", args.runtime]
+    if args.proton_path:
+        argv += ["--proton-path", args.proton_path]
+    argv += [f"--{f.replace('_', '-')}" for f in QUEUE_FLAGS if getattr(args, f)]
+    argv += ["--dry-run"] if dry_run else ["--yes"]
+    ns = build_parser().parse_args([*argv, "--", str(entry.installer)])
+    ns.queued = True  # the timeline says the queue's approval covered this run
+    return ns
+
+
+@dataclass
+class _QueueInstall:
+    plan: object
+    det: object
+    choice: object
+    scan: object
+    tool: str | None
+    staging: object = None
+    picked: object = None
+    preflight: object = None
+    create: bool = False
+
+    def check(self, installer, inputs, prefix_before, allow_scan_hit, stops):
+        from gitfurl import batch
+
+        if self.choice.route == ROUTE_NATIVE:
+            extract = self.plan.extract
+            destination, total = extract.target, extract.total_size
+            space = None
+        else:
+            extract = None
+            destination = _unattended_target(self.plan) or ""
+            pre = self.preflight
+            total = pre.unpacked.total if pre.unpacked is not None else pre.folder_bytes
+            space = batch.wine_space_shortfall(pre)
+        return batch.check_plan(installer, self.plan.prefix, destination, total,
+                                (self.plan, self.tool, self.staging, self.scan, allow_scan_hit),
+                                inputs, prefix_before, extract=extract, scan=self.scan,
+                                space=space, blocking=stops)
+
+    def run(self, args):
+        plan = self.plan
+        if self.choice.route == ROUTE_NATIVE:
+            xplan = plan.extract
+            tl = _new_timeline(args, self.det, self.choice, plan.prefix, not plan.create_prefix,
+                               args.create_prefix, xplan.target, plan.choices)
+            return _run_native_install(args, plan, self.scan, None, tl)
+        print(f"About to run: {plan.preview()}")
+        tl = _new_timeline(args, self.det, self.choice, plan.prefix, not self.create,
+                           args.create_prefix, picked=self.picked)
+        approval_entry(tl, _approval_how(args))
+        return _run_setup_install(args, plan, self.staging, self.tool, self.picked, tl, None,
+                                  self.create)
+
+
+def _keeping_stops(out):
+    """A text Out that also keeps what would stop a real run (as the JSON one does)."""
+    if out.json:
+        return out
+    shown = out.stop
+
+    def stop(detail, line):
+        out.data["stops"].append(detail)
+        shown(detail, line)
+
+    out.stop = stop
+    return out
+
+
+def _plan_entry(args, entry, index: int, json_mode: bool):
+    """Capture one execution plan, its preview and the read-only queue checks."""
+    import contextlib
+    import io
+
+    from gitfurl import batch
+
+    ns = _entry_args(args, entry, True)
+    out = ns.out = _keeping_stops(_new_out(ns, json_mode))
+    buf, err = io.StringIO(), io.StringIO()
+    try:
+        inputs = batch.nearby_inputs(entry.installer)
+        prefix = prefixes_root() / entry.prefix
+        prefix_before = prefix, batch.prefix_stamp(prefix)
+        with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(err):
+            status = _command(ns)
+        if status != 0:
+            return None, [ln.removeprefix("error: ") for ln in err.getvalue().splitlines()
+                          if ln.strip()] or [f"its plan could not be made (status {status})"]
+        check = ns.queue_plan.check(entry.installer, inputs, prefix_before, ns.allow_scan_hit,
+                                    out.data["stops"])
+    except (ValueError, OSError) as exc:
+        return None, [str(exc)]
+    if json_mode and buf.getvalue().strip():
+        out.data["notes"].extend(ln for ln in buf.getvalue().splitlines() if ln.strip())
+    problems = list(check.blocking)
+    ns.queue_plan.create = ns.create_prefix and check.prefix_state == batch.MISSING
+    ns.approved_queue = ns.queue_plan
+    ns.dry_run, ns.yes = False, True
+    summary = check.line(index, entry.installer.name, entry.prefix)
+    text = "\n".join(ln for ln in buf.getvalue().splitlines() if ln != DRY_RUN_LINE)
+    return batch.Planned(entry, check, summary, text, out.data if json_mode else None,
+                         plan=ns), problems
+
+
+class _LogTee:
+    """stdout while one entry runs: everything is printed as it comes, and the 'local log:'
+    line is kept for the queue's summary."""
+
+    def __init__(self, stream):
+        self.stream, self.log, self._part = stream, None, ""
+
+    def write(self, text):
+        self._part += text
+        *lines, self._part = self._part.split("\n")
+        for line in lines:
+            if line.startswith("local log: "):
+                self.log = line[len("local log: "):].split(" (may contain")[0]
+        return self.stream.write(text)
+
+    def __getattr__(self, name):  # flush, isatty, fileno ... as the terminal's
+        return getattr(self.stream, name)
+
+
+def _queue_run_entry(ns):
+    """Run one approved entry as `gitfurl cli install --yes` runs it: (status, log or None).
+    Ctrl-C is status 130, as for install."""
+    import contextlib
+
+    tee = _LogTee(sys.stdout)
+    try:
+        with contextlib.redirect_stdout(tee):
+            status = _command(ns)
+    except KeyboardInterrupt:
+        status = 130
+    return status, tee.log
+
+
+def _queue_command(args) -> int:
+    try:
+        return _queue(args)
+    except KeyboardInterrupt:
+        print("Interrupted (Ctrl-C).", file=sys.stderr)
+        return 130
+
+
+def _queue(args) -> int:
+    """gitfurl cli queue INSTALLER...: every plan first (read-only), one approval of the
+    whole queue, then each entry in turn after a check again. Exit status: 0 every entry
+    done; 1 incomplete; 2 refused; 130 interrupted."""
+    from gitfurl import batch, jsonout
+
+    if args.json and not args.dry_run:
+        print(QUEUE_JSON_REAL_RUN, file=sys.stderr)
+        return QUEUE_REFUSED
+    if not args.dry_run:
+        from gitfurl.gamesfolder import blocked
+
+        stop = blocked()
+        if stop:
+            return _queue_refused([stop])
+        if running_as_root():
+            return _queue_refused([ROOT_MESSAGE])
+    try:
+        entries = _queue_entries(args)
+    except batch.QueueRefused as exc:
+        return _queue_refused([str(exc)])
+    planned, refused = [], []
+    for i, entry in enumerate(entries, 1):
+        p, problems = _plan_entry(args, entry, i, args.json)
+        planned.append(p)
+        why = "" if p is None else "a real run would stop now: "
+        refused += [f"entry {i} ({entry.installer.name}): {why}{x}" for x in problems]
+    if args.json:
+        jsonout.write({
+            "schema": QUEUE_SCHEMA, "dry_run": True, "keep_going": args.keep_going,
+            "entries": [dict(zip(QUEUE_ENTRY_KEYS, (
+                i, str(e.installer), e.prefix, p.check.route if p else None,
+                p.summary if p else None, p.data if p else None)))
+                for i, (e, p) in enumerate(zip(entries, planned), 1)],
+            "refused": refused,
+            "notes": ["DRY RUN: nothing was executed, created or changed.",
+                      batch.RECHECK_LINE]})
+        return QUEUE_REFUSED if refused else 0
+    good = [p for p in planned if p is not None]
+    print(batch.approval_text(good, args.keep_going))
+    if refused:
+        return _queue_refused(refused)
+    if args.dry_run:
+        print("DRY RUN: nothing was executed, created or changed.")
+        return 0
+    print("Ctrl-C stops the current entry as a single run does; the next entry is not "
+          "started.")
+    if not args.yes and _confirm("Type 'yes' to run the queue: ", "Nothing was run."):
+        return QUEUE_REFUSED
+    run = batch.QueueRun(good, args.keep_going)
+    def recheck(k):
+        fresh, reasons = _plan_entry(args, good[k].entry, k + 1, False)
+        if fresh is None:
+            raise ValueError("; ".join(reasons))
+        return fresh.check
+
+    interrupted = False
+    try:
+        while (i := run.next(recheck)) is not None:
+            entry = good[i].entry
+            print(f"\n==== entry {i + 1} of {len(good)}: {entry.name} (prefix {entry.prefix}) ====",
+                  flush=True)
+            try:
+                status, log = _queue_run_entry(good[i].plan)
+            except OSError as exc:
+                run.record(i, batch.FAILED, str(exc))
+                continue
+            if status == 130:
+                run.record(i, batch.STOPPED, "you stopped it (Ctrl-C)", log)
+                interrupted = True
+            elif status == 0:
+                run.record(i, batch.DONE, "", log)
+            else:
+                run.record(i, batch.FAILED, f"exit status {status}; see its log", log)
+    except KeyboardInterrupt:
+        interrupted = True
+        if run.current is not None:
+            run.record(run.current, batch.STOPPED, "you stopped it (Ctrl-C)")
+        run.stop()
+        run.finish()
+    print()
+    print(run.headline())
+    for line in run.summary_lines():
+        print(line)
+    sys.stdout.flush()
+    return 130 if interrupted else run.exit_status()

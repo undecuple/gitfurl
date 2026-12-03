@@ -382,8 +382,13 @@ def choices_entry(tl: Timeline, picked) -> None:
 
 
 def approval_entry(tl: Timeline, how: str) -> None:
-    """how: "window" (the approval dialog), "typed" (a typed yes) or "yes" (--yes)."""
-    if how == "yes":
+    """how: "window" (the approval dialog), "typed" (a typed yes), "yes" (--yes) or "queue"
+    (the install queue's one approval of every entry, gitfurl.batch)."""
+    if how == "queue":
+        tl.add("approval", "Approved with the queue",
+               "you approved the whole install queue once; this entry was checked again "
+               "before it started; nothing ran before this")
+    elif how == "yes":
         tl.add("approval", "Approved with --yes",
                "the command line was given --yes, so it did not ask; nothing ran before this")
     elif how == "typed":
