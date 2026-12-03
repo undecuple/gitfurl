@@ -107,6 +107,23 @@ class RouteChoice:
     # When Setup-only options chose the Wine/Proton route: the choice the automatic route
     # would make without them (native, or Wine/Proton with the reason native is not possible)
     native_alt: object = None
+    # The archives use methods gitfurl does not decode: the ones it knows by name (each has a
+    # status in farc.METHOD_STATUS) and whether an unrecognised one is used too
+    methods: tuple[str, ...] = ()
+    unknown_method: bool = False
+    refusal: str = ""  # why the native route was refused, independent of its display text
+    needs_native_module: bool = False
+
+    @property
+    def native_check(self) -> RouteChoice:
+        """The automatic decision, including when Setup-only options overrode it."""
+        return self.native_alt if self.native_alt is not None else self
+
+    def refused_methods(self) -> tuple[tuple[str, ...], bool]:
+        """(named methods, unknown method used) that keep the native route out, from this
+        choice or, when Setup-only options chose Setup, from the native route's own check."""
+        src = self.native_check
+        return src.methods, src.unknown_method
 
     def line(self) -> str:
         if self.route == ROUTE_UNSUPPORTED:
@@ -269,15 +286,17 @@ def choose_route(installer: Path, prefix_name: str, det: Detection, requested: s
                            native_alt=alt)
     by = "you" if requested == "native" else "gitfurl"
 
-    def wine(*reasons: str) -> RouteChoice:
+    def wine(*reasons: str, refusal: str = "") -> RouteChoice:
         if requested == "native":
             raise ValueError("native route not possible: " + "; ".join(reasons))
-        return RouteChoice(ROUTE_WINE, by, ("Setup runs under Wine/Proton", *reasons))
+        return RouteChoice(ROUTE_WINE, by, ("Setup runs under Wine/Proton", *reasons),
+                           refusal=refusal)
 
     is_arc = _starts_with_freearc(installer)
     inno = _inno(det)
     if not (inno or is_arc):
-        return wine(f"{NATIVE_COVERS}; this installer is not recognised as either")
+        return wine(f"{NATIVE_COVERS}; this installer is not recognised as either",
+                    refusal="unrecognised_input")
     try:
         paths, _ = find_archives(installer)
     except ExtractRefused as exc:
@@ -285,7 +304,7 @@ def choose_route(installer: Path, prefix_name: str, det: Detection, requested: s
     if not paths:
         return wine("no FreeArc archives beside the installer; Setup holds or fetches its "
                     "files itself, and the native route does not unpack Inno Setup's own "
-                    "file data")
+                    "file data", refusal="no_archives")
     try:
         plan = plan_extract(installer, prefix_name, env,
                             accept_bad_index_crc=accept_bad_index_crc,
@@ -295,7 +314,9 @@ def choose_route(installer: Path, prefix_name: str, det: Detection, requested: s
         reasons = [f"the archives cannot be unpacked by gitfurl: {exc}"]
         if inno:
             reasons.append(SETUP_UNPACKS_ITSELF)
-        return wine(*reasons)
+        return replace(wine(*reasons, refusal=exc.reason), methods=exc.methods,
+                       unknown_method=exc.unknown_method,
+                       needs_native_module=exc.needs_native_module)
     unlinked, linked = link_check(installer, paths,
                                   _with_links(script_names(installer), links) if inno else None,
                                   has_script=inno)
@@ -308,7 +329,7 @@ def choose_route(installer: Path, prefix_name: str, det: Detection, requested: s
             if proposal.ok:
                 advice.insert(0, "a numbered name mapping is available; review the plan "
                               "with --link-names to use it for this installer (off by default)")
-        return wine(unlinked, *advice)
+        return wine(unlinked, *advice, refusal="unlinked")
     if linked:
         linked = _linked_text(linked, links)
     what = "a FreeArc archive" if is_arc and not inno else "an Inno Setup installer"

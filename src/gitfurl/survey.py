@@ -287,12 +287,9 @@ def _refusal(paths) -> tuple[str, tuple[Blocking, ...]]:
             index = True
             continue
         for blk in arc.unsupported:
-            if blk.method.named:
-                named.add(blk.method.named)
-            elif blk.method.unknown:
-                unknown = True
-            else:
-                other = True
+            named.update(blk.method.named)
+            unknown |= blk.method.unknown
+            other |= not (blk.method.named or blk.method.unknown)
         if any(farc_codecs.native_missing(b.method) for b in arc.blocks if b.method.supported):
             module = True
         if arc.crc_poly != farc.CRC_STANDARD and not farc.crc_native():

@@ -26,7 +26,7 @@ SURVEY = "gitfurl.survey/1"  # built by gitfurl.survey.data
 
 # The keys of each schema, in their order. The tests pin these.
 PLAN_KEYS = ("schema", "command", "dry_run", "route", "installer", "prefix", "prefix_path",
-             "preview", "argv", "working_dir", "env", "sections", "stops", "notes")
+             "preview", "argv", "working_dir", "env", "sections", "stops", "notes", "methods")
 DOCTOR_KEYS = ("schema", "platform", "machine", "tools", "clamscan", "native_decoders",
                "memory_limit", "games_folder", "portable", "package_previews", "notes")
 PREFIXES_KEYS = ("schema", "prefix_root", "games_folder", "prefixes", "notes")
@@ -51,6 +51,18 @@ def plain(value):
     return value
 
 
+def methods_data(named, unknown: bool) -> list[dict]:
+    """The plan's "methods": each method that keeps the native route out, with its status
+    from farc.METHOD_STATUS ("planned" or "needs-setup"); a method gitfurl does not
+    recognise is one entry with "name" and "status" null (its name is never shown)."""
+    from gitfurl.farc import method_status
+
+    rows = [{"name": n, "status": method_status(n) or None} for n in named]
+    if unknown:
+        rows.append({"name": None, "status": None})
+    return rows
+
+
 def write(data: dict) -> None:
     """One JSON object on stdout."""
     sys.stdout.write(json.dumps(plain(data), indent=2, ensure_ascii=False) + "\n")
@@ -64,7 +76,7 @@ class Out:
         self.data: dict = {k: None for k in keys}
         self.data["schema"] = schema
         for key, empty in (("sections", dict), ("stops", list), ("notes", list),
-                           ("prefixes", list)):
+                           ("prefixes", list), ("methods", list)):
             if key in self.data:
                 self.data[key] = empty()
 
