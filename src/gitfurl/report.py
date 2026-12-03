@@ -1377,6 +1377,77 @@ def _resolve(source, log_dir: Path | None, run: str | None, all_runs: bool) -> l
     return runs
 
 
+# Inno Setup's own log (/LOG): "YYYY-MM-DD hh:mm:ss.mmm   text", starting with "Log opened.".
+INNO_LOG_START = re.compile(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3} +Log opened\.")
+_INNO_ROW = re.compile(r"(\d{4}-\d{2}-\d{2}) (\d{2}):(\d{2}):(\d{2})\.\d{3} +(.*)")
+# The per-file lines of an Inno log: counted, not shown (they name the setup's files).
+_INNO_FILE_LINES = re.compile(
+    r"(-- File entry --|-- DLL/OCX entry --|Dest filename:|Time stamp of |Dest file exists|"
+    r"Dest file is protected|Version of |Installing the file|Successfully installed the file|"
+    r"Skipping due to|Same version|Existing file is|Non-default bitness|Uninstaller requires|"
+    r"Registering|Will register)")
+_INNO_VERSION = re.compile(r"Setup version: Inno Setup version (\d+\.\d+\.\d+(?:\.[a-z0-9]{1,4})?)"
+                          r"(?: \([au]\))?")
+INNO_HEAD_LINES = 20  # the first lines of a given Inno log shown (command line, Windows, mode)
+_INNO_NAMES = (
+    (re.compile(r'"?/(?:DIR|LOG)=([^"]+)"?', re.IGNORECASE), "path"),
+    (re.compile(r'/SL5="[^"]*?,([A-Za-z]:\\[^"]+)"'), "path"),
+    (re.compile(r"Directory for uninstall files: (.+)"), "path"),
+    (re.compile(r"Creating directory: (.+)"), "path"),
+    (re.compile(r"Dest filename: (.+)"), "path"),
+    (re.compile(r"Exec (\S+)"), "path"),
+    (re.compile(r"Filename: (.+)"), "path"),
+    (re.compile(r"Uninstall\\(.+?)(?:_is1)?$"), "app"),
+    (re.compile(r"Setup has finished installing (.+?) on your computer"), "app"),
+    (re.compile(r"-- Icon entry --.*?([^\\]+)\.lnk"), "menu-entry"),
+)
+
+
+def _collect_inno_log(s: Scrubber, text: str) -> None:
+    """Known names from Inno Setup's own log given with --log: the folder it installed to and
+    its parts, the files and folders it names, the uninstall key's name and the title in its
+    closing message box."""
+    for row in text.splitlines():
+        m = _INNO_ROW.match(row)
+        body = m.group(5) if m else row
+        for rx, kind in _INNO_NAMES:
+            for found in rx.findall(body):
+                value = found.strip().strip('"')
+                if not value:
+                    continue
+                if kind == "path":
+                    s.known_path(value)
+                else:
+                    s.known(value, kind)
+
+
+def _inno_log_lines(s: Scrubber, text: str) -> tuple[list[str], int]:
+    """A given Inno log as the report shows it: times from the log's first line (+mm:ss), the
+    per-file lines counted and left out, then its first and last lines. Returns the lines and
+    the number of file lines left out."""
+    rows, start, files = [], None, 0
+    for row in text.lstrip("\ufeff").splitlines():
+        m = _INNO_ROW.match(row)
+        body = m.group(5) if m else row
+        if _INNO_FILE_LINES.match(body.strip()):
+            files += 1
+            continue
+        when = ""
+        if m:
+            secs = int(m.group(2)) * 3600 + int(m.group(3)) * 60 + int(m.group(4))
+            start = secs if start is None else start
+            gap = (secs - start) % 86400
+            when = f"+{gap // 3600:d}:{gap // 60 % 60:02d}:{gap % 60:02d}  "
+        v = _INNO_VERSION.fullmatch(body.strip())
+        rows.append(when + (f"Setup version: Inno Setup version {v.group(1)}" if v
+                            else s.scrub(body)))
+    if len(rows) > INNO_HEAD_LINES + SETUP_LOG_LINES:
+        rows = (rows[:INNO_HEAD_LINES]
+                + [f"--- ({len(rows) - INNO_HEAD_LINES - SETUP_LOG_LINES} lines not shown)"]
+                + rows[-SETUP_LOG_LINES:])
+    return rows, files
+
+
 def _read_run(r: RunFiles) -> dict[str, str]:
     files: dict[str, str] = {}
     for kind in ("log", "timeline", "events", "delete", "setup"):
@@ -1391,6 +1462,16 @@ def _read_run(r: RunFiles) -> dict[str, str]:
             text = _read(p)
         except OSError as exc:
             raise ReportRefused(f"{p.name} could not be read ({exc.strerror or exc})") from exc
+        if INNO_LOG_START.match(text.lstrip("\ufeff")):
+            try:
+                files.setdefault("setup", _read(p, "setup"))
+            except OSError as exc:
+                raise ReportRefused(f"{p.name} could not be read ({exc.strerror or exc})"
+                                    ) from exc
+            files["setup-given"] = p.name
+            continue
+        if _name_parts(p.name) is None:
+            files["not-ours"] = p.name
         files.setdefault("timeline" if _TL_ROW.match(text.partition("\n")[0]) else "log", text)
     return files
 
@@ -1421,10 +1502,17 @@ def _facts_lines(facts: _Facts, files: dict, hives: int) -> list[str]:
     read = [w for w, key in (("log", "log"), ("timeline", "timeline"),
                              ("detailed log", "events"), ("delete log", "delete"),
                              ("Setup's own log (the copy kept with the run)", "setup"))
-            if key in files]
+            if key in files and not (key == "setup" and "setup-given" in files)]
+    if "setup-given" in files:
+        read.append("Setup's own log (an Inno Setup /LOG file given directly; not a gitfurl run)")
     lines.append("files read: " + (", ".join(read) or "none")
                  + (f"; registry copies made before the setup entries: {hives} (not read)"
                     if hives else ""))
+    if "not-ours" in files:
+        lines.append("note: the file given is not named as a gitfurl run file "
+                     "(PREFIX-YYYYMMDD-HHMMSS.log, .timeline.txt, .events.jsonl, .delete.log or "
+                     ".setup.log) and is not an Inno Setup log; it was read as a gitfurl log, "
+                     "so lines gitfurl did not write are counted as Wine's own output")
     return lines
 
 
@@ -1481,6 +1569,8 @@ def build_report(source, *, run: str | None = None, all_runs: bool = False,
             for root in roots:
                 s.root(root / r.prefix, "<prefix-path>")
         sources = _collect_from_log(s, files.get("log", ""), facts)
+        if "setup-given" in files:
+            _collect_inno_log(s, files["setup"])
         _collect_from_timeline(s, files.get("timeline", ""), facts)
         dl = files.get("delete", "")
         m = re.match(r"gitfurl: delete the prefix (\S+)", dl)
@@ -1530,7 +1620,13 @@ def build_report(source, *, run: str | None = None, all_runs: bool = False,
         if "delete" in files:
             sections.append(("-- delete log --", [s.scrub(x) for x in
                                                   files["delete"].splitlines()]))
-        if "setup" in files:
+        if "setup-given" in files:
+            body, left = _inno_log_lines(s, files["setup"])
+            if left:
+                body.append(f"({left} lines about single files left out)")
+            sections.append(("-- Setup's own log (Inno Setup /LOG, given with --log; times "
+                             "from its first line) --", body))
+        elif "setup" in files:
             tail = files["setup"].splitlines()[-SETUP_LOG_LINES:]
             sections.append((f"-- Setup's own log (its last {len(tail)} lines) --",
                              [s.scrub(x) for x in tail]))

@@ -752,5 +752,8 @@ Coverage-guided mode needs Atheris, installed in a separate local environment (i
 - Atheris measures coverage of Python code only. The Rust module is called through its Python binding but is not instrumented, so this does not replace a sanitizer-enabled Rust fuzz target.
 - Only synthetic input is meant for these targets. They need no network, no installer and no prefix.
 
+## A file given to the support report (2026-12-03, CST)
+`tests/test_report.py` (`GivenFileTests`), synthetic files only: a bare file name (`run1.log`) in the current folder is read as a file with a note that it is not a gitfurl run file; a missing file is named; a synthetic Inno Setup /LOG (cp1252, CRLF) is shown with times from its first line, Inno's version, the file lines counted, and none of its folder, file, software or user names, dates or temporary names; a 301-line log shows its first and last lines. Each of these four failed before the change. No real Setup log was used.
+
 ## Not tested
 A complete installation of a third-party installer, running an installed program, progress numbers on a real install, and screen readers. The [container notes](docker.md) describe synthetic Wine runs with Docker Compose, rootless Docker Engine and rootless Podman.
