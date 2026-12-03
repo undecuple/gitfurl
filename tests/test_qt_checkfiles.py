@@ -148,6 +148,23 @@ class CheckFilesTests(ParityBase):
         wait_for(lambda: dialog.check_result is not None)
         self.assertTrue(dialog.lead.text().startswith("Stopped after 1 of 5 files"))
 
+    def test_the_worker_does_not_hold_the_dialog(self):
+        """No reference cycle dialog -> worker -> function -> dialog: Python's cycle collector
+        could otherwise free the dialog's widgets on a worker thread, which crashes Qt."""
+        started = threading.Event()
+
+        def slow(name, cancel, on_progress):
+            started.set()
+            cancel.wait(10)
+            return result(stopped=True)
+
+        dialog = self.run_check(slow)
+        wait_for(started.is_set)
+        self.assertFalse(holds(dialog.worker.fn, dialog))
+        dialog.stop_btn.click()
+        wait_for(lambda: dialog.check_result is not None)
+        self.assertIsNone(dialog.worker.fn)
+
     def test_close_while_running_stops_and_waits(self):
         seen = []
 
@@ -160,6 +177,22 @@ class CheckFilesTests(ParityBase):
         dialog.reject()
         self.assertEqual(seen, [True])
         self.assertFalse(dialog.worker.isRunning())
+
+
+def holds(fn, obj, depth: int = 4) -> bool:
+    """Whether `fn`'s closure (and the closures of functions in it) reaches `obj`."""
+    if depth < 0 or fn is None:
+        return False
+    for cell in getattr(fn, "__closure__", None) or ():
+        try:
+            value = cell.cell_contents
+        except ValueError:
+            continue
+        if value is obj or getattr(value, "__self__", None) is obj:
+            return True
+        if callable(value) and holds(value, obj, depth - 1):
+            return True
+    return False
 
 
 if __name__ == "__main__":
