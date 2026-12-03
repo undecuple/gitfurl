@@ -270,7 +270,7 @@ class InstallFolderTests(QtBase):
         self.assertEqual(self.needed()[-1], "→ Spiele/X")
         # step 2b holds Setup's choices, as the classic card
         self.assertIn("without its windows, with the answers chosen here", self.win.page.summary)
-        self.assertIn("without its own windows", self.win.how.text())
+        self.assertIn("without its own windows", self.win.card.setup_line.text())
         self.win.install_clicked()
         full = self.seen[-1].plan.details.toPlainText()
         self.assertIn("/VERYSILENT", full)

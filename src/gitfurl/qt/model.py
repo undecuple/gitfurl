@@ -89,13 +89,13 @@ class Booklet:
     archives: int = 0
     det: object = None
     choice: object = None
-    how: str = ""
     problems: list[str] = field(default_factory=list)
     crc_offer: bool = False  # the archive's index fails its checksum: offer "Read it anyway"
     # Setup-only options chose the Wine/Proton route: native_offer says gitfurl could unpack
     # the archives itself (with "Unpack natively instead"); native_why says why it could not
     native_offer: str = ""
     native_why: str = ""
+    card: object = None  # planview.RouteCard: the two routes side by side (None: no route)
     stages: list[str] = field(default_factory=list)
     summary: str = ""  # the approval's short text
     native_plan: object = None  # route.NativeInstallPlan for the native route
@@ -154,13 +154,6 @@ class Booklet:
 
 PREFIX_MISSING = ("The prefix does not exist: create it in Library (Create now), or turn on "
                   f"'{core.CREATE_TITLE}' under Advanced.")
-
-
-ROUTE_HOW = {
-    "native": "gitfurl unpacks the game files itself; Setup is not run.",
-    "wine": "Setup runs under Wine; its own windows ask what to install.",
-    "proton": "Setup runs under Proton; its own windows ask what to install.",
-}
 
 
 SCAN_STAGE = "Scan the installer"
@@ -287,14 +280,11 @@ def prepare(installer_text: str, opts: Options, title: str | None = None,
             page.problems.append(f"{exc}.")
     page.choice, page.route = choice, choice.route
     page.archives = _archive_count(installer, choice)
-    reasons = " ".join(choice.reasons)
-    page.crc_offer = "--accept-bad-index-crc" in reasons and not opts.accept_bad_index_crc
+    page.crc_offer = choice.native_check.refusal == "index_crc" and not opts.accept_bad_index_crc
     page.native_offer, page.native_why = native_words(choice, opts)
     if page.route == "unsupported":
         page.problems.append("; ".join(choice.reasons).capitalize() + ".")
         return page
-    page.how = ROUTE_HOW["proton" if page.route == "wine" and opts.runtime == "proton"
-                         else page.route]
     page.stages = stages_for(page.route, page.create, opts.setup_entries, opts.scan)
     if page.route == "native":
         _native(page, opts, which)
@@ -302,6 +292,8 @@ def prepare(installer_text: str, opts: Options, title: str | None = None,
             choices.language_text = page.native_plan.extract.selection
     else:
         _wine(page, opts, which)
+    page.card = core.route_card(choice, runtime=opts.runtime, titles=setup_only_titles(opts),
+                                unattended=page.unattended)
     return page
 
 
@@ -313,48 +305,12 @@ def setup_only_titles(opts: Options) -> list[str]:
         (opts.runtime == "proton", "'Runtime for Setup: Proton'")) if on]
 
 
-NATIVE_SWITCH = "Unpack natively instead"
-
-
-def except_names(why: str) -> list[str]:
-    """The methods a refusal names (extract.unsupported_text), taken only from gitfurl's own
-    table (farc.OTHER_NAMES), so nothing from the archive is shown."""
-    from gitfurl.farc import KIND_OTHER, OTHER_NAMES
-
-    known = set(OTHER_NAMES.values())
-    found: list[str] = []
-    for listed in re.findall(re.escape(KIND_OTHER) + r": ([\w, ]+?)(?: and | \()", why):
-        found += [n for n in listed.split(", ") if n in known and n not in found]
-    return found
+NATIVE_SWITCH = core.NATIVE_SWITCH
 
 
 def native_words(choice, opts: Options) -> tuple[str, str]:
-    """(offer, why) when Setup-only switches chose the Wine/Proton route: the offer when the
-    native route would be possible without them, else why it is not. ("", "") otherwise."""
-    from gitfurl.route import ROUTE_NATIVE
-
-    alt = getattr(choice, "native_alt", None)
-    if alt is None or choice.route != "wine":
-        return "", ""
-    titles = setup_only_titles(opts)
-    if alt.route == ROUTE_NATIVE:
-        named = " and ".join(titles) or "an option you chose"
-        verb = "need" if len(titles) > 1 else "needs"
-        return (f"gitfurl could unpack these archives itself; {named} {verb} Setup, so Setup "
-                f"runs. '{NATIVE_SWITCH}' turns {'them' if len(titles) > 1 else 'it'} off "
-                "for this installer; your saved defaults stay as they are."), ""
-    why = "; ".join(alt.reasons[1:])
-    if not why:
-        return "", ""
-    text = sentence(core.window_words("The native route is not possible: " + why))
-    names = except_names(why)
-    if names:
-        text = f"gitfurl unpacks natively except: {', '.join(names)}. {text}"
-    if "native decoder module" in why:
-        from gitfurl.farc_codecs import NATIVE_MODULE_LINE
-
-        text += " " + NATIVE_MODULE_LINE
-    return "", text
+    """planview.native_words with the window's Setup-only switches that are on."""
+    return core.native_words(choice, setup_only_titles(opts))
 
 
 def _native(page: Booklet, opts: Options, which) -> None:
@@ -403,9 +359,6 @@ def _wine(page: Booklet, opts: Options, which) -> None:
     else:
         page.unattended = unattended is not None
         page.setup_target = (unattended or wizard).target if (unattended or wizard) else None
-        if page.unattended:
-            page.how = (f"Setup runs under {'Proton' if proton else 'Wine'} without its own "
-                        "windows; gitfurl shows you any message box it opens.")
     if not which("umu-run" if proton else "wine"):
         page.problems.append(f"{'umu-run (for Proton)' if proton else 'Wine'} is not "
                              "installed; this installer needs it to run Setup.")

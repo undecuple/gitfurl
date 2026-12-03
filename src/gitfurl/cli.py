@@ -20,6 +20,7 @@ from gitfurl.detect import describe as describe_detection
 from gitfurl.detect import detect
 from gitfurl.doctor import format_report, run_doctor
 from gitfurl.gamesfolder import plan_lines, protected_roots
+from gitfurl.jsonout import methods_data as jsonout_methods
 from gitfurl.memlimit import MemoryLimitError
 from gitfurl.namelinks import plan_staging, propose_for, run_staged, staged_plan
 from gitfurl.prefixes import (
@@ -689,6 +690,8 @@ def _command(args) -> int:
     out = _out(args)
     out.field("installer", installer)
     out.field("route", choice.route)
+    # JSON only; the text's route line names the same methods, each with its status
+    out.field("methods", jsonout_methods(*choice.refused_methods()))
     out.field("prefix", args.prefix or DEFAULT_PREFIX)
     if choice.route != ROUTE_NATIVE and args.dest is not None:
         from gitfurl.unattended import DEST_NOT_INNO, is_inno

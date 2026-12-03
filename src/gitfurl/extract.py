@@ -52,6 +52,7 @@ import stat
 import threading
 import zlib
 from collections import OrderedDict
+from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -245,15 +246,27 @@ EXTRACTS_ONLY = ("This extracts files only. The installer is not run: no registr
                  "not work.")
 
 
+def unsupported_methods(arc) -> tuple[tuple[str, ...], bool]:
+    """(the methods gitfurl knows of by name, sorted, in its own spelling; whether any other
+    stage name is one gitfurl does not recognise) for an archive's unsupported blocks."""
+    named = tuple(sorted({name for b in arc.unsupported for name in b.method.named}))
+    return named, any(b.method.unknown for b in arc.unsupported)
+
+
 def unsupported_text(arc) -> str:
     """What an archive's unsupported blocks use, in words gitfurl chose: the methods it knows
-    of by name (farc.OTHER_NAMES, its own spelling), "a method gitfurl does not recognise"
-    for any other name, or "a method gitfurl does not handle" (settings, encryption, a chain
-    gitfurl does not decode). No text from the archive is ever part of it."""
-    named = sorted({b.method.named for b in arc.unsupported if b.method.named})
-    unknown = any(b.method.unknown for b in arc.unsupported)
+    of by name (farc.OTHER_NAMES, its own spelling), each with its status from
+    farc.METHOD_STATUS, "a method gitfurl does not recognise" for any other name, or "a
+    method gitfurl does not handle" (settings, encryption, a chain gitfurl does not decode).
+    No text from the archive is ever part of it."""
+    named, unknown = unsupported_methods(arc)
     other = any(not b.method.named and not b.method.unknown for b in arc.unsupported)
-    parts = [f"{farc.KIND_OTHER}: {', '.join(named)}" if named else "",
+    return _unsupported_text(named, unknown, other)
+
+
+def _unsupported_text(named, unknown: bool, other: bool = False) -> str:
+    listed = ", ".join(f"{n} ({farc.status_words(n)})" for n in named)
+    parts = [f"{farc.KIND_OTHER}: {listed}" if named else "",
              farc.KIND_UNKNOWN if unknown else "",
              farc.KIND_OTHER if other and not named else ""]
     return " and ".join(p for p in parts if p)
@@ -266,9 +279,17 @@ class ExtractRefused(ValueError):
     the destination itself failed, for example in a race); they are kept, not deleted.
     """
 
-    def __init__(self, message: str, created=()):
+    def __init__(self, message: str, created=(), methods: tuple[str, ...] = (),
+                 unknown_method: bool = False, *, reason: str = "",
+                 needs_native_module: bool = False):
         super().__init__(message)
         self.created = [Path(p) for p in created]
+        # an archive that uses methods gitfurl does not decode: the ones it knows by name
+        # (farc.METHOD_STATUS) and whether another, unrecognised one is used too
+        self.methods = tuple(methods)
+        self.unknown_method = unknown_method
+        self.reason = reason
+        self.needs_native_module = needs_native_module or reason == "native_module"
 
     stopped = False  # True for ExtractStopped
 
@@ -581,6 +602,35 @@ def plan_extract(installer: Path, prefix_name: str,
     if not paths:
         raise ExtractRefused("no FreeArc archive was found (the installer or a file beside it "
                              "that starts with 'ArC' 0x01)")
+    remaining = iter(paths)
+    try:
+        return _plan_extract(installer, prefix_name, env, remaining, notes,
+                             accept_bad_index_crc, keep_bad_file_crc, dest, verify_md5_list)
+    except ExtractRefused as exc:
+        # The first refusal still decides the result. Read the remaining indexes for
+        # method coverage without checking names, planning writes or rereading an index.
+        additional: set[str] = set()
+        unknown = False
+        for path in remaining:
+            try:
+                arc = farc.read_archive(path, accept_bad_index_crc=accept_bad_index_crc)
+            except farc.FarcError:
+                continue
+            named, unrecognised = unsupported_methods(arc)
+            additional.update(named)
+            unknown |= unrecognised
+        new_names = sorted(additional.difference(exc.methods))
+        new_text = _unsupported_text(new_names, unknown and not exc.unknown_method)
+        if new_text:
+            exc.args = (f"{exc}; other readable archives use {new_text}",)
+        exc.methods = tuple(sorted(additional.union(exc.methods)))
+        exc.unknown_method |= unknown
+        raise
+
+
+def _plan_extract(installer: Path, prefix_name: str, env: dict[str, str] | None,
+                  paths: Iterator[Path], notes: list[str], accept_bad_index_crc: bool,
+                  keep_bad_file_crc: bool, dest: str | None, verify_md5_list: bool) -> ExtractPlan:
     prefix = prefix_path(prefix_name, env)
     archives: list[ArchivePlan] = []
     folders: list[tuple[int, str]] = [(-1, "")]  # id -> (parent id, first spelling)
@@ -594,22 +644,24 @@ def plan_extract(installer: Path, prefix_name: str,
         try:
             arc = farc.read_archive(path, accept_bad_index_crc=accept_bad_index_crc)
         except farc.FarcError as exc:
-            raise ExtractRefused(f"{name}: {clean(str(exc), 200)}") from exc
+            raise ExtractRefused(f"{name}: {clean(str(exc), 200)}", reason=exc.reason) from exc
         missing = next((m for m in (farc_codecs.native_missing(blk.method)
                                     for blk in arc.blocks if blk.method.supported) if m), None)
         if arc.unsupported:
-            raise ExtractRefused(f"{name} uses {unsupported_text(arc)} "
-                                 f"({len(arc.unsupported)} of {len(arc.blocks)} data "
-                                 "blocks); "
+            named, unknown = unsupported_methods(arc)
+            raise ExtractRefused(f"{name}: {len(arc.unsupported)} of {len(arc.blocks)} data "
+                                 f"blocks use {unsupported_text(arc)}; "
                                  "only storing, lzma, exe, x86, delta, rep, 4x4 (with "
                                  "lzma or tor inside), srep, cm, rolz, tor, grzip, "
-                                 "bz3, precomp and mpz, alone or chained, can be "
-                                 "extracted"
-                                 + (f"; also, {missing}" if missing else ""))
+                                 "bz3, precomp and mpz, alone or chained, can be extracted"
+                                 + (f"; also, {missing}" if missing else ""),
+                                 methods=named, unknown_method=unknown, reason="method",
+                                 needs_native_module=bool(missing))
         if missing:
-            raise ExtractRefused(f"{name}: {missing}")
+            raise ExtractRefused(f"{name}: {missing}", reason="native_module")
         if arc.crc_poly != farc.CRC_STANDARD and not farc.crc_native():
-            raise ExtractRefused(f"{name}: {farc.CRC_NATIVE_MISSING.format(arc.crc_poly)}")
+            raise ExtractRefused(f"{name}: {farc.CRC_NATIVE_MISSING.format(arc.crc_poly)}",
+                                 reason="native_module")
         ap = ArchivePlan(path, arc, [], [])
         for entry in arc.entries:
             parts = farc.relative_parts(entry.path)

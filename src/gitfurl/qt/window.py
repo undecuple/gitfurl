@@ -107,6 +107,7 @@ from gitfurl.qt.notify import EndNotifier, end_line
 from gitfurl.qt.house import HouseView
 from gitfurl.qt.planbox import PlanView
 from gitfurl.qt.prompt import SetupAsksDialog
+from gitfurl.qt.routecard import RouteCardView
 from gitfurl.qt.runview import RunView
 from gitfurl.qt.support import SupportDialog, WineBanner
 from gitfurl.qt.settings_page import SIZES, SettingsPage, short_home
@@ -562,8 +563,14 @@ class BookletWindow(QMainWindow):
         cl = QVBoxLayout(check)
         cl.setContentsMargins(S["lg"], S["lg"], S["lg"], S["lg"])
         cl.setSpacing(S["sm"])
-        self.how = label()
-        cl.addWidget(self.how)
+        # the route card: native and Setup side by side, the chosen one marked
+        # (planview.route_card), with "Unpack natively instead" under it when it applies
+        self.card = RouteCardView()
+        cl.addWidget(self.card)
+        self.native_btn = QPushButton(model.NATIVE_SWITCH)
+        self.native_btn.clicked.connect(self.unpack_natively)
+        self.native_btn.hide()
+        cl.addWidget(self.native_btn, 0, Qt.AlignLeft)
         self.checks = QVBoxLayout()
         cl.addLayout(self.checks)
         self.crc_box = QCheckBox("Read it anyway (for this installer only)")
@@ -572,15 +579,6 @@ class BookletWindow(QMainWindow):
         self.crc_box.toggled.connect(lambda on: self._set(accept_bad_index_crc=on))
         cl.addWidget(self.crc_lead)
         cl.addWidget(self.crc_box)
-        # Setup-only switches chose Setup: whether gitfurl could unpack the archives itself
-        # (model.native_words), with a one-click switch that turns them off for this installer
-        self.native_lead = label("", "muted")
-        self.native_lead.hide()
-        cl.addWidget(self.native_lead)
-        self.native_btn = QPushButton(model.NATIVE_SWITCH)
-        self.native_btn.clicked.connect(self.unpack_natively)
-        self.native_btn.hide()
-        cl.addWidget(self.native_btn, 0, Qt.AlignLeft)
         # 2a Scan first: the ClamAV scan as the check step's callout
         self.scan_box, scl, shead = inset("2a")
         self.scan_check = QCheckBox(core.SCAN_TITLE)
@@ -1328,14 +1326,12 @@ class BookletWindow(QMainWindow):
             self.set_house(model.house_for(page.stages))
             self._fill_strip(page.stages)
             self._fill_preview(page)
-        self.how.setText(page.how)
-        self.how.setVisible(bool(page.how) and not self.narrow)
+        quiet = page.card is not None and page.card.quiet and self.narrow
+        self.card.show_card(None if quiet else page.card)
         self._fill_checks(page)
         self.crc_lead.setVisible(page.crc_offer or self.opts.accept_bad_index_crc)
         self.crc_box.setVisible(page.crc_offer or self.opts.accept_bad_index_crc)
-        self.native_lead.setText(page.native_offer or page.native_why)
-        self.native_lead.setVisible(bool(page.native_offer or page.native_why))
-        self.native_btn.setVisible(bool(page.native_offer))
+        self.native_btn.setVisible(page.card is not None and page.card.offer)
         self.native_btn.setEnabled(not self.busy())
         self.dest_wine.setVisible(page.route == "wine")
         browse_ok, browse_why = (core.destination_browse_state(prefixes_root() / page.prefix)

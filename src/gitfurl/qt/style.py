@@ -193,6 +193,12 @@ QPlainTextEdit#steps {{ font-family: "Open Sans"; font-size: {z['body']}px;
 #banner QLabel {{ background: transparent; border: none; }}
 #inset {{ background: {t.PAPER}; border: 1px solid {t.PAPER_BORDER}; border-radius: 3px; }}
 #inset QLabel {{ background: transparent; border: none; }}
+#inset[chosen="true"] {{ border: 2px solid {t.FOREST_SLATE}; }}
+#routechosen {{ color: {t.FOREST_SLATE}; font-size: {z['small']}px; font-weight: bold; }}
+#routestate {{ font-weight: bold; color: {t.PAPER_MUTED}; }}
+#routestate[state="yes"] {{ color: {t.PAPER_OK}; }}
+#routestate[state="no"] {{ color: {t.PAPER_WARNING}; }}
+#methodname {{ font-weight: bold; color: {t.CHARCOAL}; }}
 #subnum {{ font-weight: bold; color: {t.PAPER_MUTED}; }}
 #subtitle {{ font-weight: bold; color: {t.FOREST_SLATE}; }}
 #stagenum {{ font-size: {z['heading']}px; font-weight: 300; color: {t.PAPER_MUTED}; }}
@@ -235,12 +241,14 @@ QLineEdit, QComboBox {{ background: {t.PAPER_INPUT}; border: 1px solid {INPUT_ED
                         padding: {S['xs']}px; }}
 QListWidget {{ background: {t.PAPER_INPUT}; border: 1px solid {INPUT_EDGE}; }}
 QLineEdit:focus, QComboBox:focus, QListWidget:focus, QPlainTextEdit:focus,
-QScrollArea#planbox:focus {{ border: {t.FOCUS_WIDTH}px solid {t.PAPER_FOCUS_RING}; }}
+QScrollArea#planbox:focus, QScrollArea#routemethods:focus {{
+    border: {t.FOCUS_WIDTH}px solid {t.PAPER_FOCUS_RING}; }}
 QPlainTextEdit {{ background: {t.PAPER_INPUT}; border: 1px solid {t.PAPER_BORDER};
                   font-family: "DejaVu Sans Mono", "Noto Sans Mono", monospace;
                   font-size: {z['mono']}px; }}
 QScrollArea {{ border: none; background: transparent; }}
-QScrollArea#advanced {{ border: 1px solid {t.PAPER_BORDER}; border-radius: 3px; }}
+QScrollArea#advanced, QScrollArea#routemethods {{
+    border: 1px solid {t.PAPER_BORDER}; border-radius: 3px; }}
 #advancedinner {{ background: {t.PAPER_INPUT}; }}
 QCheckBox, QRadioButton {{ spacing: {S['sm']}px; padding: 0 2px; border-radius: 3px;
                            border: {t.FOCUS_WIDTH}px solid transparent;

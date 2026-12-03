@@ -37,7 +37,7 @@ class NativeOfferTests(GapBase):
         self.assertEqual(self.win.page.route, "wine")
         self.assertTrue(self.win.native_btn.isVisibleTo(self.win))
         self.assertIn("gitfurl could unpack these archives itself",
-                      self.win.native_lead.text())
+                      self.win.card.details.toPlainText())
         self.assertIsNone(self.win.run)
         self.win.native_btn.click()
         self.assertEqual(self.win.page.route, "native")
@@ -56,7 +56,8 @@ class NativeOfferTests(GapBase):
         self.win.runtime_radios["proton"].setChecked(True)
         self.win.set_installer(str(self.setup))
         self.assertEqual(self.win.page.route, "wine")
-        self.assertIn("'Runtime for Setup: Proton' needs Setup", self.win.native_lead.text())
+        self.assertIn("'Runtime for Setup: Proton' needs Setup",
+                      self.win.card.native_line.text())
         self.win.unpack_natively()
         self.assertEqual(self.win.page.route, "native")
         self.assertTrue(self.win.runtime_radios["wine"].isChecked())
@@ -71,7 +72,8 @@ class NativeOfferTests(GapBase):
         self.win.set_installer(str(self.setup))
         self.assertEqual(self.win.page.route, "wine")
         self.assertFalse(self.win.native_btn.isVisibleTo(self.win))
-        self.assertIn("The native route is not possible", self.win.native_lead.text())
+        self.assertIn("The native route is not possible",
+                      self.win.card.details.toPlainText())
         self.assertTrue(self.win.crc_box.isVisibleTo(self.win))
         self.win.crc_box.setChecked(True)
         self.assertTrue(self.win.native_btn.isVisibleTo(self.win))
@@ -85,13 +87,14 @@ class NativeOfferTests(GapBase):
         self.win.set_installer(str(self.setup))
         self.assertEqual(self.win.page.route, "wine")
         self.assertFalse(self.win.native_btn.isVisibleTo(self.win))
-        self.assertTrue(self.win.native_lead.text().startswith(
-            "gitfurl unpacks natively except: fmp3."), self.win.native_lead.text())
+        self.assertEqual([(n.text(), w.text()) for n, w in self.win.card.method_labels],
+                         [("fmp3", "not decoded; Setup would be used")])
 
     def test_default_page_has_no_offer(self):
         self.win.set_installer(str(self.setup))
         self.assertEqual(self.win.page.route, "native")
-        self.assertFalse(self.win.native_lead.isVisibleTo(self.win))
+        self.assertFalse(self.win.native_btn.isVisibleTo(self.win))
+        self.assertFalse(self.win.card.details.isVisibleTo(self.win))
 
 
 class MuteSwitchTests(GapBase):

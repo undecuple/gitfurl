@@ -115,13 +115,37 @@ KIND_STORING = "storing"
 KIND_LZMA = "lzma"
 KIND_OTHER = "a method gitfurl does not handle"
 KIND_UNKNOWN = "a method gitfurl does not recognise"
-# Methods gitfurl knows of by name but does not decode: the archive's stage name (case
-# ignored) -> the spelling gitfurl shows, always from this table, never the archive's text.
-# A stage name not in this table (or in the decoders' own tables) is "a method gitfurl does
-# not recognise" and is never shown.
-OTHER_NAMES = {name.casefold(): name for name in (
-    "xt3d9a", "rzs", "fpng", "pja", "fmp3", "msc", "lolz", "ppmd", "lzp", "dict", "mm",
-    "tta", "zstd", "lz4", "bzip2", "deflate")}
+# Methods gitfurl knows of by name but does not decode, each with its status. This table is
+# the one place to change when a decoder is added (drop its name) or a status changes: the
+# refusal text, the plan, `gitfurl cli` (and its --json "methods") and the window all read it.
+# A status never names a date.
+STATUS_PLANNED = "planned"
+STATUS_SETUP = "needs-setup"
+STATUS_WORDS = {
+    STATUS_PLANNED: "not decoded yet; support is being worked on",
+    STATUS_SETUP: "not decoded; Setup would be used",
+}
+METHOD_STATUS = {
+    # planned: only while someone is working on a decoder for it (none at present)
+    "lolz": STATUS_SETUP, "rzs": STATUS_SETUP, "xt3d9a": STATUS_SETUP, "pja": STATUS_SETUP,
+    "fmp3": STATUS_SETUP, "fpng": STATUS_SETUP, "msc": STATUS_SETUP, "ppmd": STATUS_SETUP,
+    "lzp": STATUS_SETUP, "dict": STATUS_SETUP, "mm": STATUS_SETUP, "tta": STATUS_SETUP,
+    "zstd": STATUS_SETUP, "lz4": STATUS_SETUP, "bzip2": STATUS_SETUP, "deflate": STATUS_SETUP,
+}
+# The archive's stage name (case ignored) -> the spelling gitfurl shows, always from the table
+# above, never the archive's text. A stage name not in it (or in the decoders' own tables) is
+# "a method gitfurl does not recognise", has no status and is never shown.
+OTHER_NAMES = {name.casefold(): name for name in METHOD_STATUS}
+
+
+def method_status(name: str) -> str:
+    """A named method's status (STATUS_PLANNED or STATUS_SETUP); "" for any other name."""
+    return METHOD_STATUS.get(name, "")
+
+
+def status_words(name: str) -> str:
+    """A named method's status in words; "" for any other name."""
+    return STATUS_WORDS.get(method_status(name), "")
 
 _MEM_UNITS = {"b": 1, "k": 1 << 10, "m": 1 << 20, "g": 1 << 30}
 _MATCH_FINDERS = {"bt2", "bt3", "bt4", "hc4", "ht4"}
@@ -135,6 +159,10 @@ _CONTROL = re.compile("[\x00-\x1f\x7f-\x9f]")  # exactly Unicode category Cc
 
 class FarcError(ValueError):
     """The file is not a FreeArc archive gitfurl can read, or its structure is damaged."""
+
+    def __init__(self, message: str, *, reason: str = ""):
+        super().__init__(message)
+        self.reason = reason
 
 
 # --- CRC-32 variants --------------------------------------------------------------------------
@@ -195,7 +223,7 @@ def crc32(data, crc: int = 0, poly: int = CRC_STANDARD, *, large: bool = False) 
     if crc_native():
         return _native.crc32_poly(data if isinstance(data, bytes) else bytes(data), poly, crc)
     if large or len(data) > CRC_PY_LIMIT:
-        raise FarcError(CRC_NATIVE_MISSING.format(poly))
+        raise FarcError(CRC_NATIVE_MISSING.format(poly), reason="native_module")
     return crc32_py(data, poly, crc)
 
 
@@ -227,7 +255,7 @@ class Method:
     lzma: dict | None = None  # dict_size, lc, lp, pb when the method is a single lzma
     encrypted: bool = False
     stages: tuple[Stage, ...] = ()  # in the archive's order: stages[0] gives the file data
-    named: str = ""  # unsupported: the stage's name from OTHER_NAMES (gitfurl's spelling)
+    named: tuple[str, ...] = ()  # unsupported stage names from OTHER_NAMES (gitfurl's spelling)
     unknown: bool = False  # unsupported: a stage name gitfurl does not recognise at all
 
     @property
@@ -615,7 +643,8 @@ def _parse_stage(text: str) -> tuple[Stage | None, str]:
 
 def _known_stage(name: str) -> bool:
     """True for a stage name gitfurl's own decoders know (their form may still be refused)."""
-    return name in (SREP_NAMES | X86_NAMES | CM_NAMES | ROLZ_NAMES | PRECOMP_NAMES) or name in (
+    return name in (SREP_NAMES | X86_NAMES | CM_NAMES | ROLZ_NAMES | PRECOMP_NAMES
+                    | MPZ_NAMES | BZ3_NAMES) or name in (
         "4x4", "tor", "grzip", "storing", "exe", "lzma", "delta", "rep")
 
 
@@ -628,15 +657,19 @@ def parse_method(text: str) -> Method:
     method: their output is the file data, so its size is exact (an mpz stream is one file's
     whole data). Never raises; the string itself is not kept."""
     encrypted = any(c in text.lower() for c in _CIPHERS)
+    parts = text.split("+")
 
     def no(reason: str) -> Method:
-        return Method(False, reason, encrypted=encrypted)
+        names = {part.split(":", 1)[0].casefold() for part in parts}
+        named = tuple(sorted(OTHER_NAMES[name] for name in names if name in OTHER_NAMES))
+        unknown = any(name and name not in OTHER_NAMES and not _known_stage(name)
+                      and not any(cipher in name for cipher in _CIPHERS) for name in names)
+        return Method(False, reason, encrypted=encrypted, named=named, unknown=unknown)
 
     if encrypted:
         return no("encryption")
     if len(text.encode("utf-8", "surrogatepass")) >= MAX_METHOD_TEXT:
         return no(KIND_OTHER)
-    parts = text.split("+")
     if len(parts) > MAX_STAGES:
         return no("a longer chain of methods than gitfurl decodes")
     stages = []
@@ -647,10 +680,8 @@ def parse_method(text: str) -> Method:
         stage, reason = _parse_stage(part)
         if stage is None:
             name = part.split(":", 1)[0].casefold()
-            if reason == KIND_OTHER and name in OTHER_NAMES:
-                return Method(False, reason, encrypted=encrypted, named=OTHER_NAMES[name])
-            if reason == KIND_OTHER and not _known_stage(name):
-                return Method(False, KIND_UNKNOWN, encrypted=encrypted, unknown=True)
+            if reason == KIND_OTHER and name not in OTHER_NAMES and not _known_stage(name):
+                return no(KIND_UNKNOWN)
             return no(reason)
         stages.append(stage)
     if any(st.name == "cm" for st in stages[:-1]):
@@ -754,9 +785,9 @@ class _Reader:
         method = parse_method(method_text)
         if method.encrypted:
             raise FarcError("the archive's own index is encrypted; gitfurl does not handle "
-                            "encrypted archives")
+                            "encrypted archives", reason="method")
         if not method.single:
-            raise FarcError(f"the archive's index uses {KIND_OTHER}")
+            raise FarcError(f"the archive's index uses {KIND_OTHER}", reason="method")
         if origsize > MAX_CONTROL_BLOCK or compsize > MAX_CONTROL_BLOCK:
             raise FarcError("the archive's index is larger than gitfurl reads")
         # Both sides count: a small origsize with a large compsize must not be re-read
@@ -799,7 +830,7 @@ class _Reader:
         # standard CRC-32 is a warning and the files are checked with the standard one.
         if not self.accept_bad_index_crc:
             raise FarcError(f"archive structure damaged ({what} failed its CRC check); "
-                            "use --accept-bad-index-crc to read it anyway")
+                            "use --accept-bad-index-crc to read it anyway", reason="index_crc")
         earlier, self.variant_checks, self.poly = self.variant_checks, [], CRC_STANDARD
         for w, s, c in earlier:
             self.verdict(w, s, c)
@@ -815,7 +846,7 @@ class _Reader:
             return
         if not self.accept_bad_index_crc:
             raise FarcError(f"archive structure damaged ({what} failed its CRC check); "
-                            "use --accept-bad-index-crc to read it anyway")
+                            "use --accept-bad-index-crc to read it anyway", reason="index_crc")
         self.warnings.append(
             f"The archive's {what} failed its CRC check "
             f"(stored {stored:08X}, computed {computed:08X}). "
@@ -950,7 +981,7 @@ def _footer_descriptor(tail: bytes, reader: _Reader | None = None
         return (chosen.at, *chosen.fields)
     if any(c.stored_crc != c.computed_crc for c in at_eof):
         raise FarcError("archive structure damaged (footer descriptor failed its CRC check); "
-                        "use --accept-bad-index-crc to read it anyway")
+                        "use --accept-bad-index-crc to read it anyway", reason="index_crc")
     earlier = [c for c in candidates if c.trailing and c.stored_crc == c.computed_crc]
     if earlier:
         nearest = min(c.trailing for c in earlier)

@@ -309,6 +309,147 @@ def window_route_text(installer, prefix: str, env=None, *, setup_instead: bool =
     return window_words(describe_detection(det, choice))
 
 
+# --- the route card (the booklet window's Check step) ----------------------------------------
+# The words and decisions of the card that sets the two routes side by side: "Unpack natively"
+# (possible, or not and why, with the methods gitfurl does not decode and their status) and
+# "Setup under Wine/Proton". The Qt card (gitfurl.qt.routecard) only lays these out.
+
+CARD_NATIVE = "Unpack natively"
+CARD_SETUP = "Setup under Wine/Proton"
+CARD_CHOSEN = "chosen"
+NATIVE_SWITCH = "Unpack natively instead"
+NATIVE_YES = "possible"
+NATIVE_NO = "not possible"
+NATIVE_UNCHECKED = "not checked"
+CARD_NATIVE_DOES = "gitfurl unpacks the archives; Setup is not run."
+CARD_UNCHECKED = f"You chose '{SETUP_INSTEAD_TITLE}', so gitfurl did not check."
+CARD_METHODS_SCROLL = 4  # more methods than this: their table scrolls in a fixed height
+NATIVE_WHY_SHORT = {
+    "method": "The archives use a method gitfurl does not decode.",
+    "native_module": "gitfurl's native module is not installed.",
+    "index_crc": "An archive's table of contents fails its checksum.",
+    "unrecognised_input": "This is not an Inno Setup installer or a FreeArc archive.",
+    "no_archives": "There are no FreeArc archives beside the installer.",
+    "unlinked": "The archives are not linked to this installer.",
+}
+NATIVE_WHY_OTHER = "gitfurl cannot unpack these archives itself."
+
+
+@dataclass(frozen=True)
+class MethodRow:
+    """One method that keeps the native route out: its name in gitfurl's spelling and its
+    status (farc.METHOD_STATUS) in words; an unrecognised one has no name and no status."""
+
+    name: str
+    status: str  # farc.STATUS_PLANNED, farc.STATUS_SETUP, or "" (not recognised)
+    words: str
+
+
+@dataclass(frozen=True)
+class RouteCard:
+    """The route card: which route is chosen, the native column and the Setup column."""
+
+    chosen: str  # "native" or "setup"
+    native_state: str  # NATIVE_YES, NATIVE_NO or NATIVE_UNCHECKED
+    native_line: str  # one line: what the native route does, or why it is not possible
+    setup_line: str  # what the Setup route does, in one or two lines
+    methods: tuple[MethodRow, ...] = ()
+    offer: bool = False  # NATIVE_SWITCH is shown under the card
+    details: str = ""  # the full words, for the card's fixed-height box ("" = no box)
+
+    @property
+    def methods_scroll(self) -> bool:
+        return len(self.methods) > CARD_METHODS_SCROLL
+
+    @property
+    def quiet(self) -> bool:
+        """Nothing to decide: the native route is chosen. A narrow window leaves the card out
+        then, as it left out the route line before."""
+        return self.chosen == "native" and not self.details
+
+
+def method_rows(named, unknown: bool) -> tuple[MethodRow, ...]:
+    """The card's table rows: each named method with its status from farc's one table; an
+    unrecognised method as one row of its own, never with its name."""
+    from gitfurl import farc
+
+    rows = [MethodRow(n, farc.method_status(n), farc.status_words(n)) for n in named]
+    if unknown:
+        rows.append(MethodRow("", "", farc.KIND_UNKNOWN))
+    return tuple(rows)
+
+
+def _sentence(text: str) -> str:
+    text = text.strip()
+    return (text[:1].upper() + text[1:]).rstrip(".") + "." if text else text
+
+
+def _native_why_text(choice) -> str:
+    why = "; ".join(choice.reasons[1:])
+    if not why:
+        return ""
+    text = _sentence(window_words("The native route is not possible: " + why))
+    if choice.needs_native_module:
+        from gitfurl.farc_codecs import NATIVE_MODULE_LINE
+
+        text += " " + NATIVE_MODULE_LINE
+    return text
+
+
+def native_words(choice, titles) -> tuple[str, str]:
+    """(offer, why) when Setup-only switches (`titles`, the window's names of those that are
+    on) chose the Wine/Proton route: the offer when the native route would be possible
+    without them, else why it is not. ("", "") otherwise."""
+    from gitfurl.route import ROUTE_NATIVE
+
+    alt = getattr(choice, "native_alt", None)
+    if alt is None or choice.route != "wine":
+        return "", ""
+    titles = list(titles)
+    if alt.route == ROUTE_NATIVE:
+        named = " and ".join(titles) or "an option you chose"
+        verb = "need" if len(titles) > 1 else "needs"
+        return (f"gitfurl could unpack these archives itself; {named} {verb} Setup, so Setup "
+                f"runs. '{NATIVE_SWITCH}' turns {'them' if len(titles) > 1 else 'it'} off "
+                "for this installer; your saved defaults stay as they are."), ""
+    return "", _native_why_text(alt)
+
+
+def setup_does(runtime: str = "wine", unattended: bool = False) -> str:
+    engine = "Proton" if runtime == "proton" else "Wine"
+    if unattended:
+        return (f"Setup runs under {engine} without its own windows; gitfurl shows you any "
+                "message box it opens.")
+    return f"Setup runs under {engine} and does every step itself, in its own windows."
+
+
+def route_card(choice, *, runtime: str = "wine", titles=(),
+               unattended: bool = False) -> RouteCard | None:
+    """The route card for a route.RouteChoice (None when no route was chosen). `titles`: the
+    window's Setup-only switches that are on; `unattended`: Setup runs without its windows.
+    Reads nothing."""
+    if choice is None or choice.route not in ("native", "wine"):
+        return None
+    setup_line = setup_does(runtime, unattended)
+    if choice.route == "native":
+        return RouteCard("native", NATIVE_YES, CARD_NATIVE_DOES, setup_line)
+    titles = list(titles)
+    offer, why = native_words(choice, titles)
+    if offer:
+        named = " and ".join(titles) or "an option you chose"
+        verb = "need" if len(titles) > 1 else "needs"
+        return RouteCard("setup", NATIVE_YES, f"Not chosen: {named} {verb} Setup.", setup_line,
+                         offer=True, details=offer)
+    if choice.native_alt is None and choice.chosen_by == "you":
+        return RouteCard("setup", NATIVE_UNCHECKED, CARD_UNCHECKED, setup_line)
+    src = choice.native_check
+    if not why:
+        why = _native_why_text(src)
+    short = NATIVE_WHY_SHORT.get(src.refusal, NATIVE_WHY_OTHER)
+    return RouteCard("setup", NATIVE_NO, short, setup_line,
+                     method_rows(*choice.refused_methods()), details=why)
+
+
 PREFIX_STOP_TEXT = ("Stop ends the prefix creation: its own process group (a polite stop, then a "
                     "forced one after 5 seconds), then, if the creation started this prefix's "
                     "Wine server, gitfurl asks it to exit. The new "
