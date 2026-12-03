@@ -755,5 +755,8 @@ Coverage-guided mode needs Atheris, installed in a separate local environment (i
 ## A file given to the support report (2026-12-03, CST)
 `tests/test_report.py` (`GivenFileTests`), synthetic files only: a bare file name (`run1.log`) in the current folder is read as a file with a note that it is not a gitfurl run file; a missing file is named; a synthetic Inno Setup /LOG (cp1252, CRLF) is shown with times from its first line, Inno's version, the file lines counted, and none of its folder, file, software or user names, dates or temporary names; a 301-line log shows its first and last lines. Each of these four failed before the change. No real Setup log was used.
 
+## What the report keeps of an Inno log (2026-12-03, CST)
+`tests/test_report.py` (`InnoLogScrubTests`), a synthetic Inno 6 /LOG: Inno's switches kept with `/DIR` and `/LOG` values replaced and `/SL5`'s offsets gone; "Install mode root key" and `C:\users\<user>` both with the user named root and without; `user32.dll`, `kernel32.dll`, `arc.ini` and `unarc.dll` kept while the setup's own tool name is replaced. Each test failed before the change. No real Setup log was used.
+
 ## Not tested
 A complete installation of a third-party installer, running an installed program, progress numbers on a real install, and screen readers. The [container notes](docker.md) describe synthetic Wine runs with Docker Compose, rootless Docker Engine and rootless Podman.

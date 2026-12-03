@@ -4,6 +4,9 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Fixed
+- **The support report of an Inno Setup log keeps what names nothing.** Setup's own switches on its command line (`/VERYSILENT`, `/SP-`, `/DIR=` with its value replaced) are kept, and `/SL5`'s value, Setup's own offsets and sizes, is replaced as a whole. Inno's fixed wording ("Install mode root key", "Created temporary directory", "Unpacking temporary file") is kept, also when the user is named root, and the account folder in a `C:\users\NAME` path is no longer learned as a name. Windows' own libraries (`user32.dll`, `kernel32.dll` and others on a fixed list) and a few shared installer helpers (`arc.ini`, `unarc.dll`, `isdone.dll`, `facompress.dll`, `english.ini`) are kept wherever they appear; every other file name is replaced. Found by an outside check of v1.8.0 on five real Setup logs; tested with synthetic logs only.
+
 ## [1.8.0] - 2026-12-03
 
 ### Added

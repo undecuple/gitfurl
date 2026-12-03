@@ -481,6 +481,67 @@ class GivenFileTests(Fixture):
                       "not shown)", out)
 
 
+INNO_ROOT_LOG = (
+    "2026-12-03 10:00:00.100   Log opened. (Time zone: UTC+00:00)\n"
+    "2026-12-03 10:00:00.100   Setup version: Inno Setup version 6.0.5 (u)\n"
+    "2026-12-03 10:00:00.100   Setup command line: /SL5=\"$1005E,10464836,776704,"
+    "Z:\\src\\Setup.exe\" /VERYSILENT /SP- /SUPPRESSMSGBOXES /NORESTART "
+    "\"/DIR=D:\\Zorblax Quest\" \"/LOG=Z:\\logs\\zq.setup.log\" /LANG=english\n"
+    "2026-12-03 10:00:00.100   Install mode root key: HKEY_LOCAL_MACHINE\n"
+    "2026-12-03 10:00:00.200   Created temporary directory: "
+    "C:\\users\\root\\AppData\\Local\\Temp\\is-AB12C.tmp\n"
+    "2026-12-03 10:00:01.000   Unpacking temporary file: arc.ini\n"
+    "2026-12-03 10:00:01.000   Unpacking temporary file: unarc.dll\n"
+    "2026-12-03 10:00:01.000   Unpacking temporary file: zorblaxtool.exe\n"
+    "2026-12-03 10:00:01.000   Importing user32.dll::MessageBoxW\n"
+    "2026-12-03 10:00:01.000   Importing kernel32.dll::GetTickCount\n"
+    "2026-12-03 10:00:01.000   Importing files:unarc.dll::FreeArcExtract\n"
+    "2026-12-03 10:00:02.000   Dest filename: C:\\users\\root\\Desktop\\Zorblax Quest.lnk\n"
+    "2026-12-03 11:21:08.000   Starting the installation process.\n"
+    "2026-12-03 11:21:31.000   Log closed.\n")
+
+
+class InnoLogScrubTests(Fixture):
+    """What the report keeps of an Inno /LOG (2026-12-03, an outside check of v1.8.0 on five
+    real logs): Inno's switches and fixed wording, Windows' libraries and the shared helper
+    files stay; the setup's own names and data do not."""
+
+    def report_of(self, machine_user=None):
+        if machine_user:
+            self.machine["user"] = [machine_user]
+        path = self.home / "inno.log"
+        path.write_text(INNO_ROOT_LOG)
+        code, out, err = run_cli("report", "--log", str(path))
+        self.assertEqual(code, 0, err)
+        return out
+
+    def test_inno_switches_are_kept_and_values_scrubbed(self):
+        out = self.report_of()
+        self.assertIn('Setup command line: /SL5="<setup data>" /VERYSILENT /SP- '
+                      "/SUPPRESSMSGBOXES /NORESTART", out)
+        self.assertRegex(out, r'"/DIR=D:\\<file-\d+>" "/LOG=Z:\\<folder-\d+>\\<file-\d+>"')
+        self.assertIn("/LANG=english", out)
+        for leak in ("10464836", "776704", "1005E", "Zorblax", "zq.setup"):
+            self.assertNotIn(leak, out)
+
+    def test_inno_wording_survives_a_user_named_root(self):
+        for user in ("root", None):
+            with self.subTest(machine_user=user):
+                out = self.report_of(user)
+                self.assertIn("Install mode root key: HKEY_LOCAL_MACHINE", out)
+                self.assertIn("Created temporary directory: C:\\users\\<user>\\AppData", out)
+                self.assertNotIn("\\root\\", out)
+
+    def test_windows_libraries_and_shared_helpers_are_kept(self):
+        out = self.report_of()
+        for kept in ("Importing user32.dll::MessageBoxW", "Importing kernel32.dll::GetTickCount",
+                     "Importing files:unarc.dll::FreeArcExtract",
+                     "Unpacking temporary file: arc.ini", "Unpacking temporary file: unarc.dll"):
+            self.assertIn(kept, out)
+        self.assertRegex(out, r"Unpacking temporary file: <file-\d+>\.exe")
+        self.assertNotIn("zorblaxtool", out)
+
+
 class WindowTests(Fixture):
     def test_the_window_text_matches_the_command_line(self):
         path = self.logs / "zqp-20261127-081500.timeline.txt"
