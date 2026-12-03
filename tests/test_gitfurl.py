@@ -1292,6 +1292,34 @@ def pid_alive(pid):
         return False
 
 
+@contextlib.contextmanager
+def synthetic_wine_server(prefix, tmp):
+    from gitfurl.procgroup import wine_server_dir
+
+    with mock.patch("gitfurl.procgroup.wine_server_dir",
+                    side_effect=lambda path: wine_server_dir(path, str(tmp))):
+        yield wine_server_dir(prefix, str(tmp)) / "lock"
+
+
+@contextlib.contextmanager
+def hold_wine_server_lock(lock):
+    import select
+    import sys
+
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    code = ("import fcntl, sys\n"
+            "with open(sys.argv[1], 'a') as lock:\n"
+            "    fcntl.lockf(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)\n"
+            "    print('locked', flush=True)\n"
+            "    sys.stdin.read(1)\n")
+    with subprocess.Popen([sys.executable, "-c", code, str(lock)], stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, start_new_session=True) as holder:
+        if not select.select([holder.stdout], [], [], 5)[0] or \
+                holder.stdout.readline() != b"locked\n":
+            raise AssertionError("the synthetic Wine server did not lock its file")
+        yield holder
+
+
 class StopTests(unittest.TestCase):
     """Controlled dummy processes only. These tests say nothing about real installers."""
 
@@ -1365,6 +1393,55 @@ class StopTests(unittest.TestCase):
                 return True
             self.time.sleep(0.05)
         return False
+
+    def test_stop_leaves_a_wine_server_that_already_held_the_lock(self):
+        root = Path(self.tmp.name)
+        control = self.RunControl(grace_s=1)
+        with synthetic_wine_server(root / "prefix", root) as lock, \
+                hold_wine_server_lock(lock) as holder:
+            th, box = self.start("normal", control)
+            pids = self.pids(["leader", "child", "grandchild"])
+            control.request_stop()
+            th.join(20)
+            self.assertIsNone(holder.poll())
+        status, log = box["res"]
+        self.assertEqual(status, 130)
+        self.assertTrue(all(self.gone(pid) for pid in pids.values()))
+        self.assertFalse((root / "server.txt").exists())
+        self.assertIn("Wine server was already running before the run", Path(log).read_text())
+
+    def test_stop_asks_the_wine_server_to_exit_if_the_lock_was_free_at_start(self):
+        root = Path(self.tmp.name)
+        control = self.RunControl(grace_s=1)
+        with synthetic_wine_server(root / "prefix", root) as lock:
+            lock.parent.mkdir(parents=True)
+            lock.touch()
+            th, box = self.start("normal", control)
+            self.pids(["leader", "child", "grandchild"])
+            with hold_wine_server_lock(lock):  # appeared after Setup started
+                control.request_stop()
+                th.join(20)
+        status, log = box["res"]
+        self.assertEqual(status, 130)
+        self.assertEqual((root / "server.txt").read_text().strip(),
+                         f"-k WINEPREFIX={root / 'prefix'}")
+        self.assertIn("no Wine server was running before the run", Path(log).read_text())
+
+    def test_stop_asks_the_wine_server_to_exit_if_the_server_directory_is_missing(self):
+        root = Path(self.tmp.name)
+        control = self.RunControl(grace_s=1)
+        with synthetic_wine_server(root / "prefix", root) as lock:
+            self.assertFalse(lock.parent.exists())
+            th, box = self.start("normal", control)
+            self.pids(["leader", "child", "grandchild"])
+            control.request_stop()
+            th.join(20)
+        status, log = box["res"]
+        self.assertEqual(status, 130)
+        self.assertEqual((root / "server.txt").read_text().strip(),
+                         f"-k WINEPREFIX={root / 'prefix'}")
+        self.assertIn("could not tell whether the Wine server was running before the run",
+                      Path(log).read_text())
 
     def test_stop_ends_leader_child_and_grandchild_and_reports_cancelled(self):
         control = self.RunControl(grace_s=5)
@@ -1924,6 +2001,20 @@ class PrefixGroupTests(unittest.TestCase):
             while pid_alive(pid) and time.monotonic() < end:
                 time.sleep(0.05)
             self.assertFalse(pid_alive(pid), pid)
+
+    def test_wineboot_stop_leaves_a_wine_server_that_already_held_the_lock(self):
+        from gitfurl.prefixes import PrefixStopped, run_in_group
+
+        root = Path(self.tmp.name)
+        prefix = Path(self.env["WINEPREFIX"])
+        prefix.mkdir()
+        with synthetic_wine_server(prefix, root) as lock, hold_wine_server_lock(lock) as holder:
+            with self.assertRaises(PrefixStopped) as caught:
+                run_in_group(self.argv, self.env, 5, str(root / "wine"), grace_s=1,
+                             should_stop=lambda: True)
+            self.assertIsNone(holder.poll())
+        self.assertFalse((root / "server.txt").exists())
+        self.assertIn("Wine server was already running before the run", "\n".join(caught.exception.notes))
 
     def test_umu_run_is_not_followed_by_a_host_wineserver(self):
         # Proton: the group is still ended, but no host wineserver -k is run against the

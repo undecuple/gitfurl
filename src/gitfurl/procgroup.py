@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import fcntl
 import os
 import shutil
 import signal
+import stat
+import struct
+import sys
 import threading
 from pathlib import Path
 
@@ -104,6 +108,39 @@ def wine_server_dir(prefix: Path, tmp: str = "/tmp") -> Path:
     prefix folder's metadata only."""
     st = os.stat(prefix)
     return Path(tmp) / f".wine-{os.getuid()}" / f"server-{st.st_dev:x}-{st.st_ino:x}"
+
+
+def wine_server_locked(env: dict[str, str]) -> bool | None:
+    """Is Wine's server lock held for WINEPREFIX? None if the check is unavailable."""
+    prefix = env.get("WINEPREFIX")
+    if not prefix or sys.platform != "linux" or struct.calcsize("@l") != 8:
+        return None
+    # Linux LP64 struct flock: two shorts, aligned off_t start/length, pid_t, tail padding.
+    # Ask whether a read lock over the whole file would conflict with Wine's write lock.
+    flock = struct.Struct("@hhqqi4x")
+    query = flock.pack(fcntl.F_RDLCK, os.SEEK_SET, 0, 0, 0)
+    try:
+        lock = wine_server_dir(Path(prefix)) / "lock"
+        fd = os.open(lock, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                return None
+            result = fcntl.fcntl(fd, fcntl.F_GETLK, query)
+        finally:
+            os.close(fd)
+    except (OSError, ValueError):
+        return None
+    return flock.unpack(result)[0] == fcntl.F_WRLCK
+
+
+def wine_server_stop_note(was_running: bool | None) -> str:
+    """Explain what the snapshot before launch showed when stopping a Wine run."""
+    if was_running is True:
+        return ("this prefix's Wine server was already running before the run, so it was left "
+                "running. Programs started through it may still run")
+    if was_running is False:
+        return "no Wine server was running before the run"
+    return "could not tell whether the Wine server was running before the run"
 
 
 def prefix_server_running(prefix: Path, proc: str = "/proc", tmp: str = "/tmp") -> str | None:

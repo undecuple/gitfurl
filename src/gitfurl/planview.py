@@ -310,8 +310,8 @@ def window_route_text(installer, prefix: str, env=None, *, setup_instead: bool =
 
 
 PREFIX_STOP_TEXT = ("Stop ends the prefix creation: its own process group (a polite stop, then a "
-                    "forced one after 5 seconds), then gitfurl asks this prefix's own Wine "
-                    "server to exit. The new "
+                    "forced one after 5 seconds), then, if the creation started this prefix's "
+                    "Wine server, gitfurl asks it to exit. The new "
                     "folder is kept and marked incomplete, so gitfurl will not use it; delete "
                     "it yourself before using that name again. Nothing else is deleted.")
 
@@ -323,7 +323,7 @@ PREFIX_STOP_TEXT_PROTON = ("Stop ends the prefix creation: its own process group
                            "using that name again. Nothing else is deleted.")
 
 NATIVE_STOP_LINE = ("Stop ends the ClamAV scan, the prefix creation (its own process group, then "
-                    "this prefix's wineserver -k) or the unpack between files or 1 MiB chunks. "
+                    "wineserver -k if it started this prefix's server) or the unpack between files or 1 MiB chunks. "
                     "Files already written are kept and nothing is deleted.")
 
 
