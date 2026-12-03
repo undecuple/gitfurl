@@ -95,7 +95,15 @@ KEEP_FILES = frozenset(x.casefold() for x in [
     "system.reg", "user.reg", "userdef.reg", "winedbg.exe", "wineboot.exe", "winemenubuilder.exe",
     "wineserver", "explorer.exe", "services.exe", "rpcss.exe", "plugplay.exe", "svchost.exe",
     "winedevice.exe", "conhost.exe", "start.exe", "rundll32.exe", "setup.tmp", "gitfurl.desktop",
-    "view.json", "arc.ini", "os-release", "meminfo"])
+    "view.json", "arc.ini", "os-release", "meminfo",
+    # Windows' own libraries, as an Inno script imports them ("Importing user32.dll::...")
+    "user32.dll", "kernel32.dll", "gdi32.dll", "shell32.dll", "advapi32.dll", "ole32.dll",
+    "oleaut32.dll", "comctl32.dll", "comdlg32.dll", "version.dll", "ntdll.dll", "winmm.dll",
+    "shlwapi.dll", "msvcrt.dll", "ws2_32.dll", "wininet.dll", "psapi.dll", "imagehlp.dll",
+    "kernelbase.dll", "uxtheme.dll", "dwmapi.dll", "setupapi.dll", "mpr.dll",
+    # widely shared installer helpers that name no software: kept wherever they appear
+    "unarc.dll", "isdone.dll", "facompress.dll", "facompress_mt.dll", "english.ini",
+    "cls.ini"])
 KEEP_QUOTED = (re.compile(r"(?:My )?Inno Setup(?: Extensions)? Setup Data \(\d+(?:\.\d+)+[A-Za-z]?\)"
                           r"(?: \([uU]\))?"),
                re.compile(r"i1\.2\.10--(?:16|32)"),
@@ -139,7 +147,10 @@ PROTECTED = re.compile(
     r"|\bYou answered\b|\byour answer\b|\bSetup ask(?:s|ed)\b"
     r"|\bSetup is waiting for an answer\b|\bSetup's (?:own window|window|log)\b"
     r"|\bNo answer given\b|\bThe answer was not sent\b"
-    r"|\bInstallation process succeeded\.")
+    r"|\bInstallation process succeeded\."
+    # Inno Setup's own log wording with a plain word a user or folder could be named
+    r"|\bInstall mode root key\b|\bAdministrative install mode\b"
+    r"|\bCreated temporary directory\b|\bUnpacking temporary file\b")
 _FILE_RE = re.compile(r"(?P<p>.+)-(?P<s>\d{8}-\d{6})(?:-(?P<n>\d))?"
                       r"(?P<k>\.delete\.log|\.setup\.log|\.timeline\.txt|\.events\.jsonl"
                       r"|\.log|-system\.reg|-user\.reg)")
@@ -1388,6 +1399,16 @@ _INNO_FILE_LINES = re.compile(
     r"Registering|Will register)")
 _INNO_VERSION = re.compile(r"Setup version: Inno Setup version (\d+\.\d+\.\d+(?:\.[a-z0-9]{1,4})?)"
                           r"(?: \([au]\))?")
+_INNO_CMDLINE = "Setup command line: "
+# Inno Setup's own command-line switches (its documented set): kept as they are; the value
+# after "=" is scrubbed like any other text.
+INNO_SWITCHES = frozenset("""
+SL5 SP- SILENT VERYSILENT SUPPRESSMSGBOXES LOG NOCANCEL NORESTART RESTARTEXITCODE
+CLOSEAPPLICATIONS NOCLOSEAPPLICATIONS FORCECLOSEAPPLICATIONS NOFORCECLOSEAPPLICATIONS
+LOGCLOSEAPPLICATIONS RESTARTAPPLICATIONS NORESTARTAPPLICATIONS LOADINF SAVEINF LANG DIR GROUP
+NOICONS TYPE COMPONENTS TASKS MERGETASKS PASSWORD ALLUSERS CURRENTUSER DEBUGWND HELP
+""".split())
+_ARG = re.compile(r'"[^"]*"|\S+')
 INNO_HEAD_LINES = 20  # the first lines of a given Inno log shown (command line, Windows, mode)
 _INNO_NAMES = (
     (re.compile(r'"?/(?:DIR|LOG)=([^"]+)"?', re.IGNORECASE), "path"),
@@ -1403,6 +1424,9 @@ _INNO_NAMES = (
 )
 
 
+_USER_DIR = re.compile(r"(\\users\\)[^\\]+", re.IGNORECASE)
+
+
 def _collect_inno_log(s: Scrubber, text: str) -> None:
     """Known names from Inno Setup's own log given with --log: the folder it installed to and
     its parts, the files and folders it names, the uninstall key's name and the title in its
@@ -1416,9 +1440,37 @@ def _collect_inno_log(s: Scrubber, text: str) -> None:
                 if not value:
                     continue
                 if kind == "path":
-                    s.known_path(value)
+                    # The part after "users" is the account Setup ran as: shown as <user>
+                    # by the path pass, never learned as a name (it would hit Inno's own
+                    # words, "root" in "Install mode root key").
+                    s.known_path(_USER_DIR.sub(r"\1", value))
                 else:
                     s.known(value, kind)
+
+
+def _inno_switches(s: Scrubber, args: str) -> str:
+    """Inno's command line with its own switches kept (/VERYSILENT, /SP-, /DIR=) and every
+    value and other argument scrubbed."""
+    out = []
+    for m in _ARG.finditer(args):
+        arg = m.group(0)
+        quoted = len(arg) > 1 and arg[0] == arg[-1] == '"'
+        inner = arg[1:-1] if quoted else arg
+        name, eq, value = inner.partition("=")
+        if inner.startswith("/") and name[1:].upper() == "SL5":
+            s.count("text")  # Setup's own offsets and sizes: they can identify the setup
+            out.append(name + '="<setup data>"')
+        elif inner.startswith("/") and name[1:].upper() in INNO_SWITCHES:
+            if eq:
+                kept = name + "=" + (s.scrub(value.strip('"')) if value else "")
+                if value.startswith('"'):
+                    kept = name + '="' + s.scrub(value.strip('"')) + '"'
+            else:
+                kept = name
+            out.append(f'"{kept}"' if quoted else kept)
+        else:
+            out.append(s.scrub(arg))
+    return " ".join(out)
 
 
 def _inno_log_lines(s: Scrubber, text: str) -> tuple[list[str], int]:
@@ -1439,8 +1491,13 @@ def _inno_log_lines(s: Scrubber, text: str) -> tuple[list[str], int]:
             gap = (secs - start) % 86400
             when = f"+{gap // 3600:d}:{gap // 60 % 60:02d}:{gap % 60:02d}  "
         v = _INNO_VERSION.fullmatch(body.strip())
-        rows.append(when + (f"Setup version: Inno Setup version {v.group(1)}" if v
-                            else s.scrub(body)))
+        if v:
+            shown = f"Setup version: Inno Setup version {v.group(1)}"
+        elif body.startswith(_INNO_CMDLINE):
+            shown = _INNO_CMDLINE + _inno_switches(s, body[len(_INNO_CMDLINE):])
+        else:
+            shown = s.scrub(body)
+        rows.append(when + shown)
     if len(rows) > INNO_HEAD_LINES + SETUP_LOG_LINES:
         rows = (rows[:INNO_HEAD_LINES]
                 + [f"--- ({len(rows) - INNO_HEAD_LINES - SETUP_LOG_LINES} lines not shown)"]
