@@ -398,6 +398,7 @@ class QuitWhileRunningTests(QtBase):
         self.assertTrue(run["worker"].isRunning())
         self.answer = True  # end the run for the cleanup
         self.win.close()
+        self.assertIsNone(self.win.run)  # its end was delivered before close returned
 
     def test_yes_stops_the_run_closes_setups_question_and_waits_for_the_thread(self):
         run = self.start_long_run()
@@ -408,6 +409,7 @@ class QuitWhileRunningTests(QtBase):
         self.assertEqual(self.seen[-1].windowTitle(), qw.QUIT_TITLE)
         self.assertTrue(run["control"].event.is_set())  # stopped through its control
         self.assertTrue(run["worker"].isFinished())  # waited: no thread outlives the window
+        self.assertIsNone(self.win.run)  # and its end was handled before close returned
         self.assertFalse(self.win.isVisible())
         self.assertIsNone(req.reply.get_nowait())  # Setup's question closed, nothing sent
         self.assertFalse(asked.isVisible())
