@@ -1,6 +1,6 @@
 # Scope
 
-Status: early release (1.7.0). Whether a particular installer works is not known. Planned support is not tested support.
+Status: early release (1.8.0). Whether a particular installer works is not known. Planned support is not tested support.
 
 ## Problem
 Some Windows installers are hard to run on Linux. Gitfurl helps you run an installer you already have, in a dedicated Wine prefix, with settings you can inspect, and keeps local logs.
