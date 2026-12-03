@@ -394,6 +394,7 @@ flowchart LR
 | `tests/test_wine_allocations.py` | `runner`, `timeline`: Wine's allocation errors counted in the last 2 MiB of Setup's output | `tests/test_gitfurl.py` (`RunEventHelpers`) |
 | `tests/test_farc_block_check.py` | `tools/check_farc_block.py` with synthetic blocks (lzma, rolz with each backend, cm; wrong reference, memory cap, bounds and links, no paths or hashes in the output) | `tests/rolz_writer.py`, `tests/cm_writer.py` |
 | `tests/test_farc_fuzz_harness.py` | `tools/fuzz_farc.py` smoke mode for every target, reproducibility, a seed folder that already exists | - |
+| `tests/test_native_place.py` | `route.NativePlace` from a synthetic two-archive installer (`on_place`, the event log's progress events, `perform_native`), `planview.native_place_text`/`method_words`, the `--progress` lines with the archive count | `tests/test_route.py` (`Base`) |
 | `tests/test_installprefs.py` | `installprefs` (round trip, reset, only the allowed booleans, a link neither read nor replaced) | - |
 | `tests/test_onboarding.py` | `i18n` catalogs and placeholders, the language in `viewprefs`, an old `view.json` with `tutorial_seen` and `guided` still loads and those keys are not written back | - |
 | `tests/test_assembly_art.py` | `assembly_art`: the model's bounds, support and overlaps, deterministic SVG, the painter's order, the palette | - |

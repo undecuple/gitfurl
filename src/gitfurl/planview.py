@@ -559,6 +559,25 @@ class NativeSample:
         return _rate_text(self.done, self.total, self.elapsed)
 
 
+def method_words(kind: str) -> str:
+    """A block's method chain (farc.Method.kind, gitfurl's own stage names joined with "+")
+    as the window shows it: "srep + lzma"."""
+    from gitfurl.farc import KIND_OTHER
+
+    if kind == KIND_OTHER:
+        return kind
+    return " + ".join(p for p in kind.split("+") if p)
+
+
+def native_place_text(place) -> str:
+    """The footer's line for a route.NativePlace: archive, which of how many, the method."""
+    if place is None:
+        return ""
+    parts = [place.archive, f"archive {place.index} of {place.count}",
+             method_words(place.method)]
+    return " \u00b7 ".join(p for p in parts if p)
+
+
 def native_cleanup_allowed(outcome, stopped: bool) -> bool:
     """Cleanup only after a complete unpack (status 0) that nobody asked to stop. A Stop that
     lands after the unpack has returned (during the listings) still skips the cleanup, since

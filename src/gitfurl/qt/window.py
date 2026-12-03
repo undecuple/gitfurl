@@ -764,6 +764,9 @@ class BookletWindow(QMainWindow):
         self.bar.setTextVisible(False)
         self.bar.setRange(0, 100)
         fl.addWidget(self.bar, 1)
+        self.place_line = label("", "muted", wrap=False)  # native: which archive and method
+        self.place_line.setMaximumWidth(360)
+        fl.addWidget(self.place_line)
         self.rate = label("", "muted", wrap=False)  # the rate and ETA, or a note that stays
         fl.addWidget(self.rate)
         self.stop = QPushButton("Stop")
@@ -1948,6 +1951,7 @@ class BookletWindow(QMainWindow):
         self.bar.setValue(0)
         self.rate.setText("")
         restyle(self.rate, tone="")
+        self._show_place(None)
         self.runview.begin(self.page.stages)
         self._show_stage(0)
         worker = Worker(fn)
@@ -1972,10 +1976,19 @@ class BookletWindow(QMainWindow):
         memory, detailed = opts.memory_limit, opts.detailed_log
 
         def work(emit):
+            previous = None
+
+            def place_changed(place):
+                nonlocal previous
+                if place != previous:
+                    previous = place
+                    emit(place)
+
             return route.perform_native(
                 plan, control, memory_limit=memory, scan_plan=extras["scan"],
                 scan_result=scan_result, allow_scan_hit=allow_hit,
-                on_progress=lambda d, t, e: emit(core.NativeSample(d, t, e)), on_note=emit,
+                on_progress=lambda d, t, e: emit(core.NativeSample(d, t, e)),
+                on_place=place_changed, on_note=emit,
                 detailed_log=detailed, timeline=tl, activity=record, create=create)
 
         self._begin("native", control, tl, work, extras=extras,
@@ -2024,9 +2037,22 @@ class BookletWindow(QMainWindow):
         self.stage_line.setText(f"Stage {index + 1} of {len(stages) - 1}: {what}")
         self._progress_words()
 
+    def _show_place(self, place: route.NativePlace | None) -> None:
+        full = core.native_place_text(place)
+        shown = full
+        if place is not None:
+            metrics = self.place_line.fontMetrics()
+            suffix = " · " + core.native_place_text(replace(place, archive=""))
+            width = self.place_line.maximumWidth()
+            archive = metrics.elidedText(
+                place.archive, Qt.ElideMiddle, max(0, width - metrics.horizontalAdvance(suffix)))
+            shown = metrics.elidedText(archive + suffix, Qt.ElideRight, width)
+        self.place_line.setText(shown)
+        self.place_line.setToolTip(full)
+
     def _progress_words(self) -> None:
-        """The progress bar's accessible value: the stage line and the rate, as shown."""
-        parts = [self.stage_line.text(), self.rate.text()]
+        """The progress bar's accessible value includes the full archive and method."""
+        parts = [self.stage_line.text(), self.place_line.toolTip(), self.rate.text()]
         self.bar.set_words(". ".join(p for p in parts if p))
 
     def _sample(self, smp):
@@ -2049,6 +2075,10 @@ class BookletWindow(QMainWindow):
         work = model.work_stage(stages)
         if run["stage"] < work:
             self._show_stage(work)
+        if isinstance(smp, route.NativePlace):
+            self._show_place(smp)
+            self._progress_words()
+            return
         try:
             if isinstance(smp, core.NativeSample):
                 self.bar.setValue(int(smp.percent))
@@ -2112,6 +2142,7 @@ class BookletWindow(QMainWindow):
     def _ended(self, state, value):
         run, self.run = self.run, None
         run["worker"].wait()
+        run["worker"].fn = None  # on this (the UI) thread: nothing of the run stays reachable
         self.tick_timer.stop()
         page, tl, extras = run["page"], run["timeline"], run["extras"]
         stopping = run["stopping"] or run["control"].cancelled

@@ -1206,7 +1206,7 @@ def _write_all(plan, opened, root, cancel, on_progress, on_event=None,
     current: list[str] = []
     done = 0  # bytes decoded into files, for progress (removed files included)
     try:
-        for fd, ap in opened:
+        for nth, (fd, ap) in enumerate(opened, 1):
             count = [clean(ap.path.name, 80), len(ap.files), 0, 0]
             poly = ap.archive.crc_poly  # the archive's CRC-32 variant (zlib's for most)
             counts.append(count)
@@ -1224,7 +1224,8 @@ def _write_all(plan, opened, root, cancel, on_progress, on_event=None,
                 parts: list = []
                 stream = _chunks(fd, blk, stop, parts)
                 act.begin_block(ap.path.name, k, len(ap.archive.blocks), blk.method.kind,
-                                blk.compsize, blk.origsize, len(files), parts)
+                                blk.compsize, blk.origsize, len(files), parts,
+                                archive_index=nth, archives=len(opened))
                 buf, at = b"", 0
                 for folder, name, entry in files:
                     stop()
