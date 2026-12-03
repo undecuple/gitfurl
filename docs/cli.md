@@ -35,9 +35,9 @@ flowchart LR
 Anything else after `gitfurl` (for example `gitfurl install`) is refused with status 2 and a hint to use `gitfurl cli`.
 
 Common rules:
-- **Approval.** Every command that changes something prints its plan and asks you to type `yes`. `--yes` approves without asking. With no terminal and no `--yes`, nothing changes and the status is 2.
-- **Dry run.** `--dry-run` prints the plan and changes nothing, on every command that has it.
-- **Root.** Commands that change something refuse to run as root.
+- **Approval.** Commands with an approval step print a plan and ask you to type `yes`. `--yes` approves without asking. If approval is needed and there is no terminal or `--yes`, the command refuses. A path supplied to `report` requests a file write directly.
+- **Dry run.** `--dry-run` previews the action. For `install`, `extract` and `extract-inno`, an `.iso` input still needs approval to attach it read-only before the plan can be shown.
+- **Root.** Installer and extraction runs and prefix changes have root guards. Writing a requested `report` file has no root check.
 - **Exit status.** 0 success; 1 an error (nothing was done, or the run failed); 2 not approved, or a memory check stopped it; 130 stopped with Ctrl-C.
 
 ## Options
@@ -48,9 +48,9 @@ The **Route** column says where an option has an effect: **both**, **native** (g
 
 | Option | What it does | Default | Route |
 |---|---|---|---|
-| `INSTALLER` | The installer file you have. | required | both |
+| `INSTALLER` | A local installer or a disc image (`.iso`), attached read-only after approval. | required | both |
 | `--prefix NAME` | The dedicated prefix to use: 1 to 64 letters, digits, `-` or `_`. | `default` for a dry run; a real run needs it | both |
-| `--dry-run` | Show the plan and change nothing. | off | both |
+| `--dry-run` | Show the plan without installing; an image still needs the attachment step. | off | both |
 | `--json` | With `--dry-run`: print the plan as one JSON object instead of text (see [JSON output](#json-output)). Refused without `--dry-run`. | off | both |
 | `--create-prefix` | Create the prefix first if it does not exist. | off | both |
 | `--route auto\|native\|wine` | Who picks the route. `auto`: gitfurl, and it says why. `native`: unpack the archives, or refuse with the reason. `wine`: always run Setup. | `auto` | both |
@@ -66,9 +66,9 @@ The **Route** column says where an option has an effect: **both**, **native** (g
 | `--portable`, `--offline` | Run Setup in bwrap with an isolated network namespace and reduced host writes. Wine only; not with `--link-names`. Prefix creation runs outside bwrap. Makes the automatic route Setup; does not apply to explicit native extraction. | off | Setup |
 | `--unattended` | Inno Setup only: run without the wizard (`/VERYSILENT` and friends), into `C:\Games\PREFIX` (or the `--dest` folder), and read Inno's log afterwards. Makes the automatic route Setup. | off | Setup |
 | `--language NAME` | Inno Setup: the language to pick (its `[Languages]` name). On a terminal gitfurl otherwise asks; with `--yes` or no terminal it takes the script's default. On the native route (not asked there; default: the script's first language) it leaves out archives the setup's own entries mark for other languages. See [Setup's choices](user-guide.md#setups-choices-inno-setup). | asked | Setup with `--unattended`; native |
-| `--type NAME` | Inno Setup: the setup type, for example `full` or `custom`. | asked | as `--language` |
-| `--components A,!B` | Inno Setup: components to select (`A`) or deselect (`!B`); the others keep the script's default. | asked | as `--language` |
-| `--tasks X,!Y` | Inno Setup: tasks to check (`X`) or uncheck (`!Y`); the others keep the script's default. | asked | as `--language` |
+| `--type NAME` | Inno Setup: the setup type, for example `full` or `custom`. | asked | Setup with `--unattended`, native with `--apply-setup-entries` |
+| `--components A,!B` | Inno Setup: components to select (`A`) or deselect (`!B`); the others keep the script's default. | asked | Setup with `--unattended`, native with `--apply-setup-entries` |
+| `--tasks X,!Y` | Inno Setup: tasks to check (`X`) or uncheck (`!Y`); the others keep the script's default. | asked | Setup with `--unattended`, native with `--apply-setup-entries` |
 | `--wine-debug CHANNELS` | Set `WINEDEBUG` for the run, for example `err+all`. Makes the automatic route Setup. | not set | Setup |
 | `--show-changes` | After the run, list what Setup changed (files, registry keys). Makes the automatic route Setup. | off | Setup |
 | `--setup-sound` | Let Setup play its sound. By default Wine's audio drivers are off for the Setup run only (`winealsa.drv,winepulse.drv,wineoss.drv,winecoreaudio.drv=d` merged into `WINEDLLOVERRIDES`); never for wineboot or the installed program. Does not change the route. | muted | Setup |
@@ -89,17 +89,17 @@ The **Route** column says where an option has an effect: **both**, **native** (g
 
 When an option does not apply to the route taken, the plan says so: `--apply-setup-entries` and `--keep-bad-file-crc` on the Setup route; `--wine-addons`, `--stall-after`, `--setup-sound` and, with `--route native`, the Setup-only options on the native route. Two say nothing: `--find-exe` on the native route (which lists program candidates by itself), and `--accept-bad-index-crc` on the Setup route.
 
-After a Setup run that exited with a non-zero status or was stopped, `install` prints "What probably went wrong": at most three hints read from the run's logs, each with its next step and the log line it matched (paths relative to the prefix). They are advice only and change neither the run nor its exit status. `--json` has no hints, because it works only with `--dry-run`. See [When Setup fails](user-guide.md#when-setup-fails).
+On main (not yet released), after a Setup run that exited with a non-zero status or was stopped, `install` prints "What probably went wrong": at most three hints read from the run's logs, each with its next step and the log line it matched (paths relative to the prefix). They are advice only and change neither the run nor its exit status. `--json` has no hints, because it works only with `--dry-run`. See [When Setup fails](user-guide.md#when-setup-fails).
 
 ### `gitfurl cli extract INSTALLER`
 
-Files only: the FreeArc archives beside the installer go into `C:\Games\PREFIX` of an existing prefix. Setup is not run. Methods: storing, lzma, exe, x86, delta, rep, 4x4, srep, cm, rolz, tor, grzip, bz3 and precomp, alone or chained (cm, tor, grzip, bz3 and precomp need the native module). See [Native extraction (FreeArc)](user-guide.md#native-extraction-freearc).
+Files only: the FreeArc archives beside the installer go into `C:\Games\PREFIX` of an existing prefix. Setup is not run. Methods: storing, lzma, exe, x86, delta, rep, 4x4 (with lzma or tor), srep, cm, rolz, tor, grzip, bz3, mpz and precomp, alone or chained. cm and rolz must be last in a chain; mpz and precomp must be first. cm, tor (including inside 4x4), grzip, bz3, mpz and precomp need the native module. See [Native extraction (FreeArc)](user-guide.md#native-extraction-freearc).
 
 | Option | What it does | Default | Route |
 |---|---|---|---|
-| `INSTALLER` | The installer; the FreeArc archives beside it are read. | required | native |
+| `INSTALLER` | The installer or a disc image (`.iso`), attached read-only after approval. The FreeArc archives beside the installer are read. | required | native |
 | `--prefix NAME` | An existing dedicated prefix. | required | native |
-| `--dry-run` | Show the plan and change nothing. | off | native |
+| `--dry-run` | Show the plan without extracting; an image still needs the attachment step. | off | native |
 | `--json` | With `--dry-run`: print the plan as one JSON object instead of text (see [JSON output](#json-output)). Refused without `--dry-run`. | off | native |
 | `--yes` | Approve without typing `yes`. | off | native |
 | `--accept-bad-index-crc` | As for `install`. | off | native |
@@ -107,7 +107,7 @@ Files only: the FreeArc archives beside the installer go into `C:\Games\PREFIX` 
 | `--verify-md5-list` | As for `install`. | off | native |
 | `--dest WINPATH` | As for `install`. | `C:\Games\PREFIX` | native |
 
-With either CRC option on, `extract` also writes a log and a timeline.
+With either CRC option or `--verify-md5-list` on, `extract` also writes a log and a timeline.
 
 ### `gitfurl cli extract-inno INSTALLER`
 
@@ -115,11 +115,11 @@ The files Inno Setup itself holds for the program folder (`{app}`) go into `C:\G
 
 | Option | What it does | Default | Route |
 |---|---|---|---|
-| `INSTALLER` | The Inno Setup installer (setup.exe). | required | native |
+| `INSTALLER` | The Inno Setup installer (setup.exe) or a disc image (`.iso`), attached read-only after approval. | required | native |
 | `--prefix NAME` | An existing dedicated prefix. | required | native |
-| `--dry-run` | Show the plan and change nothing. | off | native |
+| `--dry-run` | Show the plan without extracting; an image still needs the attachment step. | off | native |
 | `--json` | With `--dry-run`: print the plan as one JSON object instead of text (see [JSON output](#json-output)). Refused without `--dry-run`. | off | native |
-| `--yes` | Approve without typing `yes`, and take the script's defaults for Setup's choices. | off | native |
+| `--yes` | Approve without typing `yes`, and fill in unanswered choices with the script's defaults. Explicit answers are kept. | off | native |
 | `--language NAME`, `--type NAME`, `--components A,!B`, `--tasks X,!Y` | As for `install`: they decide which of Inno Setup's own files that name components, tasks or languages are extracted. | asked | native |
 
 ### `gitfurl cli prefix create NAME`
@@ -160,15 +160,15 @@ Nothing is run. Exit status: 0 printed; 2 no program chosen for the prefix yet; 
 
 Read-only. `--json` prints the report as one JSON object (see [JSON output](#json-output)). It reports:
 - the platform, memory and CPU threads;
-- the versions of `wine`, `bwrap`, `umu-run`, `innoextract` and `clamscan` (with the ClamAV database date);
-- `PySide6: <version> (importable) (the booklet window)`, from the same import check the window makes before it starts; when it fails, the reason and the hint `pip install PySide6-Essentials` (gitfurl installs nothing);
+- the versions of `wine`, `bwrap`, `umu-run`, `innoextract` and `clamscan` (with the ClamAV database date), plus `xdotool` for sending an approved answer to a Setup message box;
+- `PySide6: <version> (importable) (the booklet window)`, from the same import check the window makes before it starts; when it fails, v1.7.0 reports the reason and suggests `pip install PySide6-Essentials`. On main (not yet released), a missing host library gets a system-package hint, a missing bundled PySide6 gets a release-build message, and a missing source dependency gets the hint `pip install PySide6-Essentials`;
 - `tkinter: available (importable) (the classic window)`, or why not;
 - which stages the native module decodes (`native decoders: cm, rolz, tor, grzip, mpz, bz3`, or "not installed");
 - whether the memory limit can be used;
 - the games folder in use, with its file system and free space;
 - in portable mode, `portable: <folder> (<file system>)`, with a note when the drive cannot hold prefixes or keep logs private.
 
-On Debian and Ubuntu with `apt-get` on PATH, a missing `wine`, `bwrap`, `clamscan` or tkinter gets a preview command such as `apt-get --simulate install wine`. A simulation changes no packages. Gitfurl only prints these commands and never runs them.
+On Debian and Ubuntu with `apt-get` on PATH, a missing `wine`, `bwrap`, `clamscan`, `xdotool` or tkinter gets a preview command such as `apt-get --simulate install wine`. A simulation changes no packages. Gitfurl only prints these commands and never runs them.
 
 ### `gitfurl cli log [PREFIX]`
 
@@ -192,7 +192,7 @@ The record is `<prefix>-<stamp>.files.jsonl` in gitfurl's log folder (`logs/` in
 
 ### `gitfurl cli survey FOLDER`
 
-A dry run of installers in a folder: for each one, the route gitfurl would pick (native, or Setup under Wine/Proton) and why, in one short line, with the bytes to write, the memory estimate, the number of FreeArc archives, the methods that keep it from the native route (by the names gitfurl prints, with their status, for example `lolz (needs Setup)`) and, for Inno Setup, whether the setup ships its own MD5 list. Then the totals: how many installers, how many native, Setup, not recognised and could not be read, and the most common blocking methods with their counts. See [Survey a folder](user-guide.md#survey-a-folder).
+On main (not yet released). A dry run of installers in a folder: for each one, the route gitfurl would pick (native, or Setup under Wine/Proton) and why, in one short line, with the bytes to write, the memory estimate, the number of FreeArc archives, the methods that keep it from the native route (by the names gitfurl prints, with their status, for example `lolz (needs Setup)`) and, for Inno Setup, whether the setup ships its own MD5 list. Then the totals: how many installers, how many native, Setup, not recognised and could not be read, and the most common blocking methods with their counts. See [Survey a folder](user-guide.md#survey-a-folder).
 
 It uses only the dry run's own planning (headers and the archives' own indexes, bounded reads): nothing is installed, unpacked, created or run, and without `--images` nothing but file reads happens. The installers are the `.exe` files in `FOLDER` and one level down. `FOLDER` may itself be a symbolic link and is followed. Links inside it are skipped. The listing checks up to 20,000 folder entries and lists up to 2,000 installers and disc images combined. The report notes when a limit cuts the listing short. Each file that is not an Inno Setup or FreeArc installer is a "not recognised" row. Each installer has a time limit of 60 seconds; one that takes longer or cannot be read becomes a row ("could not read: ...") and the survey goes on. Text from the archives (titles, the names inside) is never shown; the installers' own file and folder names are, with undecodable filename bytes escaped.
 
@@ -307,13 +307,13 @@ Prints a completion script for that shell to stdout. It writes no file; see [She
 | `schema` | `"gitfurl.doctor/1"` |
 | `platform`, `machine` | as the text's `platform:` and `machine:` lines |
 | `tools` | each probed program (`wine`, `bwrap`, `umu-run`, `innoextract`, `clamscan`, `xdotool`, `PySide6`, `tkinter`): an object with `path`, `version` and `problem` (`null` when it worked) |
-| `clamscan` | when clamscan was found: `engine` and `database` (the database lines); else `null` |
+| `clamscan` | when the clamscan probe succeeds: `engine` and `database` (the database lines); `null` if missing or the probe fails |
 | `native_decoders` | as the `native decoders:` line |
 | `memory_limit` | as the `memory limit:` line |
 | `games_folder` | as the `games folder:` line |
 | `portable` | the portable mode lines (empty when it is off) |
 | `package_previews` | on Debian and Ubuntu, the preview commands: a list of `purpose` and `command` |
-| `notes` | `"Nothing was installed or changed."` |
+| `notes` | `["Nothing was installed or changed."]` |
 
 **`gitfurl.prefixes/1`** (`prefix list --json`)
 
@@ -396,7 +396,7 @@ Tested on 2026-12-01: each script parses (`fish --no-execute` with fish 4.9.3, `
 
 ## Recipes
 
-Each recipe is a task, then the command. Add `--dry-run` to any of them first to see the plan.
+Each recipe is a task, then the command. Use `--dry-run` to preview commands that offer it.
 
 **See what would happen, change nothing.**
 

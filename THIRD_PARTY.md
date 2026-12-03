@@ -76,7 +76,7 @@ The copyright lines of these libraries, and the X11 and font libraries Tk may lo
 
 ## The Qt window (PySide6)
 
-The release program also carries the Qt window (`gitfurl --qt`; the Tk window stays the default). The build installs PySide6's Essentials wheel from PyPI (`packaging/release-requirements.txt`, hash-pinned) and `packaging/gitfurl.spec` keeps only QtCore, QtGui, QtWidgets and QtSvg, the xcb and offscreen platform plugins, the xcb GL integrations, the compose and ibus input plugins, the SVG image and icon plugins, Qt's translations and the libraries those link.
+The release program opens the Qt booklet window by default. Use `gitfurl --qt` to select it explicitly or `gitfurl --classic` to select the Tk window. The build installs PySide6's Essentials wheel from PyPI (`packaging/release-requirements.txt`, hash-pinned) and `packaging/gitfurl.spec` keeps only QtCore, QtGui, QtWidgets and QtSvg, the xcb and offscreen platform plugins, the xcb GL integrations, the compose and ibus input plugins, the SVG image and icon plugins, Qt's translations and the libraries those link.
 
 | Component | Version | Licence | Copyright | Upstream |
 |---|---|---|---|---|
