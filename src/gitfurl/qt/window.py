@@ -22,6 +22,8 @@ from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import (
+    QCoreApplication,
+    QEvent,
     QSize,
     Qt,
     QThread,
@@ -1024,6 +1026,7 @@ class BookletWindow(QMainWindow):
                 self.notice("Quit while running?", "The prefix is still being created or "
                             "deleted; nothing was closed. Try again in a moment.")
                 return
+            self.deliver_ended()
         run = self.run
         if run is not None:
             if not self.confirm(TextDialog(self, QUIT_TITLE, QUIT_TEXT, QUIT_STOP_LINE,
@@ -1035,6 +1038,7 @@ class BookletWindow(QMainWindow):
                 self.notice("Quit while running?", "The run is still stopping; nothing was "
                             "closed. Try again in a moment.")
                 return
+            self.deliver_ended()
         prefs = viewprefs.load()
         if prefs.remember_size:
             viewprefs.save(replace(prefs, size=f"{self.width()}x{self.height()}"))
@@ -2089,6 +2093,13 @@ class BookletWindow(QMainWindow):
         run["timeline"].add("note", "You pressed Stop", "you confirmed the Stop dialog; only "
                             "what gitfurl started is stopped")
         threading.Thread(target=run["control"].request_stop, daemon=True).start()
+
+    def deliver_ended(self) -> None:
+        """After Quit waited for a worker thread: deliver its queued end now, while the window
+        and the run's objects are alive. Left queued, it would arrive at a later event loop
+        (another window's, in tests) or be destroyed at exit with the objects it refers to
+        already gone, which can crash the process."""
+        QCoreApplication.sendPostedEvents(None, QEvent.MetaCall)
 
     def stop_for_quit(self, run) -> bool:
         """Stop `run` for closing the window; True once its worker thread has ended."""
