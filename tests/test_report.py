@@ -405,6 +405,82 @@ class CommandLineTests(Fixture):
         self.assertIn("links are not followed", err)
 
 
+INNO_LOG = (
+    "2026-12-03 10:00:00.100   Log opened. (Time zone: UTC+01:00)\r\n"
+    "2026-12-03 10:00:00.100   Setup version: Inno Setup version 5.5.1.ee2 (a)\r\n"
+    "2026-12-03 10:00:00.100   Setup command line: /SL5=\"$1005E,5814546,153088,"
+    "Z:\\src\\setup.exe\" /VERYSILENT /SP- \"/DIR=D:\\Zorblax Quest\" "
+    "\"/LOG=Z:\\logs\\Zorblax Quest.setup.log\"\r\n"
+    "2026-12-03 10:00:00.200   Created temporary directory: "
+    f"C:\\users\\{USER}\\AppData\\Local\\Temp\\is-AB12C.tmp\r\n"
+    "2026-12-03 10:00:01.000   Starting the installation process.\r\n"
+    "2026-12-03 10:00:01.000   -- File entry --\r\n"
+    "2026-12-03 10:00:01.000   Dest filename: D:\\Zorblax Quest\\zorblaxgame.exe\r\n"
+    "2026-12-03 10:00:01.000   Installing the file.\r\n"
+    "2026-12-03 10:00:01.000   Successfully installed the file.\r\n"
+    "2026-12-03 10:00:01.000   Creating new uninstall key: HKLM\\Software\\Microsoft\\Windows"
+    "\\CurrentVersion\\Uninstall\\Zorblax Quest_is1\r\n"
+    "2026-12-03 10:28:05.000   Installation process succeeded.\r\n"
+    "2026-12-03 10:28:05.000   Need to restart Windows? No\r\n"
+    "2026-12-03 10:28:06.000   Message box (OK):\r\n"
+    "                          Setup has finished installing Zorblax Quest on your computer.\r\n"
+    "2026-12-03 10:28:07.000   Log closed.\r\n")
+
+
+class GivenFileTests(Fixture):
+    """--log with a file that is not one of gitfurl's run files (2026-12-03, an outside
+    report: a bare name was read as a prefix name, and an Inno /LOG file gave an empty
+    report)."""
+
+    def chdir(self, path):
+        old = os.getcwd()
+        os.chdir(path)
+        self.addCleanup(os.chdir, old)
+
+    def test_a_bare_file_name_is_read_as_a_file_not_a_prefix(self):
+        (self.home / "run1.log").write_text("some line\n")
+        self.chdir(self.home)
+        code, out, err = run_cli("report", "--log", "run1.log")
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("invalid prefix name", err)
+        self.assertIn("note: the file given is not named as a gitfurl run file", out)
+
+    def test_a_missing_file_is_named(self):
+        self.chdir(self.home)
+        code, _o, err = run_cli("report", "--log", "x.setup.log")
+        self.assertEqual(code, 1)
+        self.assertIn("x.setup.log is not a regular file", err)
+        self.assertNotIn("invalid prefix name", err)
+
+    def test_an_inno_log_is_shown_scrubbed(self):
+        path = self.home / "run1.log"
+        path.write_bytes(INNO_LOG.encode("cp1252"))
+        code, out, err = run_cli("report", "--log", str(path))
+        self.assertEqual(code, 0, err)
+        self.assertIn("an Inno Setup /LOG file given directly; not a gitfurl run", out)
+        self.assertNotIn("Wine's own output", out)
+        self.assertNotIn("not named as a gitfurl run file", out)
+        self.assertIn("+0:00:00  Setup version: Inno Setup version 5.5.1.ee2", out)
+        self.assertIn("+0:00:01  Starting the installation process.", out)
+        self.assertIn("+0:28:05  Need to restart Windows? No", out)
+        self.assertIn("(4 lines about single files left out)", out)
+        for name in ("Zorblax", "zorblaxgame", USER, "2026-12-03", "is-AB12C", "\r"):
+            self.assertNotIn(name, out)
+        self.assertRegex(out, r"Uninstall\\<[a-z-]+-\d+>_is1")
+        self.assertRegex(out, r"Setup has finished installing <[a-z-]+-\d+> on your computer")
+
+    def test_a_long_inno_log_shows_its_start_and_end(self):
+        rows = [f"2026-12-03 10:00:{i % 60:02d}.000   Step {i}." for i in range(300)]
+        path = self.home / "long.log"
+        path.write_text("2026-12-03 09:59:59.000   Log opened.\n" + "\n".join(rows) + "\n")
+        _c, out, _e = run_cli("report", "--log", str(path))
+        self.assertIn("Step 0.", out)
+        self.assertIn("Step 299.", out)
+        self.assertNotIn("Step 100.", out)
+        self.assertIn(f"--- ({301 - report.INNO_HEAD_LINES - report.SETUP_LOG_LINES} lines "
+                      "not shown)", out)
+
+
 class WindowTests(Fixture):
     def test_the_window_text_matches_the_command_line(self):
         path = self.logs / "zqp-20261127-081500.timeline.txt"

@@ -353,7 +353,8 @@ def build_parser() -> argparse.ArgumentParser:
                      help="the run with this stamp (YYYYMMDD-HHMMSS, as in the log's name)")
     rep.add_argument("--all-runs", action="store_true", help="every run of the prefix kept")
     rep.add_argument("--log", metavar="FILE",
-                     help="a log or timeline file given directly (with the files of its run)")
+                     help="a log or timeline file given directly (with the files of its run), "
+                          "or Inno Setup's own log (/LOG)")
     rep.add_argument("--exact-sizes", action="store_true",
                      help="keep exact sizes and byte counts (default: rounded to two "
                           "significant figures; exact sizes can identify the software)")
@@ -2056,7 +2057,7 @@ def _report_command(args) -> int:
         return 1
     try:
         wine, umu = report.probe_wine()
-        rep = report.build_report(args.log if args.log else args.prefix,
+        rep = report.build_report(Path(args.log) if args.log else args.prefix,
                                   run=args.run, all_runs=args.all_runs,
                                   exact_sizes=args.exact_sizes, wine_version=wine, umu=umu)
     except (report.ReportRefused, ValueError) as exc:
