@@ -2,9 +2,8 @@
 
 Python 3.11 or newer. The one runtime dependency is PySide6's Essentials part (`PySide6-Essentials` in `pyproject.toml`), for the booklet window; without it gitfurl opens the classic window, which needs tkinter. `nix develop` provides tkinter, plus pytest, ruff, bubblewrap and Xvfb for a headless window check; `nix develop .#qt` has PySide6.
 
-    pip install -e '.[dev]'   # needs network; ask first
-    python -m unittest discover -s tests
-    pytest
+    pip install -e . 'pytest==9.0.3' 'ruff==0.11.13'   # needs network; ask first
+    PYTHONPATH=src python -m pytest -q
     ruff check .
 
 Tests use temporary directories and mocked subprocess calls. They need no Wine, no network and no real installer. Do not use a real installer or game file for development.
@@ -29,7 +28,7 @@ assets/        banner, icon, favicon, social preview
 `nix build .#gitfurl` (also the default package) builds the Python application and copies the native decoder extension into the installed `gitfurl` package. `nix run .` launches it. Wine, Proton/umu-run and optional tools are not bundled and must be available separately on PATH. `nix build .#codecs` still builds just the decoder module.
 
     nix flake check               # builds the application and checks the installed CLI, codecs and desktop files
-    nix run . -- cli doctor       # should report native decoders: cm, rolz, tor, grzip, mpz
+    nix run . -- cli doctor       # should report native decoders: cm, rolz, tor, grzip, mpz, bz3
 
 The application package does not replace the full Python and Rust test suites in CI. No installer is run by the flake check.
 
@@ -62,7 +61,7 @@ When an archive you own is not recognised, this prints a short report about its 
 ## CI
 `.github/workflows/ci.yml` runs on pushes to `main` and on pull requests. Actions are pinned by full commit SHA, Python tools by exact version (`pytest==9.0.3`, `ruff==0.11.13`, `PySide6_Essentials==6.12.0`), Rust by toolchain version, and downloaded binaries by SHA-256.
 
-The `qt` job runs every `tests/test_qt_*.py` with PySide6 installed (only the `PySide6_Essentials` wheel, which has every module the window uses), on Python 3.11 and 3.12, with `QT_QPA_PLATFORM=offscreen`; no Qt test needs an X server. Those tests skip without PySide6, so the job imports PySide6 first and fails if pytest reports any skipped test. Locally: `nix develop .#qt -c env PYTHONPATH=src python -m pytest -q tests/test_qt_*.py`.
+The `qt` job runs every `tests/test_qt_*.py` with PySide6 installed (only the `PySide6_Essentials` wheel, which has every module the window uses), on Python 3.11 and 3.12, with `QT_QPA_PLATFORM=offscreen`. One fallback test uses `xvfb-run` and tkinter to open the real classic window. Those tests skip without PySide6, so the job imports PySide6 first and fails if pytest reports any skipped test. For a local run with no skips, put `xvfb-run` on PATH in the Qt shell. Locally: `nix develop .#qt -c env PYTHONPATH=src python -m pytest -q tests/test_qt_*.py`.
 
 Apt packages are not pinned to exact versions. The hosted Ubuntu images are updated often, and the Ubuntu archive keeps only the newest build of a package in its `-updates` and `-security` pockets, so a pinned version stops installing at the next security update. Instead each `apt-get install` names an explicit package list with `--no-install-recommends`, and the next line prints the installed versions (`dpkg-query -W`) into the job log. The `qt` job runs on `ubuntu-24.04` rather than `ubuntu-latest` because its package names (`libglib2.0-0t64`) belong to that release.
 
@@ -89,7 +88,8 @@ The Python tools and libraries the build installs (pytest, ruff, PyInstaller, ma
 The build steps run with `SOURCE_DATE_EPOCH` set to the commit's time (`git log -1 --format=%ct`) and `PYTHONHASHSEED=0`, and `packaging/gitfurl.spec` sorts the files it hands to PyInstaller by their path in the program; `BUNDLED.txt` records the commit and both values. What has been checked, and what has not:
 - On 2026-12-01, two local builds of `packaging/gitfurl.spec` on one NixOS machine (Python 3.12.15 from uv, the hash-pinned tools, the same native module, separate work folders) gave byte-identical programs. A build without the two variables gave the same bytes too, so on that machine PyInstaller was already deterministic; the variables are there so that the outcome does not depend on it.
 - Earlier, two release workflow runs at the same commit (v1.5.0, see [testing.md](testing.md)) produced the same program bytes, before the Qt window was added.
-- Not checked: a rebuild on another machine or another runner image, a workflow run with these settings, and whether the native module (`cargo`, `maturin`) gives the same bytes in two builds.
+- The v1.7.0 release workflow used these settings and ran the [release smoke checks](testing.md#v170-release-build-2026-12-02-utc).
+- Still unverified: an independent rebuild comparison for v1.7.0, a rebuild on another machine or another runner image, and whether the native module (`cargo`, `maturin`) gives the same bytes in two builds.
 - Not reproducible in general: the runner's CPython (actions/setup-python's 3.12 build), the Debian libraries and the runner image change over time and are copied into the program, so a later rebuild of the same commit can differ. To compare, run the build-only dry run on the same commit soon after a release and compare its `SHA256SUMS` with the release's. The program is not claimed to be bit-for-bit reproducible.
 
 ## Running an installer in a sandbox

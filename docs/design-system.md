@@ -57,7 +57,7 @@ Rules:
 ## Language
 - Settings > Window has a Language row: English, Español, Русский. The choice is saved in `view.json`.
 - For now it translates only that row's note. The rest of the window is in English. See [localization.md](localization.md).
-- There is no first-run guide. The window opens on the Library.
+- There is no first-run guide. The booklet window opens on Build and the classic window opens on Library.
 
 ## Progress illustration
 - `build_progress.py` shows the installer console filling up as gitfurl's own unpack writes measured bytes (`build_progress.PIECES` pieces in all).
@@ -94,12 +94,12 @@ The README banner, the social preview and the Project Facts sheet are drawn as p
 ## Accessibility
 - Keep keyboard navigation, visible focus, contrast, reduced motion, text scaling, resizing and wrapping.
 - Check Spanish and Russian text length in the Language row.
-- Tk does not expose widgets to screen readers. Do not claim screen-reader support or tests on a physical desktop that were not run.
+- Tk does not expose widgets to screen readers. On main (not yet released), offscreen booklet tests check accessible names and descriptions, keyboard focus order and visible focus. Real screen-reader and desktop behavior remain unverified.
 - Avoid clutter, icon-only controls for important actions, fake progress and unexplained jargon.
 
 ## Checks for a release candidate
-- Run Ruff and pytest with the versions CI pins. Run the window tests under Xvfb. Then look at real desktop layouts at 900 x 620 and 1300 x 860, at every text size.
+- Run Ruff and pytest with the versions CI pins. Run the classic window tests under Xvfb and the booklet suite offscreen (with Xvfb for its classic fallback test). Then look at real desktop layouts at 900 x 620 and 1300 x 860, at every text size.
 - Check keyboard navigation, reduced motion, the Language row in all three languages, the run approval, Stop, and the final status and log. Use synthetic fixtures, not a real installer.
 - Run `nix flake check` and `nix build .#gitfurl`, and note the architecture.
-- Run the release workflow as a build-only dry run (see [development.md](development.md#release-build-dry-run)). On a fresh configuration, check that the built program opens on the Library with no guide. The workflow's own window check only shows that the process stays up for 6 seconds under Xvfb.
+- Run the release workflow as a build-only dry run (see [development.md](development.md#release-build-dry-run)). On a fresh configuration, check that the booklet opens on Build and the classic window opens on Library, with no guide. The workflow runs the offscreen Qt self-test, then checks that each window stays open for 6 seconds under Xvfb. Check layouts on a desktop separately.
 - Compare the tracked artwork with the generator output, and look at the README animation and its reduced-motion picture.

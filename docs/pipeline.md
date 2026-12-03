@@ -12,7 +12,7 @@ flowchart TD
   C -->|"wine (or unsupported)"| Q["3. Preflight<br/>4. Plan: runner.build_plan() and its lines<br/>memory limit check"]
   P --> D{"--dry-run?"}
   Q --> D
-  D -->|yes| DR["print the plan, change nothing, status 0"]
+  D -->|yes| DR["print the plan without installing"]
   D -->|no| AP{"4. One approval<br/>typed yes or --yes"}
   AP -->|no| NO["status 2, nothing changed"]
   AP -->|yes, native| N1["--scan: clamscan"]
@@ -47,7 +47,7 @@ flowchart TD
 How the automatic choice (`--route auto`, the default) decides, in the order of the code:
 
 1. The file could not be read: **unsupported**. `cli.main()` branches only on `native`, so an unsupported choice goes on to the Wine/Proton plan, with "route: unsupported" and the reason in it (seen in a dry run of a file without read permission, 2026-11-27).
-2. You gave an option that only a Setup run uses (`--portable`, `--unattended`, `--wine-debug`, `--show-changes`, `--runtime proton`; the list is `cli._native_unused()`): **wine**.
+2. You gave an option that only a Setup run uses (`--portable`, `--unattended`, `--wine-debug`, `--show-changes`, `--runtime proton`; the list is `cli._native_unused()`): **wine**. A read-only native check also reports whether gitfurl could unpack the archives itself, or gives the reason it cannot.
 3. The installer is neither Inno Setup ("likely") nor itself a FreeArc archive: **wine**.
 4. No FreeArc archive beside it: **wine**.
 5. `plan_extract()` refuses (an index that does not read cleanly, a method gitfurl does not handle, an unsafe or clashing name, the cm stage without the native module): **wine**, with the reason.
@@ -77,7 +77,7 @@ The window makes the same choice through `gui.window_route()`; its "Run Setup in
 
 ## 4. The plan and the one approval
 
-Both routes print one plan and ask once. A dry run prints the plan and stops with status 0; it never falls through to a real run.
+Both routes ask once for approval of the install plan. With a regular file, a successful dry run prints the plan, writes nothing and exits with status 0. A disc image needs separate approval for read-only attachment before planning, including for a dry run. A refusal or attachment error can end the command before it prints a plan.
 
 **Native route** (`cli._native_install()`):
 - **Reads:** `/proc/meminfo`, free space and inodes (`statvfs`), the prefix folder, `wine` on PATH (only when the prefix is to be created), the memory limit's availability (only then), the ClamAV database date (`clamscan --version`, a bounded probe; skipped in a dry run), and with `--apply-setup-entries` the setup's `[Registry]` and `[Icons]` entries and the prefix's `system.reg` header (`setup_entries.plan_setup_entries()`).
@@ -119,6 +119,8 @@ Code: `cli._native_steps()` → (scan) → `route.native_prefix_create()` → `r
 - Not an opt-in: an archive whose footer descriptor fails the standard CRC-32 but matches exactly one other polynomial of `farc.CRC_VARIANTS` uses that one (`Archive.crc_poly`). Every later index checksum must match it (otherwise the index is damaged, as above), each file is checked against it, and the plan says so in one line. File data needs the native module for it (`farc.crc_native()`); without it the plan is refused.
 - `--keep-bad-file-crc`: a file whose CRC-32 does not match is kept and listed with its stored and computed values (`ExtractResult.crc_kept`, `crc_details`). Its size must still match, a decoder that finds damaged data still stops the unpack, and nothing is overwritten. The run counts as complete (status 0), but a cleanup is skipped. The plan starts with a warning.
 
+With `--verify-md5-list`, files named in the setup's own MD5 list are checked against that list instead. Files absent from the list still get the archive's CRC-32 check. MD5 mismatches follow the same remove or keep policy.
+
 More: [Two CRC opt-ins, for an installer you trust](user-guide.md#two-crc-opt-ins-for-an-installer-you-trust).
 
 **Setup entries** (`--apply-setup-entries`, `setup_entries.apply_entries()`). Only after a complete unpack (`ExtractResult.ok`, which a kept CRC mismatch does not change) and only when Stop was not asked for.
@@ -147,10 +149,10 @@ The parts of a run:
 - **Crash note:** when Wine's crash handler (`winedbg.exe`) appears in the prefix during the run, one `[note] crash: ...` line, a log line and a timeline row. A crash handler that was already running before the run is not counted.
 - **Stall note:** with `--stall-after SECONDS` (the window uses 120 s), a `[note] possibly stalled: ...` line when no payload is read, the prefix's processes use under 3% CPU and the log does not grow for that long, naming the newest window when it can. It never stops anything.
 - **Scan** (`--scan`, or the windows' switch, which starts on when ClamAV's database is at most 7 days old: `planview.scan_start_state`): `clamscan --no-summary --stdout` on the installer and the regular files beside it that run code (`scan.is_code`: a listed extension, or `MZ` as the first two bytes; the rest is counted as data, not scanned), in its own process group, with a timeout (`--scan-timeout`, default 600 s). gitfurl never updates the database. More: [ClamAV scan](user-guide.md#clamav-scan).
-- **Portable** (`--portable`, wine runtime only): Setup runs in bwrap with only the prefix writable and no network. More: [Portable install](user-guide.md#portable-install).
+- **Portable** (`--portable`, wine runtime only): Setup runs in bwrap with no network. The prefix, temporary home and `/tmp`, and the run log are writable. The sandbox exposes `/dev/dri` when present. More: [Portable install](user-guide.md#portable-install).
 - **Unattended** (`--unattended`, Inno Setup only): Setup gets `/SP- /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=C:\Games\PREFIX /LOG=C:\gitfurl-setup-<stamp>.log` (`/DIR=` is the `--dest` folder when one was chosen; without `--unattended` a chosen folder is the only switch, the wizard's suggested folder), and `unattended.read_report()` reads that log afterwards. More: [Unattended install](user-guide.md#unattended-install-inno-setup).
 - **Name links** (`--link-names` with a mapping): before Setup starts, `namelinks.Staging.create()` makes `$XDG_STATE_HOME/gitfurl/staging/PREFIX-DATE-TIME-PID` (0700) with a symbolic link for every file and folder beside the installer and one for each expected name; Setup is started from there. After the run, whatever its outcome, `Staging.remove()` removes the links it made and the folder. Your files are not renamed. More: [Archives under another name](user-guide.md#archives-under-another-name).
-- **After the run:** the "after" snapshot and `changes.compare()` for `--show-changes` and `--find-exe`, Inno's log report, the memory report, a count of Wine's virtual-memory allocation errors in the last 2 MiB of Setup's output (`runner._wine_allocation_failures()`, advice only), and the exit status line.
+- **After the run:** the "after" snapshot and `changes.compare()` for `--show-changes` and `--find-exe`, Inno's log report, the memory report, a count of Wine's virtual-memory allocation errors in the last 2 MiB of Setup's output (`runner._wine_allocation_failures()`, advice only), and the exit status line. On main (not yet released), a failed or stopped Setup run can also show up to three [failure hints](failure-hints.md) drawn from the logs.
 
 ## 7. Cleanup
 

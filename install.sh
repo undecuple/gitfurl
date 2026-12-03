@@ -311,7 +311,7 @@ main() {
 			exit 0
 			;;
 		--version)
-			[ $# -ge 2 ] || usage_error "--version needs a value, for example --version v1.4.0"
+			[ $# -ge 2 ] || usage_error "--version needs a value, for example --version vX.Y.Z"
 			version=$2
 			shift 2
 			;;
@@ -367,10 +367,10 @@ main() {
 	if [ -n "$version" ]; then
 		case $version in
 		v[0-9]*.[0-9]*.[0-9]*) ;;
-		*) usage_error "--version wants a release tag such as v1.4.0, not $(quote "$version")" ;;
+		*) usage_error "--version wants a release tag such as vX.Y.Z, not $(quote "$version")" ;;
 		esac
 		case $version in
-		*[!A-Za-z0-9.-]*) usage_error "--version wants a release tag such as v1.4.0, not $(quote "$version")" ;;
+		*[!A-Za-z0-9.-]*) usage_error "--version wants a release tag such as vX.Y.Z, not $(quote "$version")" ;;
 		esac
 	fi
 

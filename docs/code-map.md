@@ -12,7 +12,8 @@ flowchart TB
     main["__main__.py"] --> app["app.py"]
   end
   subgraph ui["Interfaces"]
-    gui["gui.py (default)"]
+    qt["qt/window.py (booklet, default)"]
+    gui["gui.py (classic)"]
     cli["cli.py (gitfurl cli …)"]
     tui["tui.py (gitfurl tui: dry-run preview only)"]
     widgets["widgets.py · theme.py · pixelfont.py · fonts_local.py · viewprefs.py · installprefs.py · prefsfile.py"]
@@ -50,7 +51,10 @@ flowchart TB
     safety["safety.py"]
     timeline["timeline.py (the run's timeline)"]
   end
-  app --> gui & cli & tui
+  app --> qt & gui & cli & tui
+  qt -.->|Qt cannot load or start| gui
+  qt --> planview["planview.py (shared plan and run text)"]
+  gui --> planview
   tui --> cli
   gui --> widgets & pages & results
   cli --> results
@@ -130,11 +134,12 @@ Notes:
 |---|---|---|
 | `gitfurl` (console script) | `app.main()` | from `pyproject.toml` `[project.scripts]` |
 | `python -m gitfurl` | `__main__.py` → `app.main()` | |
-| The window | `gui.main(start="library", prefix=None, driver=None)` | `driver` is the test hook `tests/gui_stop_driver.py`, `tests/gui_native_driver.py` and `tests/gui_delete_driver.py` use |
+| Booklet window (default) | `app.open_booklet()` → `qt.window.run()` | Opens on Build; the app can fall back to classic if Qt cannot load or start |
+| Classic window | `gui.main(start="library", prefix=None, driver=None)` | `driver` is the test hook `tests/gui_stop_driver.py`, `tests/gui_native_driver.py` and `tests/gui_delete_driver.py` use |
 | `gitfurl tui FILE` | `tui.main()` → `tui.preview()` → `cli.main(["install", "--dry-run", …])` | terminal preview of the dry run for each existing prefix; needs `curses` and a terminal |
 | `gitfurl cli doctor` | `doctor.run_doctor()`, `format_report()`, `dependency_previews()` | read-only probes with a timeout; APT previews are printed, never run |
 | `gitfurl cli install` | `cli.main()` → `choose_route()` → `_native_install()` or `_real_install()` (the Wine route's dry run is printed in `main()`) | see the flow below and [pipeline.md](pipeline.md) |
-| `gitfurl cli extract` | `cli._extract_command()` → `extract.plan_extract()`, `extract.extract()` (through `route.run_native()` when a CRC opt-in is on, for the log and timeline) | FreeArc archives beside the installer, into an existing prefix |
+| `gitfurl cli extract` | `cli._extract_command()` → `extract.plan_extract()`, `extract.extract()` (through `route.run_native()` with a CRC opt-in or `--verify-md5-list`, for the log and timeline) | FreeArc archives beside the installer, into an existing prefix |
 | `gitfurl cli extract-inno` | `cli._extract_inno_command()` → `inno.plan_inno_extract()`, `inno.extract_inno_files()` | files Inno Setup stores for `{app}` |
 | `gitfurl cli prefix create` / `list` | `cli._prefix_command()` → `runner.runtime_env()`, `prefixes.create_prefix()`, `list_prefixes()` | Wine or Proton (`umu-run`) |
 | `gitfurl cli prefix delete` | `cli._prefix_delete_command()` → `prefix_delete.plan_delete_prefix()`, `perform_delete_prefix()` | also the library's "Delete..." (`gui.delete_clicked`, on a thread) |
@@ -186,6 +191,26 @@ Rules visible in the flow:
 - The process group gitfurl starts is the only thing it stops (`RunControl`, `procgroup.SigintGuard`); Ctrl-C ends with status 130.
 
 ## Control flow: the window
+
+### Booklet window (default)
+
+```mermaid
+sequenceDiagram
+  participant U as User
+  participant Q as qt/window.py
+  participant W as Worker thread
+  participant C as Shared core
+  U->>Q: Choose installer and prefix on Build
+  Q->>C: Read route, preflight and plan with planview.py
+  U->>Q: Build it, review the plan and approve
+  Q->>W: Start the approved run
+  W->>C: Run Setup through runner or unpack through route
+  W-->>Q: Progress and result via Qt signals
+  U->>Q: Stop, then confirm
+  Q->>C: Signal the control for this run
+```
+
+### Classic window
 
 ```mermaid
 sequenceDiagram
@@ -263,9 +288,9 @@ For `extract-inno` the source is the setup file itself: `inno.read_setup()` give
 | Setup's menu entries (opt-in, outside the prefix) | `$XDG_DATA_HOME/applications/gitfurl-NAME-*.desktop` (0644) | `setup_entries.apply_entries()` |
 | The window's menu entry and icon (opt-in) | `$XDG_DATA_HOME/applications/gitfurl.desktop`, `$XDG_DATA_HOME/icons/hicolor/64x64/apps/gitfurl.png` | `desktop.apply()` |
 | The window's view settings and the language | `$XDG_CONFIG_HOME/gitfurl/view.json` (usually `~/.config`; 0600) | `viewprefs.py` |
-| Saved installation defaults (only when the user saves them) | `$XDG_CONFIG_HOME/gitfurl/install-defaults.json` (0600) | `installprefs.save()` |
+| Saved installation defaults (the scan switch saves its choice immediately) | `$XDG_CONFIG_HOME/gitfurl/install-defaults.json` (0600) | `installprefs.save()` |
 | Prefix deletion log `<prefix>-<stamp>.delete.log` and timeline (mode 0600) | `runner.logs_root()` | `prefix_delete.perform_delete_prefix()` (it also removes the prefix and the menu entries gitfurl wrote for it) |
-| Inno Setup's own log (unattended) | inside the prefix | Setup itself; read by `unattended.read_report()` |
+| Inno Setup's own log (unattended) | inside the prefix, with a bounded `.setup.log` copy beside the run log | Setup writes the original; `unattended.read_report()` reads it and the runner keeps the bounded copy |
 | A support report (only when asked, mode 0600, a new file, never through a link) | the file the user names (`report -o FILE`, the window's Save…) | `report.write_report()` |
 | Nothing else | - | the read-only layer writes nothing |
 
@@ -301,6 +326,12 @@ flowchart LR
 | Test file | Covers | Test-only helpers |
 |---|---|---|
 | `tests/test_gitfurl.py` | `app`, `cli`, `doctor`, `detect`, `prefixes`, `runner`, `preflight`, `procgroup`, `progress`, `changes`, `cleanup`, `gui` plain functions, `route` | `tests/farc_writer.py` |
+| `tests/test_cli_json.py`, `tests/test_cli_completions.py` | JSON schemas and refusal paths; shell completion output | - |
+| `tests/test_media.py`, `tests/test_discdelete.py`, `tests/test_survey.py` | Disc image lifecycle and deletion guards; folder survey planning, limits, image handling and report output (survey on main, not yet released) | - |
+| `tests/test_checkfiles.py`, `tests/test_prefixrecord.py`, `tests/test_runhistory.py` | Checks against native file records, prefix identity and run history | - |
+| `tests/test_gamesfolder.py`, `tests/test_network_mount.py`, `tests/test_no_host_clamscan.py`, `tests/test_prefsfile.py` | Games folder and mount checks, scan isolation and preferences | - |
+| `tests/test_hints.py`, `tests/test_native_language.py`, `tests/test_native_offer.py`, `tests/test_plan_sections.py`, `tests/test_setup_sound.py`, `tests/test_setupprompt_report.py`, `tests/test_style_contrast.py` | Setup failure hints, native language selection and route advice, plan sections, Setup sound and messages, window colour contrast | - |
+| `tests/test_qt_*.py` | Booklet offscreen suite: window selection and fallback, layout and clipping, focus and accessible names, Build and route choices, Library and survey, Settings, run view and history, help, support and notifications. The real classic fallback check uses Xvfb | `tests/conftest.py`, `tests/test_qt_window.py` |
 | `tests/test_route.py` | `route` (choice, native plan and run, `setup_unpacked`), `cli install` on both routes, `extract.unpacked_size` and the Setup route's preflight, `gui.window_route_text` | `tests/farc_writer.py`, `tests/inno_writer.py` |
 | `tests/test_farc.py` | `farc` index reader, `detect` with archives | `tests/farc_writer.py` |
 | `tests/test_farc_bad_crc.py` | `--accept-bad-index-crc`: `farc` warnings, `extract`, `route`, `timeline` rows, `cli extract` and `install`, `gui.window_route` | `tests/farc_writer.py` |
@@ -380,11 +411,17 @@ Test-only helpers (not tests themselves):
 | `tests/gui_native_driver.py` | the window's native route inside `gui.main()` |
 | `tests/gui_delete_driver.py` | the library's "Delete..." inside `gui.main()` |
 
-Local check with the pinned versions: `ruff==0.11.13 check src tests` and `PYTHONPATH=src pytest==9.0.3 -q tests` on Python 3.11 (see [development.md](development.md)). Manual runs with real or synthetic installers go through `tools/sandbox.sh` only; they are recorded in [testing.md](testing.md).
+Local checks on Python 3.11 with the CI pins (see [development.md](development.md)):
+
+    python -m pip install 'ruff==0.11.13' 'pytest==9.0.3'
+    ruff check src tests
+    PYTHONPATH=src python -m pytest -q tests
+
+Manual runs with real or synthetic installers go through `tools/sandbox.sh` only; they are recorded in [testing.md](testing.md).
 
 ## What this map does not show
 
-- The internal structure of `gui.py` (about 3,350 lines: pages, dialogs and the run loop in one `main()` closure).
+- The internal structure of `gui.py` (pages, dialogs and the run loop in one `main()` closure).
 - `tui.py` has no tests of its own; its pseudo-terminal check on 2026-11-28 is in [testing.md](testing.md#roadmap-previews-2026-11-28-utc). Its pages are named in the [user guide](user-guide.md); the map shows only its calls into the core.
 - Decoder internals of `farc_codecs.py`, `farc_rolz.py` and the native crate, and the record layouts of `inno.py`: they follow the clean-room specifications, which are not in the repository.
 - Timing: which calls happen on Tk's thread and which on the worker thread beyond the sequence above.

@@ -25,7 +25,7 @@ Gitfurl is a Linux app with a window and a command line. You give it a Windows i
 
 - **It picks a route and says why.** For some installers, gitfurl can unpack the game's archives itself, without running Setup (the "native route"). Otherwise it runs Setup with Wine, or with Proton through umu-run if you choose that.
 - **You can watch the run.** A live Activity card and a timeline show what is happening. The timeline stays available afterwards.
-- **Extra steps are optional.** A virus scan before the run, another target folder and a few more options stay off until you turn them on. The [user guide](docs/user-guide.md) explains each one.
+- **Extra steps are optional.** The CLI scan is opt-in (`--scan`). With no saved scan choice, either window turns the scan on if its startup check finds a fresh ClamAV database. You can also choose another target folder and enable other options. The [user guide](docs/user-guide.md) explains each one.
 - **You can ask for help safely.** "Copy support report" (or `gitfurl cli report PREFIX`) makes a report with your names and paths removed. You read it before you share it.
 
 <p align="center">
@@ -34,7 +34,7 @@ Gitfurl is a Linux app with a window and a command line. You give it a Windows i
   </a>
 </p>
 
-> **Current release: [v1.7.0](https://github.com/undecuple/gitfurl/releases/tag/v1.7.0).** The Linux x86-64 program includes the booklet (Qt) window and the native cm, rolz, tor, grzip, mpz and bz3 decoders. The release build checked that the program reports all six decoders, that the booklet window's self-check passes, and that both windows stay open for 6 seconds on a virtual display. The booklet window needs the system's OpenGL library (`libGL.so.1`); without it, `cli doctor` reports PySide6 as unavailable (seen with the published program on NixOS, 2026-12-02). Whether any particular installer works is not known. See [tested setups and known issues](docs/status.md).
+> **Current release: [v1.7.0](https://github.com/undecuple/gitfurl/releases/tag/v1.7.0).** The Linux x86-64 program includes the booklet (Qt) window and the native cm, rolz, tor, grzip, mpz and bz3 decoders. It also includes the precomp stage for supported LZ4 pieces. The release build checked that doctor reports the six decoders, that the offscreen booklet self-check passes, and that both windows stay open for 6 seconds on a virtual display. The booklet window needs the system's OpenGL library (`libGL.so.1`); without it, `cli doctor` reports PySide6 as unavailable (seen with the published program on NixOS, 2026-12-02). Whether any particular installer works is not known. See [tested setups and known issues](docs/status.md).
 
 ![The booklet window's Build page with a synthetic installer chosen: step 1 lists the parts (setup.exe, one archive, the prefix "default") beside the house outline, step 2 says gitfurl unpacks the files itself and shows Setup's tasks, step 3 has the Build it button](docs/screenshot.png)
 
@@ -125,7 +125,7 @@ Text size, the window size and which window opens (**Window: Booklet (Qt) / Clas
 Gitfurl itself never goes online: no network requests, no telemetry, no uploads. `install.sh` is separate from the app: when you run it, it downloads the release's program and `SHA256SUMS` from GitHub over HTTPS, and nothing else. Two other things can use the network: umu-run, which downloads its runtime the first time, and the installer itself. Gitfurl never writes to `~/.wine`. It keeps its own files here:
 - Prefixes in `~/.local/share/gitfurl/prefixes/`, or in the games folder you choose in Settings (see the [user guide](docs/user-guide.md#the-games-folder)).
 - Logs in `~/.local/state/gitfurl/logs/`, with each run's timeline beside its log (`.timeline.txt`), and a `.delete.log` when you delete a prefix. Before the setup's registry entries change a prefix's `system.reg` or `user.reg`, a copy of each goes into the log folder. These files are readable only by you; they can hold your user name and local paths, so remove those before sharing one, or share a scrubbed support report instead (`gitfurl cli report PREFIX`, or "Copy support report" in the window), which gitfurl only prints, copies or saves.
-- View settings and the language in `~/.config/gitfurl/view.json`. Installation defaults and the games folder, only if you save them, in `~/.config/gitfurl/install-defaults.json`.
+- View settings and the language in `~/.config/gitfurl/view.json`. Saved installation defaults and the games folder live in `~/.config/gitfurl/install-defaults.json`. Turning the scan switch saves that choice immediately.
 - With `--link-names` on the Setup route: a staging folder of links in `~/.local/state/gitfurl/staging/`, removed after the run.
 - Menu entries in `~/.local/share/applications/`, only when you ask: `gitfurl-PREFIX-NAME.desktop` files with `--apply-setup-entries`, and `gitfurl.desktop` (with a copy of the icon) from `cli desktop-entry`.
 
