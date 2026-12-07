@@ -26,7 +26,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: no installers, archives, keys or large files are tracked
         run: |
-          bad="$(git ls-files | grep -Ei '\.(exe|msi|bin|iso|zip|7z|rar|tar|gz|pem|key|p12|pfx)$' || true)"
+          bad="$(git ls-files | grep -Ei '\.(exe|msi|bin|iso|zip|7z|rar|tar|gz|xz|zst|bz2|arc|sfx|pem|key|p12|pfx)$' || true)"
           big="$(git ls-files -z | xargs -0 -r du -b | awk '$1 > 1048576 {print $2}')"
           if [ -n "$bad$big" ]; then echo "not allowed in the repository:"; echo "$bad"; echo "$big"; exit 1; fi
       # Apt packages are not pinned to versions (see docs/development.md, "CI"); the list is

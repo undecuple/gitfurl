@@ -1,13 +1,20 @@
 #!/bin/sh
 # Block installers, archives, keys and large files from being committed.
+# Names are matched without regard to case; added, copied, modified and renamed files are checked,
+# and names with spaces are read whole. CI's "no installers" step uses the same extension list.
 max=1048576
 bad=0
-for f in $(git diff --cached --name-only --diff-filter=ACM); do
-  case "$f" in
-    *.exe|*.msi|*.bin|*.iso|*.zip|*.7z|*.rar|*.tar|*.tar.*|*.gz|*.arc|*.sfx|*.pem|*.key|*.p12|*.pfx)
+list=$(mktemp) || exit 1
+trap 'rm -f "$list"' EXIT
+git diff --cached --name-only --diff-filter=ACMR -z | tr '\0' '\n' > "$list"
+while IFS= read -r f; do
+  [ -n "$f" ] || continue
+  lower=$(printf '%s' "$f" | tr '[:upper:]' '[:lower:]')
+  case "$lower" in
+    *.exe|*.msi|*.bin|*.iso|*.zip|*.7z|*.rar|*.tar|*.tar.*|*.gz|*.xz|*.zst|*.bz2|*.arc|*.sfx|*.pem|*.key|*.p12|*.pfx)
       echo "blocked: $f (installer, archive or key file)"; bad=1 ;;
   esac
   size=$(git cat-file -s ":$f" 2>/dev/null || echo 0)
   if [ "$size" -gt "$max" ]; then echo "blocked: $f is larger than $max bytes"; bad=1; fi
-done
+done < "$list"
 exit $bad
