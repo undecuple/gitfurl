@@ -65,6 +65,15 @@ The `qt` job runs every `tests/test_qt_*.py` with PySide6 installed (only the `P
 
 Apt packages are not pinned to exact versions. The hosted Ubuntu images are updated often, and the Ubuntu archive keeps only the newest build of a package in its `-updates` and `-security` pockets, so a pinned version stops installing at the next security update. Instead each `apt-get install` names an explicit package list with `--no-install-recommends`, and the next line prints the installed versions (`dpkg-query -W`) into the job log. The `qt` job runs on `ubuntu-24.04` rather than `ubuntu-latest` because its package names (`libglib2.0-0t64`) belong to that release.
 
+### Local runs that differ from CI
+
+Two tests fail in `nix develop` (2026-12-07, nixpkgs with Python 3.14) and pass on CI (Python 3.11 and 3.12). Neither failure is a gitfurl fault:
+
+- `tests/test_cli_completions.py::test_bash_completes_subcommands_choices_and_prefixes`: `nix develop` puts the build environment's non-interactive bash first on PATH, and that bash has no programmable completion (`compgen: command not found`), so every completion comes back empty. Run that test with the system's interactive bash on PATH instead.
+- `tests/test_prefsfile.py::test_missing_damaged_large_or_special_files_read_as_none`: Python 3.14 limits recursion in C code by stack size, not by the recursion limit, so `json.loads` of 10,000 nested arrays succeeds there (about 200,000 levels still raise `RecursionError`). `read_json` then returns a list instead of `None`; every caller accepts only a dict, so a settings file like that is still ignored.
+
+The release program and CI use Python 3.11 and 3.12. Compare a local failure with CI on the same commit before treating it as a regression.
+
 ## Release build dry run
 `.github/workflows/release.yml` builds the single-file program. A pushed `v*` tag builds it and attaches it to a draft release; started by hand, it is a build-only dry run:
 
