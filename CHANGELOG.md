@@ -4,6 +4,9 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Fixed
+- **The support report of an Inno Setup log keeps "User" and the Start Menu folders.** A folder named `User` in the setup's own paths (a game's save folder, for example) was learned as a name and then replaced Inno's own words too, giving "<file-3> privileges: Administrative" and "Run as: Original <file-3>". Inno's "User privileges" and "Run as: Original user" / "Run as: Current user" are now kept, also when the Linux user is named "user", and a folder named `User` is replaced only inside a path. Windows' own folder names that the report already keeps inside a path (`ProgramData`, `Microsoft`, `Start Menu` and the rest of that list) are no longer learned as names, so a Start Menu shortcut's path reads `C:\ProgramData\Microsoft\Windows\Start Menu\Programs\<folder-1>\...` instead of `C:\<folder-3>\<folder-4>\Windows\<folder-5>\Programs\...`. Found by an outside check of v1.8.1 on eleven more real Setup logs; tested with synthetic logs only.
+
 ## [1.8.1] - 2026-12-04
 
 ### Fixed

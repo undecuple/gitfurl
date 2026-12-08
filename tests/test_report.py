@@ -542,6 +542,61 @@ class InnoLogScrubTests(Fixture):
         self.assertNotIn("zorblaxtool", out)
 
 
+INNO_USER_LOG = (
+    "2026-12-07 10:00:00.100   Log opened. (Time zone: UTC+00:00)\n"
+    "2026-12-07 10:00:00.100   Setup version: Inno Setup version 5.5.1.ee2 (u)\n"
+    "2026-12-07 10:00:00.100   User privileges: Administrative\n"
+    "2026-12-07 10:00:00.200   Starting the installation process.\n"
+    "2026-12-07 10:00:00.200   Creating directory: D:\\Zorblax Quest\\User\n"
+    "2026-12-07 10:00:00.300   Creating directory: D:\\Zorblax Quest\\User\\zsaves\n"
+    "2026-12-07 10:00:00.400   Creating directory: C:\\ProgramData\\Microsoft\\Windows\\"
+    "Start Menu\\Programs\\Zorblax Quest\n"
+    "2026-12-07 10:00:00.400   -- Icon entry --\n"
+    "2026-12-07 10:00:00.400   Filename: C:\\ProgramData\\Microsoft\\Windows\\Start Menu"
+    "\\Programs\\Zorblax Quest\\Play Zorblax.lnk\n"
+    "2026-12-07 10:00:01.000   Installation process succeeded.\n"
+    "2026-12-07 10:00:02.000   -- Run entry --\n"
+    "2026-12-07 10:00:02.000   Run as: Original user\n"
+    "2026-12-07 10:00:02.000   Run as: Current user\n"
+    "2026-12-07 10:00:02.000   Type: Exec\n"
+    "2026-12-07 10:00:03.000   Log closed.\n")
+
+
+class InnoLogWordsTests(Fixture):
+    """An outside check of v1.8.1 on eleven more real logs (2026-12-07): a game folder named
+    User took Inno's own word "User" with it, and the Start Menu path's Windows folders were
+    replaced."""
+
+    def report_of(self, machine_user=None):
+        if machine_user:
+            self.machine["user"] = [machine_user]
+        path = self.home / "inno.log"
+        path.write_text(INNO_USER_LOG)
+        code, out, err = run_cli("report", "--log", str(path))
+        self.assertEqual(code, 0, err)
+        return out
+
+    def test_inno_wording_survives_a_folder_or_a_user_named_user(self):
+        for user in ("user", None):
+            with self.subTest(machine_user=user):
+                out = self.report_of(user)
+                self.assertIn("User privileges: Administrative", out)
+                self.assertIn("Run as: Original user", out)
+                self.assertIn("Run as: Current user", out)
+                self.assertRegex(out, r"Creating directory: D:\\<[a-z]+-\d+>\\<[a-z]+(?:-\d+)?>"
+                                      r"\\<[a-z]+-\d+>")
+                self.assertNotRegex(out, r"Creating directory: D:\\[^<\n]*\\User")
+                self.assertNotIn("Zorblax", out)
+
+    def test_start_menu_folders_are_kept(self):
+        out = self.report_of()
+        self.assertRegex(out, r"Creating directory: C:\\ProgramData\\Microsoft\\Windows\\"
+                              r"Start Menu\\Programs\\<[a-z-]+-\d+>\n")
+        self.assertRegex(out, r"Filename: C:\\ProgramData\\Microsoft\\Windows\\"
+                              r"Start Menu\\Programs\\<[a-z-]+-\d+>\\<[a-z-]+-\d+>\n")
+        self.assertNotIn("Zorblax", out)
+
+
 class WindowTests(Fixture):
     def test_the_window_text_matches_the_command_line(self):
         path = self.logs / "zqp-20261127-081500.timeline.txt"
