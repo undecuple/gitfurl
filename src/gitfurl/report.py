@@ -73,7 +73,7 @@ x64 x86 win32 win64 app apps readme license licence eula manual default temp tmp
 program programs launcher uninstall unins000 logs log cache shaders fonts media resources res
 lib libs dlc patch update updates base core main english en de fr es it ru ja zh binaries
 windows drive_c users public prefix prefixes wine proton gitfurl home downloads desktop
-documents projects
+documents projects user
 """.split())
 
 # Folder names kept inside Windows and prefix paths (Wine's and Windows' own layout).
@@ -150,7 +150,8 @@ PROTECTED = re.compile(
     r"|\bInstallation process succeeded\."
     # Inno Setup's own log wording with a plain word a user or folder could be named
     r"|\bInstall mode root key\b|\bAdministrative install mode\b"
-    r"|\bCreated temporary directory\b|\bUnpacking temporary file\b")
+    r"|\bCreated temporary directory\b|\bUnpacking temporary file\b"
+    r"|\bUser privileges\b|\bRun as: (?:Original|Current) user\b")
 _FILE_RE = re.compile(r"(?P<p>.+)-(?P<s>\d{8}-\d{6})(?:-(?P<n>\d))?"
                       r"(?P<k>\.delete\.log|\.setup\.log|\.timeline\.txt|\.events\.jsonl"
                       r"|\.log|-system\.reg|-user\.reg)")
@@ -285,7 +286,8 @@ def _ext(name: str) -> str:
 def _is_generic(name: str) -> bool:
     low = name.casefold().strip()
     stem = low.rsplit(".", 1)[0] if "." in low else low
-    return low in GENERIC or stem in GENERIC or low in KEEP_FILES or len(low) < 3
+    return (low in GENERIC or stem in GENERIC or low in KEEP_FILES or low in KEEP_DIRS
+            or len(low) < 3)
 
 
 def _sig2(value: float) -> str:
