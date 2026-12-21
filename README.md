@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/banner.svg" alt="gitfurl: Windows installers on Linux, made child’s play. A house built in three steps: foundation, walls, then roof and open door" width="720">
+  <img src="assets/banner.svg" alt="gitfurl: Windows installers on Linux, made child’s play. A house built in three steps: foundation, walls, then roof and open door" width="800">
 </p>
 
 <h1 align="center">gitfurl</h1>

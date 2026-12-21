@@ -554,19 +554,18 @@ def banner_style(lift):
 
 
 def banner(animated=True):
-    w, h = 960, 320
-    parts = [(1, installer), (2, archive), (1, prefix)]
-    box, _, _ = needed(40, 184, parts, icon=40, gap=16, pad=12, label=14)
+    """The README banner, 1280 x 320 (4:1). Profile cards show it about 0.26x, so the name
+    is 96 px and nothing that must be read is under 24 px; the needed box and the subline
+    stay on the social preview."""
+    w, h = 1280, 320
     body = [banner_style(HOVER * _FIT) if animated else "",
             page(w, h),
-            text(38, 94, "gitfurl", 64, INK, 700, heading=True),
-            text(40, 126, "Windows installers on Linux,", 17, BODY),
-            text(40, 148, "made child’s play", 17, BODY),
-            text(40, 168, SUBLINE, 12, NUMBER),
-            box,
-            rect(330, 40, 1, 228, RULE),
-            _cover_steps(358, 34, 562, 190, 46, anim=animated),
-            progress(40, 292, 866, 1, anim=animated)]
+            text(46, 128, "gitfurl", 96, INK, 700, heading=True),
+            text(50, 186, "Windows installers on Linux,", 30, BODY),
+            text(50, 226, "made child\u2019s play", 30, BODY),
+            rect(500, 36, 2, 236, RULE),
+            _cover_steps(540, 20, 690, 224, 56, anim=animated),
+            progress(50, 290, 1150, 1, 24, anim=animated)]
     return svg(w, h, COVER_TITLE, "".join(body))
 
 
