@@ -4,6 +4,9 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Changed
+- **Build tools.** The release program is built with PyInstaller 6.22.3 (was 6.11.1) and maturin 1.16.0 (was 1.15.0), and the tests run under pytest 9.2.0 (was 9.0.3); CI, the release pins and the contributor notes move together. ruff stays at 0.11.13 everywhere: 0.17.8 reports 311 findings on the current code, so that update is a separate change. `THIRD_PARTY.md` follows PyInstaller 6.22.3's licence text, which now also names its additional run-time modules (Apache-2.0).
+
 ### Fixed
 - **The support report of an Inno Setup log keeps "User" and the Start Menu folders.** A folder named `User` in the setup's own paths (a game's save folder, for example) was learned as a name and then replaced Inno's own words too, giving "<file-3> privileges: Administrative" and "Run as: Original <file-3>". Inno's "User privileges" and "Run as: Original user" / "Run as: Current user" are now kept, also when the Linux user is named "user", and a folder named `User` is replaced only inside a path. Windows' own folder names that the report already keeps inside a path (`ProgramData`, `Microsoft`, `Start Menu` and the rest of that list) are no longer learned as names, so a Start Menu shortcut's path reads `C:\ProgramData\Microsoft\Windows\Start Menu\Programs\<folder-1>\...` instead of `C:\<folder-3>\<folder-4>\Windows\<folder-5>\Programs\...`. Found by an outside check of v1.8.1 on eleven more real Setup logs; tested with synthetic logs only.
 
