@@ -58,7 +58,7 @@ PyInstaller copies the Python interpreter, the standard-library modules gitfurl 
 |---|---|---|---|---|
 | CPython (interpreter and standard library) | 3.12.x (see `BUNDLED.txt`) | PSF License Agreement (Python Software Foundation License Version 2; full history below) | Copyright (c) 2001-2023 Python Software Foundation; All Rights Reserved | https://www.python.org/ |
 | Tcl/Tk (for tkinter) | as on the runner, 8.6.x on ubuntu-22.04 (see `BUNDLED.txt`) | Tcl/Tk licence (BSD-style, below) | The Regents of the University of California, Sun Microsystems, Inc., Scriptics Corporation, ActiveState Corporation and other parties | https://www.tcl-lang.org/ |
-| PyInstaller bootloader and loader files | 6.11.1 | GPL-2.0-or-later with the Bootloader Exception; run-time hooks Apache-2.0 | Copyright (c) 2010-2023, PyInstaller Development Team; Copyright (c) 2005-2009, Giovanni Bajo; based on previous work under copyright (c) 2002 McMillan Enterprises, Inc. | https://pyinstaller.org/ |
+| PyInstaller bootloader and loader files | 6.22.3 | GPL-2.0-or-later with the Bootloader Exception; run-time hooks and run-time modules Apache-2.0 | Copyright (c) 2010-2023, PyInstaller Development Team; Copyright (c) 2005-2009, Giovanni Bajo; based on previous work under copyright (c) 2002 McMillan Enterprises, Inc. | https://pyinstaller.org/ |
 
 CPython's build on that runner links these libraries; PyInstaller bundles a library only when a module the program uses loads it, so some may be absent from a given program. `BUNDLED.txt` lists the ones that are there.
 
@@ -955,7 +955,7 @@ terms specified in this license.
 
 ### PyInstaller licensing terms and Bootloader Exception
 
-The opening section of PyInstaller 6.11.1's `COPYING.txt`. The bootloader and loader files are under the GNU General Public License version 2 or later with this exception, which allows embedding them in a combined program and distributing it without any restriction coming from the use of those files; the run-time hooks are under the Apache License 2.0 above. The full GPL-2.0 text is in PyInstaller's `COPYING.txt` (https://github.com/pyinstaller/pyinstaller/blob/v6.11.1/COPYING.txt).
+The opening section of PyInstaller 6.22.3's `COPYING.txt`. The bootloader and loader files are under the GNU General Public License version 2 or later with this exception, which allows embedding them in a combined program and distributing it without any restriction coming from the use of those files; the run-time hooks and the additional run-time modules are under the Apache License 2.0 above. The full GPL-2.0 text is in PyInstaller's `COPYING.txt` (https://github.com/pyinstaller/pyinstaller/blob/v6.22.3/COPYING.txt).
 
 ```text
 ================================
@@ -1005,6 +1005,18 @@ Version 2.0.
 
 Run-time Hooks are in the directory
 ./PyInstaller/hooks/rthooks
+
+
+Additional Run-time Modules
+----------------------------------
+
+In addition to run-time hooks, PyInstaller may embed additional run-time
+modules in the final executable. At the time of writing, these include
+the splash-screen module (``pyi_splash``) and modules from utility package
+for run-time hooks (``_pyi_rth_utils``). All these files are licensed under
+the Apache License, Version 2.0, and are located in the following directory:
+
+./PyInstaller/fake-modules
 
 
 ```

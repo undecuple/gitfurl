@@ -2,7 +2,7 @@
 
 AI agents working in this repository: read [AGENTS.md](AGENTS.md) first.
 
-- Python 3.11 or newer. The booklet window uses `PySide6-Essentials`; the classic window uses tkinter. Enter the dev shell with `nix develop`, or install the dev tools with the CI pins, `pytest==9.0.3` and `ruff==0.11.13`.
+- Python 3.11 or newer. The booklet window uses `PySide6-Essentials`; the classic window uses tkinter. Enter the dev shell with `nix develop`, or install the dev tools with the CI pins, `pytest==9.2.0` and `ruff==0.11.13`.
 - Run `ruff check .` and `PYTHONPATH=src python -m pytest -q` before a pull request.
 - Tests use temporary directories and mocked subprocess calls. They must not need Wine, a network or a real installer.
 - Do not commit installers, game files, archives, keys or logs. The pre-commit hook in `.githooks/` blocks them; enable it with `git config core.hooksPath .githooks`.
