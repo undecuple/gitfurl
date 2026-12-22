@@ -149,6 +149,11 @@ Codes left out, and why:
   line. `--json` has no hints: it works only with `--dry-run`, before anything runs.
 - The support report: "likely causes", fixed words only, for a run whose exit status is not 0.
 
+## Considered, not added
+
+- **A "Setup seems stalled" hint.** Outside Setup runs (2026-12-03 to 2026-12-07, Inno Setup 5.5.1.ee2 and 6.0.5) put the archive unpack in different places: some before "Starting the installation process" (25 and 60 minutes before it in two logs), others after "Installation process succeeded" and before the Run entries (from about 2 minutes to 6 hours). The setup's own window often does not change while it unpacks. No time limit or log position tells a slow unpack from a stuck one, so there is no such hint; files appearing in the destination is the better sign of progress.
+- **A hint for a missing post-install program.** Several setups end with Run entries for optional programs that are not shipped ("CreateProcess failed; code 2", File not found). Setup answers its own message box with OK and the install still succeeds, so this is not a failure and gets no hint.
+
 ## Not tested
 
 The patterns were checked against synthetic lines made from the sources above. No real Setup
