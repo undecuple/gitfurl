@@ -2,7 +2,7 @@
 
 Python 3.11 or newer. The one runtime dependency is PySide6's Essentials part (`PySide6-Essentials` in `pyproject.toml`), for the booklet window; without it gitfurl opens the classic window, which needs tkinter. `nix develop` provides tkinter, plus pytest, ruff, bubblewrap and Xvfb for a headless window check; `nix develop .#qt` has PySide6.
 
-    pip install -e . 'pytest==9.0.3' 'ruff==0.11.13'   # needs network; ask first
+    pip install -e . 'pytest==9.2.0' 'ruff==0.11.13'   # needs network; ask first
     PYTHONPATH=src python -m pytest -q
     ruff check .
 
@@ -38,7 +38,7 @@ The cm stage of FreeArc extraction is decoded by `gitfurl._codecs`, a Rust exten
     nix develop .#native -c sh tools/build_codecs.sh   # builds the wheel, puts gitfurl/_codecs.abi3.so into src/
     nix build .#codecs                                 # or: the module as a Nix package (nixpkgs' python3)
 
-Without Nix: a Rust toolchain (CI pins 1.99.1) and `pip install maturin==1.15.0`, then `sh tools/build_codecs.sh`. The built `.so` in `src/gitfurl/` is ignored by git. The crate's own checks, from `native/gitfurl-codecs`:
+Without Nix: a Rust toolchain (CI pins 1.99.1) and `pip install maturin==1.16.0`, then `sh tools/build_codecs.sh`. The built `.so` in `src/gitfurl/` is ignored by git. The crate's own checks, from `native/gitfurl-codecs`:
 
     cargo fmt --check
     cargo clippy --locked --all-targets -- -D warnings
@@ -59,7 +59,7 @@ When an archive you own is not recognised, this prints a short report about its 
 - A matching descriptor CRC says nothing about the blocks, the directory or the files. The normal reader still looks only in the last 4096 bytes and does not accept earlier descriptors.
 
 ## CI
-`.github/workflows/ci.yml` runs on pushes to `main` and on pull requests. Actions are pinned by full commit SHA, Python tools by exact version (`pytest==9.0.3`, `ruff==0.11.13`, `PySide6_Essentials==6.12.0`), Rust by toolchain version, and downloaded binaries by SHA-256.
+`.github/workflows/ci.yml` runs on pushes to `main` and on pull requests. Actions are pinned by full commit SHA, Python tools by exact version (`pytest==9.2.0`, `ruff==0.11.13`, `PySide6_Essentials==6.12.0`), Rust by toolchain version, and downloaded binaries by SHA-256.
 
 The `qt` job runs every `tests/test_qt_*.py` with PySide6 installed (only the `PySide6_Essentials` wheel, which has every module the window uses), on Python 3.11 and 3.12, with `QT_QPA_PLATFORM=offscreen`. One fallback test uses `xvfb-run` and tkinter to open the real classic window. Those tests skip without PySide6, so the job imports PySide6 first and fails if pytest reports any skipped test. For a local run with no skips, put `xvfb-run` on PATH in the Qt shell. Locally: `nix develop .#qt -c env PYTHONPATH=src python -m pytest -q tests/test_qt_*.py`.
 
@@ -95,9 +95,9 @@ The Python tools and libraries the build installs (pytest, ruff, PyInstaller, ma
 
 ### Reproducibility
 The build steps run with `SOURCE_DATE_EPOCH` set to the commit's time (`git log -1 --format=%ct`) and `PYTHONHASHSEED=0`, and `packaging/gitfurl.spec` sorts the files it hands to PyInstaller by their path in the program; `BUNDLED.txt` records the commit and both values. What has been checked, and what has not:
-- On 2026-12-01, two local builds of `packaging/gitfurl.spec` on one NixOS machine (Python 3.12.15 from uv, the hash-pinned tools, the same native module, separate work folders) gave byte-identical programs. A build without the two variables gave the same bytes too, so on that machine PyInstaller was already deterministic; the variables are there so that the outcome does not depend on it.
+- On 2026-12-01, two local builds of `packaging/gitfurl.spec` on one NixOS machine (Python 3.12.15 from uv, the hash-pinned tools, the same native module, separate work folders) gave byte-identical programs. A build without the two variables gave the same bytes too, so on that machine PyInstaller was already deterministic; the variables are there so that the outcome does not depend on it. Not repeated with PyInstaller 6.22.3, which main pins since #201.
 - Earlier, two release workflow runs at the same commit (v1.5.0, see [testing.md](testing.md)) produced the same program bytes, before the Qt window was added.
-- The v1.7.0 release workflow used these settings and ran the [release smoke checks](testing.md#v170-release-build-2026-12-02-utc).
+- The v1.7.0 release workflow used these settings and ran the [release smoke checks](testing.md#v170-release-build-2026-12-02-utc); the v1.8.0 and v1.8.1 runs used the same workflow.
 - Still unverified: an independent rebuild comparison for v1.7.0, a rebuild on another machine or another runner image, and whether the native module (`cargo`, `maturin`) gives the same bytes in two builds.
 - Not reproducible in general: the runner's CPython (actions/setup-python's 3.12 build), the Debian libraries and the runner image change over time and are copied into the program, so a later rebuild of the same commit can differ. To compare, run the build-only dry run on the same commit soon after a release and compare its `SHA256SUMS` with the release's. The program is not claimed to be bit-for-bit reproducible.
 

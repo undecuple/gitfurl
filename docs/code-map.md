@@ -304,11 +304,11 @@ flowchart LR
       c1["tracked-file check: no installers, archives, keys, files over 1 MiB"]
       c2["shellcheck: tools/sandbox.sh, tools/build_codecs.sh, docker/entrypoint.sh, .githooks/pre-commit"]
       c3["ruff==0.11.13 check ."]
-      c4["PYTHONPATH=src pytest==9.0.3 -q (xvfb for the window tests)"]
+      c4["PYTHONPATH=src pytest==9.2.0 -q (xvfb for the window tests)"]
     end
     subgraph nat["native job (Python 3.11, Rust 1.99.1)"]
       n1["cargo fmt --check, clippy (with and without the python feature), cargo test"]
-      n2["tools/build_codecs.sh (maturin==1.15.0)"]
+      n2["tools/build_codecs.sh (maturin==1.16.0)"]
       n3["cm_available() check, then pytest with gitfurl._codecs"]
     end
     subgraph qtj["qt job (Python 3.11 and 3.12, ubuntu-24.04)"]
@@ -328,7 +328,7 @@ flowchart LR
 |---|---|---|
 | `tests/test_gitfurl.py` | `app`, `cli`, `doctor`, `detect`, `prefixes`, `runner`, `preflight`, `procgroup`, `progress`, `changes`, `cleanup`, `gui` plain functions, `route` | `tests/farc_writer.py` |
 | `tests/test_cli_json.py`, `tests/test_cli_completions.py` | JSON schemas and refusal paths; shell completion output | - |
-| `tests/test_media.py`, `tests/test_discdelete.py`, `tests/test_survey.py` | Disc image lifecycle and deletion guards; folder survey planning, limits, image handling and report output (survey on main, not yet released) | - |
+| `tests/test_media.py`, `tests/test_discdelete.py`, `tests/test_survey.py` | Disc image lifecycle and deletion guards; folder survey planning, limits, image handling and report output (survey, since v1.8.0) | - |
 | `tests/test_checkfiles.py`, `tests/test_prefixrecord.py`, `tests/test_runhistory.py` | Checks against native file records, prefix identity and run history | - |
 | `tests/test_gamesfolder.py`, `tests/test_network_mount.py`, `tests/test_no_host_clamscan.py`, `tests/test_prefsfile.py` | Games folder and mount checks, scan isolation and preferences | - |
 | `tests/test_hints.py`, `tests/test_native_language.py`, `tests/test_native_offer.py`, `tests/test_plan_sections.py`, `tests/test_setup_sound.py`, `tests/test_setupprompt_report.py`, `tests/test_style_contrast.py` | Setup failure hints, native language selection and route advice, plan sections, Setup sound and messages, window colour contrast | - |
@@ -419,7 +419,7 @@ Test-only helpers (not tests themselves):
 
 Local checks on Python 3.11 with the CI pins (see [development.md](development.md)):
 
-    python -m pip install 'ruff==0.11.13' 'pytest==9.0.3'
+    python -m pip install 'ruff==0.11.13' 'pytest==9.2.0'
     ruff check src tests
     PYTHONPATH=src python -m pytest -q tests
 

@@ -90,7 +90,7 @@ The **Route** column says where an option has an effect: **both**, **native** (g
 
 When an option does not apply to the route taken, the plan says so: `--apply-setup-entries` and `--keep-bad-file-crc` on the Setup route; `--wine-addons`, `--stall-after`, `--setup-sound` and, with `--route native`, the Setup-only options on the native route. Two say nothing: `--find-exe` on the native route (which lists program candidates by itself), and `--accept-bad-index-crc` on the Setup route.
 
-On main (not yet released), after a Setup run that exited with a non-zero status or was stopped, `install` prints "What probably went wrong": at most three hints read from the run's logs, each with its next step and the log line it matched (paths relative to the prefix). They are advice only and change neither the run nor its exit status. `--json` has no hints, because it works only with `--dry-run`. See [When Setup fails](user-guide.md#when-setup-fails).
+Since v1.8.0, after a Setup run that exited with a non-zero status or was stopped, `install` prints "What probably went wrong": at most three hints read from the run's logs, each with its next step and the log line it matched (paths relative to the prefix). They are advice only and change neither the run nor its exit status. `--json` has no hints, because it works only with `--dry-run`. See [When Setup fails](user-guide.md#when-setup-fails).
 
 ### `gitfurl cli queue INSTALLER...`
 
@@ -181,7 +181,7 @@ Nothing is run. Exit status: 0 printed; 2 no program chosen for the prefix yet; 
 Read-only. `--json` prints the report as one JSON object (see [JSON output](#json-output)). It reports:
 - the platform, memory and CPU threads;
 - the versions of `wine`, `bwrap`, `umu-run`, `innoextract` and `clamscan` (with the ClamAV database date), plus `xdotool` for sending an approved answer to a Setup message box;
-- `PySide6: <version> (importable) (the booklet window)`, from the same import check the window makes before it starts; when it fails, v1.7.0 reports the reason and suggests `pip install PySide6-Essentials`. On main (not yet released), a missing host library gets a system-package hint, a missing bundled PySide6 gets a release-build message, and a missing source dependency gets the hint `pip install PySide6-Essentials`;
+- `PySide6: <version> (importable) (the booklet window)`, from the same import check the window makes before it starts; when it fails, doctor reports the reason. Since v1.8.0, a missing host library gets a system-package hint, a missing bundled PySide6 gets a release-build message, and a missing source dependency gets the hint `pip install PySide6-Essentials`;
 - `tkinter: available (importable) (the classic window)`, or why not;
 - which stages the native module decodes (`native decoders: cm, rolz, tor, grzip, mpz, bz3`, or "not installed");
 - whether the memory limit can be used;
@@ -212,7 +212,7 @@ The record is `<prefix>-<stamp>.files.jsonl` in gitfurl's log folder (`logs/` in
 
 ### `gitfurl cli survey FOLDER`
 
-On main (not yet released). A dry run of installers in a folder: for each one, the route gitfurl would pick (native, or Setup under Wine/Proton) and why, in one short line, with the bytes to write, the memory estimate, the number of FreeArc archives, the methods that keep it from the native route (by the names gitfurl prints, with their status, for example `lolz (needs Setup)`) and, for Inno Setup, whether the setup ships its own MD5 list. Then the totals: how many installers, how many native, Setup, not recognised and could not be read, and the most common blocking methods with their counts. See [Survey a folder](user-guide.md#survey-a-folder).
+Since v1.8.0. A dry run of installers in a folder: for each one, the route gitfurl would pick (native, or Setup under Wine/Proton) and why, in one short line, with the bytes to write, the memory estimate, the number of FreeArc archives, the methods that keep it from the native route (by the names gitfurl prints, with their status, for example `lolz (needs Setup)`) and, for Inno Setup, whether the setup ships its own MD5 list. Then the totals: how many installers, how many native, Setup, not recognised and could not be read, and the most common blocking methods with their counts. See [Survey a folder](user-guide.md#survey-a-folder).
 
 It uses only the dry run's own planning (headers and the archives' own indexes, bounded reads): nothing is installed, unpacked, created or run, and without `--images` nothing but file reads happens. The installers are the `.exe` files in `FOLDER` and one level down. `FOLDER` may itself be a symbolic link and is followed. Links inside it are skipped. The listing checks up to 20,000 folder entries and lists up to 2,000 installers and disc images combined. The report notes when a limit cuts the listing short. Each file that is not an Inno Setup or FreeArc installer is a "not recognised" row. Each installer has a time limit of 60 seconds; one that takes longer or cannot be read becomes a row ("could not read: ...") and the survey goes on. Text from the archives (titles, the names inside) is never shown; the installers' own file and folder names are, with undecodable filename bytes escaped.
 

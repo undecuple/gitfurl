@@ -94,7 +94,7 @@ The README banner, the social preview and the Project Facts sheet are drawn as p
 ## Accessibility
 - Keep keyboard navigation, visible focus, contrast, reduced motion, text scaling, resizing and wrapping.
 - Check Spanish and Russian text length in the Language row.
-- Tk does not expose widgets to screen readers. On main (not yet released), offscreen booklet tests check accessible names and descriptions, keyboard focus order and visible focus. Real screen-reader and desktop behavior remain unverified.
+- Tk does not expose widgets to screen readers. Since v1.8.0, offscreen booklet tests check accessible names and descriptions, keyboard focus order and visible focus. Real screen-reader and desktop behavior remain unverified.
 - Avoid clutter, icon-only controls for important actions, fake progress and unexplained jargon.
 
 ## Checks for a release candidate
