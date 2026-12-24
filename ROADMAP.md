@@ -2,7 +2,9 @@
 
 Gitfurl handles local Windows installers on Linux. It previews a plan, uses a dedicated prefix, and keeps results local. See the [project scope](docs/scope.md) and [tested setups](docs/status.md).
 
-## Available in v1.7.0
+## Available in v1.8.1
+
+v1.8.0 added Survey a folder, plain hints when Setup fails, the install queue on the command line, the route card and keyboard access in the booklet window. v1.8.1 fixed the Inno log scrub.
 
 - **Installation and extraction.** The CLI and both windows preview plans, unpack natively or run Setup with Wine or Proton. The booklet window opens by default. Runs keep a local log and record the result. The [test record](docs/testing.md) distinguishes completed synthetic runs from installer-start checks.
 - **Pre-install scan and sandbox.** The optional ClamAV scan runs before installation. Wine Setup can opt into the bubblewrap sandbox. Native extraction has its own file checks. See the [user guide](docs/user-guide.md).
