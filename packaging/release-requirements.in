@@ -2,9 +2,9 @@
 # packaging/release-requirements.txt pins them with their dependencies and PyPI's SHA-256
 # hashes; regenerate it after changing this file (see docs/development.md).
 pytest==9.2.0
-ruff==0.11.13
+ruff==0.17.8
 pyinstaller==6.22.3
-maturin==1.16.0
+maturin==1.17.1
 # The Qt window: only PySide6's Essentials wheel (QtCore, QtGui, QtWidgets, QtSvg and the
 # platform plugins). The PySide6 package itself would also pull in Addons, WebEngine and Pdf.
 PySide6-Essentials==6.12.0
